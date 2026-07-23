@@ -279,6 +279,23 @@ def get_args() -> argparse.Namespace:
     parser.add_argument("--multi", action="store_true")
     parser.add_argument("--val-fold", type=int, default=1)
     parser.add_argument("--test-fold", type=int, default=0)
+    parser.add_argument(
+        "--fold-type",
+        type=str,
+        default="chrom_partition",
+        choices=["chrom_partition", "bed_partition"],
+        help=(
+            "Fold strategy for train/val/test routing. Use bed_partition with "
+            "--fold-bed/--num-folds for region-level folds such as Borzoi."
+        ),
+    )
+    parser.add_argument("--num-folds", type=int, default=5)
+    parser.add_argument(
+        "--fold-bed",
+        type=str,
+        default=None,
+        help="4-column BED(.gz) with chrom/start/end/fold labels for bed_partition.",
+    )
 
     # --- Data config ---
     parser.add_argument("--input-len", type=int, default=2114)
@@ -393,6 +410,18 @@ def get_args() -> argparse.Namespace:
     )
 
     # --- Loss ---
+    parser.add_argument(
+        "--loss",
+        type=str,
+        default="multinomial-mse",
+        choices=["multinomial-mse", "poisson-multinomial"],
+        help=(
+            "Training objective. 'multinomial-mse' is the existing ChromBPNet "
+            "profile MNLL + log-count MSE objective. 'poisson-multinomial' "
+            "keeps the factorized profile/count objective but swaps the "
+            "count MSE for shifted Poisson NLL."
+        ),
+    )
     parser.add_argument("--alpha", type=_parse_alpha, default="adaptive")
     parser.add_argument("--beta", type=float, default=1.0)
 
@@ -469,12 +498,22 @@ def main() -> None:
     if gaps_path:
         exclude_intervals["gaps"] = Path(gaps_path)
 
+    fold_args = {
+        "k": args.num_folds,
+        "val_fold": args.val_fold,
+        "test_fold": args.test_fold,
+    }
+    if args.fold_type == "bed_partition":
+        if not args.fold_bed:
+            raise ValueError("--fold-bed is required when --fold-type=bed_partition")
+        fold_args["path"] = args.fold_bed
+
     genome_config = create_genome_config(
         name=args.genome,
         fasta_path=fasta_path,
         species=args.species,
-        fold_type="chrom_partition",
-        fold_args={"k": 5, "val_fold": args.val_fold, "test_fold": args.test_fold},
+        fold_type=args.fold_type,
+        fold_args=fold_args,
         exclude_intervals=exclude_intervals,
     )
 
@@ -539,9 +578,35 @@ def main() -> None:
         gradient_clip_val=None,
     )
 
-    count_pseudocount_scaled = resolve_count_pseudocount_from_args(
-        args, bin_size=output_bin_size, target_scale=target_scale,
-    )
+    if args.loss == "poisson-multinomial":
+        count_pseudocount_scaled = 0.0
+        loss_cls = "cerberus.loss.PoissonMultinomialLoss"
+        loss_args = {
+            "count_weight": args.alpha,
+            "profile_weight": args.beta,
+            "count_per_channel": False,
+            "average_channels": True,
+            "flatten_channels": False,
+            "log1p_targets": False,
+            "shift_poisson_loss": True,
+        }
+        model_name = "ChromBPNet_PoissonMultinomial"
+        metrics_args = {"count_pseudocount": 0.0}
+        logging.info(
+            "Using PoissonMultinomialLoss: targets are multiplied by "
+            "--target-scale=%.6g, count loss is shifted Poisson NLL, and "
+            "count_pseudocount is forced to 0 because the model predicts raw "
+            "log-counts.",
+            target_scale,
+        )
+    else:
+        count_pseudocount_scaled = resolve_count_pseudocount_from_args(
+            args, bin_size=output_bin_size, target_scale=target_scale,
+        )
+        loss_cls = "cerberus.models.bpnet.BPNetLoss"
+        loss_args = {"alpha": args.alpha, "beta": args.beta}
+        model_name = "ChromBPNet"
+        metrics_args = {}
 
     bias_logcount_offset = 0.0
     if args.adjust_bias_logcounts and args.bias_count_mode == "profile_only":
@@ -622,12 +687,12 @@ def main() -> None:
         freeze.append(FreezeSpec(pattern="bias_model", eval_mode=True))
 
     model_config = ModelConfig(
-        name="ChromBPNet",
+        name=model_name,
         model_cls="cerberus.models.chrombpnet.ChromBPNet",
-        loss_cls="cerberus.models.bpnet.BPNetLoss",
-        loss_args={"alpha": args.alpha, "beta": args.beta},
+        loss_cls=loss_cls,
+        loss_args=loss_args,
         metrics_cls="cerberus.models.bpnet.BPNetMetricCollection",
-        metrics_args={},
+        metrics_args=metrics_args,
         model_args=model_args,
         pretrained=pretrained,
         freeze=freeze,
@@ -655,6 +720,10 @@ def main() -> None:
     logging.info("Precision and Hardware Args:\n%s", pformat(precision_args))
 
     train_fn = train_multi if args.multi else train_single
+    fold_kwargs = {} if args.multi else {
+        "test_fold": args.test_fold,
+        "val_fold": args.val_fold,
+    }
     train_fn(
         genome_config=genome_config,
         data_config=data_config,
@@ -669,6 +738,7 @@ def main() -> None:
         val_batch_size=args.batch_size * 4,
         enable_progress_bar=not args.silent,
         seed=args.seed,
+        **fold_kwargs,
         **precision_args,
     )
 
