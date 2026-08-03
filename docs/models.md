@@ -201,6 +201,39 @@ model_config = ModelConfig(
 )
 ```
 
+### Optional cross-condition cosine loss
+
+`MultitaskBPNetCosineLoss` retains the complete `MultitaskBPNetLoss` objective
+and adds an independently weighted cosine distance across the per-condition
+linear total-count vector for each region:
+
+```text
+L = beta * profile_MNLL + alpha * log_count_MSE
+    + cosine_weight * mean(1 - cosine(predicted_counts, observed_counts))
+```
+
+Predicted linear counts are recovered as
+`exp(log_counts) - count_pseudocount`; observed counts are summed over the
+profile length. The cosine component supervises the relative condition
+direction without replacing absolute count calibration. It is invariant to a
+common scaling of every observed condition for a region.
+`cosine_weight=0` uses the original class and preserves the prior training
+configuration exactly.
+
+The multi-task ChromBPNet trainer exposes this as `--cosine-weight` for the
+default `multinomial-mse` loss. Because profile MNLL and adaptive weighted
+count MSE can be hundreds of loss units while cosine distance is bounded,
+the coefficient should be calibrated from gradient magnitudes or a controlled
+validation pilot rather than assumed to be 1.
+
+CREsted 1.4's `CosineMSELogLoss` similarly combines log-scale MSE with
+cross-output cosine similarity. Its coefficient is dynamic—clipped between
+1 and the configured `max_weight` (100 in the released DeepPBMC checkpoint).
+Cerberus intentionally exposes an independent fixed coefficient because its
+objective also contains profile MNLL and an adaptively weighted count loss;
+the numeric coefficient is therefore not transferable between the two loss
+scales.
+
 ### Usage
 
 ```python

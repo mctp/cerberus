@@ -454,6 +454,11 @@ For quick training on custom data, use the model-specific scripts in the `tools/
         --pretrained-bias models/chrombpnet_bias/single-fold/fold_0/model.pt \
         --output-dir models/chrombpnet_multitask
     ```
+    With the default multinomial-MSE objective, add
+    `--cosine-weight VALUE` to supervise the direction of the per-task linear
+    count vector. A value of zero preserves the original objective exactly;
+    positive values select `MultitaskBPNetCosineLoss` and log
+    `train_cosine_loss` / `val_cosine_loss`.
 
 *   `tools/train_chrombpnet_multitask_differential.py`: Phase-2 differential fine-tuning for an existing multi-task ChromBPNet. Reloads the phase-1 accessibility branch as trainable, keeps the bias frozen, and supervises the `delta_count_pseudocount`-shrunk predicted log fold-change between `cond_b` and `cond_a` against the inline-derived per-peak target log fold-change, using `DifferentialCountLoss`. Pseudocount is derived from training data by default (data-driven noise floor); override with `--phase2-pseudocount-override`.
     ```bash
@@ -2801,6 +2806,39 @@ model_config = ModelConfig(
     model_args={"output_channels": ["LNCAP", "22Rv1"], "n_dilated_layers": 8},
 )
 ```
+
+### Optional cross-condition cosine loss
+
+`MultitaskBPNetCosineLoss` retains the complete `MultitaskBPNetLoss` objective
+and adds an independently weighted cosine distance across the per-condition
+linear total-count vector for each region:
+
+```text
+L = beta * profile_MNLL + alpha * log_count_MSE
+    + cosine_weight * mean(1 - cosine(predicted_counts, observed_counts))
+```
+
+Predicted linear counts are recovered as
+`exp(log_counts) - count_pseudocount`; observed counts are summed over the
+profile length. The cosine component supervises the relative condition
+direction without replacing absolute count calibration. It is invariant to a
+common scaling of every observed condition for a region.
+`cosine_weight=0` uses the original class and preserves the prior training
+configuration exactly.
+
+The multi-task ChromBPNet trainer exposes this as `--cosine-weight` for the
+default `multinomial-mse` loss. Because profile MNLL and adaptive weighted
+count MSE can be hundreds of loss units while cosine distance is bounded,
+the coefficient should be calibrated from gradient magnitudes or a controlled
+validation pilot rather than assumed to be 1.
+
+CREsted 1.4's `CosineMSELogLoss` similarly combines log-scale MSE with
+cross-output cosine similarity. Its coefficient is dynamic—clipped between
+1 and the configured `max_weight` (100 in the released DeepPBMC checkpoint).
+Cerberus intentionally exposes an independent fixed coefficient because its
+objective also contains profile MNLL and an adaptively weighted count loss;
+the numeric coefficient is therefore not transferable between the two loss
+scales.
 
 ### Usage
 
@@ -14647,6 +14685,7 @@ from .bpnet import (
     DifferentialBPNetMetricCollection,
     JointBPNetMetricCollection,
     MultitaskBPNet,
+    MultitaskBPNetCosineLoss,
     MultitaskBPNetJointDifferentialLoss,
     MultitaskBPNetLoss,
 )
@@ -14665,6 +14704,7 @@ __all__ = [
     "DifferentialBPNetMetricCollection",
     "JointBPNetMetricCollection",
     "MultitaskBPNet",
+    "MultitaskBPNetCosineLoss",
     "MultitaskBPNetJointDifferentialLoss",
     "MultitaskBPNetLoss",
     "ChromBPNet",
@@ -14886,6 +14926,7 @@ class GlobalProfileCNN(nn.Module):
 ## src/cerberus/models/bpnet.py
 
 import logging
+from typing import cast
 
 import torch
 import torch.nn as nn
@@ -15443,6 +15484,67 @@ class MultitaskBPNetLoss(MSEMultinomialLoss):
             count_weight=alpha,
             profile_weight=beta,
             **kwargs,
+        )
+
+
+class MultitaskBPNetCosineLoss(MultitaskBPNetLoss):
+    """Multi-task BPNet loss with cross-condition count-direction supervision.
+
+    This retains the standard per-condition profile multinomial and log-count
+    MSE terms, then adds cosine distance between the observed and predicted
+    *linear* total-count vectors across task channels for each region.  It is
+    analogous to CREsted's multi-output cosine term: multiplying every task
+    count for a region by a common scalar does not affect this component.
+
+    ``ProfileCountOutput.log_counts`` represents
+    ``log(predicted_count + count_pseudocount)`` for this MSE-family loss, so
+    the linear predictions are recovered directly as
+    ``exp(log_counts) - count_pseudocount`` before computing cosine
+    similarity. Predictions are intentionally not clamped: this preserves
+    gradients if an early-training prediction implies a small negative count
+    after pseudocount inversion, matching CREsted's unconstrained regression
+    output.
+
+    Args:
+        alpha: Weight for per-channel count MSE loss.
+        beta: Weight for per-channel profile multinomial loss.
+        cosine_weight: Independent weight for mean cosine distance. A value of
+            zero is exactly equivalent to :class:`MultitaskBPNetLoss`.
+    """
+
+    def __init__(
+        self,
+        alpha: float = 1.0,
+        beta: float = 1.0,
+        cosine_weight: float = 0.0,
+        **kwargs,
+    ):
+        super().__init__(alpha=alpha, beta=beta, **kwargs)
+        self.cosine_weight = cosine_weight
+
+    def loss_components(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> dict[str, torch.Tensor]:
+        # The parent validates the output type and the per-channel log_counts
+        # shape against these same targets, so both hold from here on.
+        components = super().loss_components(outputs, targets, **kwargs)
+        log_counts = cast(ProfileCountOutput, outputs).log_counts.float()
+
+        # MultitaskBPNetLoss pins log1p_targets=False, so targets are linear.
+        target_counts = targets.float().sum(dim=-1)
+        predicted_counts = torch.exp(log_counts) - self.count_pseudocount
+        similarity = F.cosine_similarity(predicted_counts, target_counts, dim=-1)
+        components["cosine_loss"] = (1.0 - similarity).mean()
+        return components
+
+    def forward(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> torch.Tensor:
+        components = self.loss_components(outputs, targets, **kwargs)
+        return (
+            self.profile_weight * components["profile_loss"]
+            + self.count_weight * components["count_loss"]
+            + self.cosine_weight * components["cosine_loss"]
         )
 
 

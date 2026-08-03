@@ -372,6 +372,11 @@ For quick training on custom data, use the model-specific scripts in the `tools/
         --pretrained-bias models/chrombpnet_bias/single-fold/fold_0/model.pt \
         --output-dir models/chrombpnet_multitask
     ```
+    With the default multinomial-MSE objective, add
+    `--cosine-weight VALUE` to supervise the direction of the per-task linear
+    count vector. A value of zero preserves the original objective exactly;
+    positive values select `MultitaskBPNetCosineLoss` and log
+    `train_cosine_loss` / `val_cosine_loss`.
 
 *   `tools/train_chrombpnet_multitask_differential.py`: Phase-2 differential fine-tuning for an existing multi-task ChromBPNet. Reloads the phase-1 accessibility branch as trainable, keeps the bias frozen, and supervises the `delta_count_pseudocount`-shrunk predicted log fold-change between `cond_b` and `cond_a` against the inline-derived per-peak target log fold-change, using `DifferentialCountLoss`. Pseudocount is derived from training data by default (data-driven noise floor); override with `--phase2-pseudocount-override`.
     ```bash

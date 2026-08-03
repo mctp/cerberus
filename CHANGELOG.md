@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **`cerberus.models.bpnet.MultitaskBPNetCosineLoss`**: `MultitaskBPNetLoss`
+  plus an independently weighted cosine distance between observed and
+  predicted per-condition *linear* total-count vectors. Exposed by
+  `tools/train_chrombpnet_multitask.py` as `--cosine-weight` for the default
+  `multinomial-mse` objective; `--cosine-weight 0` (the default) selects the
+  original `MultitaskBPNetLoss` and is behaviour-identical to before.
+
 ## [1.0.0a9] - 2026-06-24
 
 ### Added

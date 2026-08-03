@@ -231,6 +231,7 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 - **`class BPNetLoss(MSEMultinomialLoss)`** — BPNet Loss with parameters fixed to match chrombpnet-pytorch implementation.
 - **`class MultitaskBPNet(BPNet)`** — Multi-task BPNet: shared dilated tower with N condition-specific output channels.
 - **`class MultitaskBPNetLoss(MSEMultinomialLoss)`** — Multi-task BPNet loss: per-channel profile + count for :class:`MultitaskBPNet`.
+- **`class MultitaskBPNetCosineLoss(MultitaskBPNetLoss)`** — Multi-task BPNet loss with cross-condition count-direction supervision.
 - **`class MultitaskBPNetJointDifferentialLoss(MultitaskBPNetLoss)`** — Multi-task absolute BPNet loss with an added differential count target.
 - **`class BPNetMetricCollection(MetricCollection)`** — MetricCollection for BPNet models.
 - **`class DifferentialBPNetMetricCollection(MetricCollection)`** — MetricCollection for log-fold-change supervision (``DifferentialCountLoss``).

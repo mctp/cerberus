@@ -31,6 +31,7 @@ from tools.train_chrombpnet_multitask import (  # noqa: E402
     _load_targets_json,
     _merge_peaks,
     _sanitize_channel_name,
+    get_args,
 )
 
 
@@ -105,6 +106,23 @@ def test_load_targets_json_rejects_entry_without_bigwig(tmp_path: Path):
 def test_sanitize_channel_name_replaces_spaces():
     assert _sanitize_channel_name("two words") == "two_words"
     assert _sanitize_channel_name("ok") == "ok"
+
+
+def test_cosine_weight_cli_default_and_override(monkeypatch):
+    required = [
+        "train_chrombpnet_multitask.py",
+        "--targets-json",
+        "targets.json",
+        "--pretrained-bias",
+        "bias.pt",
+        "--output-dir",
+        "output",
+    ]
+    monkeypatch.setattr(sys, "argv", required)
+    assert get_args().cosine_weight == 0.0
+
+    monkeypatch.setattr(sys, "argv", [*required, "--cosine-weight", "300"])
+    assert get_args().cosine_weight == 300.0
 
 
 # ---------------------------------------------------------------------------

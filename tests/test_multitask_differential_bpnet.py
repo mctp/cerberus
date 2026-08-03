@@ -17,6 +17,7 @@ from cerberus.loss import DifferentialCountLoss
 from cerberus.models.bpnet import (
     JointBPNetMetricCollection,
     MultitaskBPNet,
+    MultitaskBPNetCosineLoss,
     MultitaskBPNetJointDifferentialLoss,
     MultitaskBPNetLoss,
 )
@@ -154,6 +155,96 @@ def test_multitask_bpnet_loss_phase1_roundtrip(model, seq, targets_2cond):
     assert loss.ndim == 0
     assert loss.item() > 0
     loss.backward()
+
+
+def test_multitask_cosine_loss_matches_linear_count_formula():
+    targets = torch.zeros(2, 3, 4)
+    target_counts = torch.tensor([[1.0, 2.0, 3.0], [4.0, 1.0, 2.0]])
+    targets[:, :, 0] = target_counts
+    predicted_counts = torch.tensor([[3.0, 2.0, 1.0], [2.0, 1.0, 4.0]])
+    output = ProfileCountOutput(
+        logits=torch.zeros_like(targets),
+        log_counts=torch.log(predicted_counts + 7.0),
+    )
+    loss_fn = MultitaskBPNetCosineLoss(
+        alpha=2.0,
+        beta=0.5,
+        cosine_weight=11.0,
+        count_pseudocount=7.0,
+    )
+    components = loss_fn.loss_components(output, targets)
+    expected_cosine = (
+        1.0
+        - torch.nn.functional.cosine_similarity(predicted_counts, target_counts, dim=-1)
+    ).mean()
+    expected_total = (
+        0.5 * components["profile_loss"]
+        + 2.0 * components["count_loss"]
+        + 11.0 * expected_cosine
+    )
+
+    torch.testing.assert_close(components["cosine_loss"], expected_cosine)
+    torch.testing.assert_close(loss_fn(output, targets), expected_total)
+
+
+def test_multitask_cosine_weight_zero_is_standard_loss():
+    targets = torch.rand(3, 2, 8)
+    output = ProfileCountOutput(
+        logits=torch.randn(3, 2, 8),
+        log_counts=torch.randn(3, 2),
+    )
+    standard = MultitaskBPNetLoss(alpha=2.0, beta=0.5, count_pseudocount=3.0)
+    cosine = MultitaskBPNetCosineLoss(
+        alpha=2.0,
+        beta=0.5,
+        cosine_weight=0.0,
+        count_pseudocount=3.0,
+    )
+    torch.testing.assert_close(cosine(output, targets), standard(output, targets))
+
+
+def test_multitask_cosine_component_is_scale_invariant_and_differentiable():
+    targets = torch.rand(3, 4, 9)
+    log_counts = torch.randn(3, 4, requires_grad=True)
+    output = ProfileCountOutput(
+        logits=torch.randn(3, 4, 9),
+        log_counts=log_counts,
+    )
+    loss_fn = MultitaskBPNetCosineLoss(cosine_weight=100.0, count_pseudocount=0.0)
+    original = loss_fn.loss_components(output, targets)["cosine_loss"]
+    scaled = loss_fn.loss_components(output, targets * 13.0)["cosine_loss"]
+    torch.testing.assert_close(original, scaled)
+
+    (100.0 * original).backward()
+    assert log_counts.grad is not None
+    assert torch.isfinite(log_counts.grad).all()
+    assert log_counts.grad.abs().sum() > 0
+
+
+def test_multitask_cosine_inversion_matches_direct_formula():
+    log_counts = torch.tensor(
+        [[1.2, 2.4, 0.7], [3.1, 1.8, 2.2]],
+        requires_grad=True,
+    )
+    targets = torch.rand(2, 3, 5)
+    output = ProfileCountOutput(
+        logits=torch.randn(2, 3, 5),
+        log_counts=log_counts,
+    )
+    loss_fn = MultitaskBPNetCosineLoss(
+        cosine_weight=100.0,
+        count_pseudocount=7.0,
+    )
+    observed = loss_fn.loss_components(output, targets)["cosine_loss"]
+    direct_counts = torch.exp(log_counts) - 7.0
+    expected = (
+        1.0
+        - torch.nn.functional.cosine_similarity(
+            direct_counts, targets.sum(dim=-1), dim=-1
+        )
+    ).mean()
+
+    torch.testing.assert_close(observed, expected)
 
 
 def test_joint_differential_loss_adds_delta_with_count_weight():

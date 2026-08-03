@@ -8,6 +8,7 @@ from .bpnet import (
     DifferentialBPNetMetricCollection,
     JointBPNetMetricCollection,
     MultitaskBPNet,
+    MultitaskBPNetCosineLoss,
     MultitaskBPNetJointDifferentialLoss,
     MultitaskBPNetLoss,
 )
@@ -26,6 +27,7 @@ __all__ = [
     "DifferentialBPNetMetricCollection",
     "JointBPNetMetricCollection",
     "MultitaskBPNet",
+    "MultitaskBPNetCosineLoss",
     "MultitaskBPNetJointDifferentialLoss",
     "MultitaskBPNetLoss",
     "ChromBPNet",

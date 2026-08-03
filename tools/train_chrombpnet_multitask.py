@@ -333,6 +333,17 @@ def get_args() -> argparse.Namespace:
     )
     parser.add_argument("--alpha", type=_parse_alpha, default="adaptive")
     parser.add_argument("--beta", type=float, default=1.0)
+    parser.add_argument(
+        "--cosine-weight",
+        type=float,
+        default=0.0,
+        help=(
+            "Independent weight on cosine distance between observed and "
+            "predicted linear total-count vectors across tasks. Zero preserves "
+            "the original MultitaskBPNetLoss exactly. Only supported with "
+            "--loss multinomial-mse."
+        ),
+    )
 
     # --- Optimisation ---
     parser.add_argument("--learning-rate", type=float, default=1e-3)
@@ -474,6 +485,14 @@ def main() -> None:
             gradient_clip_val=None,
         )
 
+        if args.cosine_weight < 0:
+            raise ValueError("--cosine-weight must be non-negative")
+        if args.cosine_weight and args.loss != "multinomial-mse":
+            raise ValueError(
+                "--cosine-weight is currently supported only with "
+                "--loss multinomial-mse"
+            )
+
         if args.loss == "bpaitac-pnll":
             count_pseudocount_scaled = 0.0
             loss_cls = "cerberus.loss.BPAITACPoissonNLLLoss"
@@ -515,9 +534,18 @@ def main() -> None:
             count_pseudocount_scaled = resolve_count_pseudocount_from_args(
                 args, bin_size=output_bin_size, target_scale=target_scale,
             )
-            loss_cls = "cerberus.models.bpnet.MultitaskBPNetLoss"
-            loss_args = {"alpha": args.alpha, "beta": args.beta}
-            model_name = "MultitaskChromBPNet"
+            if args.cosine_weight == 0:
+                loss_cls = "cerberus.models.bpnet.MultitaskBPNetLoss"
+                loss_args = {"alpha": args.alpha, "beta": args.beta}
+                model_name = "MultitaskChromBPNet"
+            else:
+                loss_cls = "cerberus.models.bpnet.MultitaskBPNetCosineLoss"
+                loss_args = {
+                    "alpha": args.alpha,
+                    "beta": args.beta,
+                    "cosine_weight": args.cosine_weight,
+                }
+                model_name = "MultitaskChromBPNet_Cosine"
             metrics_args = {}
 
         model_args = {

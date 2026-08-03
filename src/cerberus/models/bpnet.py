@@ -1,4 +1,5 @@
 import logging
+from typing import cast
 
 import torch
 import torch.nn as nn
@@ -556,6 +557,67 @@ class MultitaskBPNetLoss(MSEMultinomialLoss):
             count_weight=alpha,
             profile_weight=beta,
             **kwargs,
+        )
+
+
+class MultitaskBPNetCosineLoss(MultitaskBPNetLoss):
+    """Multi-task BPNet loss with cross-condition count-direction supervision.
+
+    This retains the standard per-condition profile multinomial and log-count
+    MSE terms, then adds cosine distance between the observed and predicted
+    *linear* total-count vectors across task channels for each region.  It is
+    analogous to CREsted's multi-output cosine term: multiplying every task
+    count for a region by a common scalar does not affect this component.
+
+    ``ProfileCountOutput.log_counts`` represents
+    ``log(predicted_count + count_pseudocount)`` for this MSE-family loss, so
+    the linear predictions are recovered directly as
+    ``exp(log_counts) - count_pseudocount`` before computing cosine
+    similarity. Predictions are intentionally not clamped: this preserves
+    gradients if an early-training prediction implies a small negative count
+    after pseudocount inversion, matching CREsted's unconstrained regression
+    output.
+
+    Args:
+        alpha: Weight for per-channel count MSE loss.
+        beta: Weight for per-channel profile multinomial loss.
+        cosine_weight: Independent weight for mean cosine distance. A value of
+            zero is exactly equivalent to :class:`MultitaskBPNetLoss`.
+    """
+
+    def __init__(
+        self,
+        alpha: float = 1.0,
+        beta: float = 1.0,
+        cosine_weight: float = 0.0,
+        **kwargs,
+    ):
+        super().__init__(alpha=alpha, beta=beta, **kwargs)
+        self.cosine_weight = cosine_weight
+
+    def loss_components(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> dict[str, torch.Tensor]:
+        # The parent validates the output type and the per-channel log_counts
+        # shape against these same targets, so both hold from here on.
+        components = super().loss_components(outputs, targets, **kwargs)
+        log_counts = cast(ProfileCountOutput, outputs).log_counts.float()
+
+        # MultitaskBPNetLoss pins log1p_targets=False, so targets are linear.
+        target_counts = targets.float().sum(dim=-1)
+        predicted_counts = torch.exp(log_counts) - self.count_pseudocount
+        similarity = F.cosine_similarity(predicted_counts, target_counts, dim=-1)
+        components["cosine_loss"] = (1.0 - similarity).mean()
+        return components
+
+    def forward(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> torch.Tensor:
+        components = self.loss_components(outputs, targets, **kwargs)
+        return (
+            self.profile_weight * components["profile_loss"]
+            + self.count_weight * components["count_loss"]
+            + self.cosine_weight * components["cosine_loss"]
         )
 
 
