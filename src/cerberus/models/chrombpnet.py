@@ -9,12 +9,13 @@ implementation.
 
 import logging
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, cast
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from cerberus.layers import DilatedResidualBlock
 from cerberus.models.bpnet import BPNet
 from cerberus.output import ProfileCountOutput
 
@@ -181,6 +182,7 @@ class ChromBPNet(nn.Module):
         bias_count_mode: str = "profile_and_counts",
         accessibility_count_mode: str = "log_counts",
         count_pseudocount: float = 1.0,
+        accessibility_l2: float = 0.0,
         shared_bias: bool = False,
     ):
         super().__init__()
@@ -199,6 +201,8 @@ class ChromBPNet(nn.Module):
             )
         if count_pseudocount < 0:
             raise ValueError("count_pseudocount must be >= 0")
+        if accessibility_l2 < 0:
+            raise ValueError("accessibility_l2 must be >= 0")
         if input_channels is None:
             input_channels = ["A", "C", "G", "T"]
         if output_channels is None:
@@ -234,6 +238,7 @@ class ChromBPNet(nn.Module):
         self.bias_count_mode = bias_count_mode
         self.accessibility_count_mode = accessibility_count_mode
         self.count_pseudocount = float(count_pseudocount)
+        self.accessibility_l2 = float(accessibility_l2)
         self.output_len = output_len
         self.accessibility_model = BPNet(**acc_kw)
         self.bias_model = BPNet(**bias_kw)
@@ -260,6 +265,16 @@ class ChromBPNet(nn.Module):
             accessibility_count_mode,
             shared_bias,
         )
+
+    def accessibility_regularization_loss(self) -> torch.Tensor | None:
+        """Return convolution-only accessibility L2, matching DeepPBMC."""
+        if self.accessibility_l2 == 0:
+            return None
+        penalty = self.accessibility_model.iconv.weight.square().sum()
+        for module in self.accessibility_model.res_layers:
+            layer = cast(DilatedResidualBlock, module)
+            penalty = penalty + layer.conv.weight.square().sum()
+        return self.accessibility_l2 * penalty
 
     def _accessibility_log_counts(self, raw_counts: torch.Tensor) -> torch.Tensor:
         """Return accessibility counts in the public log-total contract."""
@@ -316,9 +331,15 @@ class ChromBPNet(nn.Module):
             )
         else:
             combined_log_counts = accessibility_log_counts
+        regularization = self.accessibility_regularization_loss()
         return ProfileCountOutput(
             logits=combined_logits,
             log_counts=combined_log_counts,
+            regularization_loss=(
+                None
+                if regularization is None
+                else regularization.expand(combined_logits.shape[0])
+            ),
         )
 
 
@@ -367,6 +388,7 @@ class MultitaskChromBPNet(ChromBPNet):
         bias_count_mode: str = "profile_and_counts",
         accessibility_count_mode: str = "log_counts",
         count_pseudocount: float = 1.0,
+        accessibility_l2: float = 0.0,
     ):
         if output_channels is None or len(output_channels) < 2:
             raise ValueError(
@@ -413,6 +435,7 @@ class MultitaskChromBPNet(ChromBPNet):
             bias_count_mode=bias_count_mode,
             accessibility_count_mode=accessibility_count_mode,
             count_pseudocount=count_pseudocount,
+            accessibility_l2=accessibility_l2,
             shared_bias=True,
         )
 

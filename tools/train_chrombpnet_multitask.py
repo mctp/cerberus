@@ -312,6 +312,37 @@ def get_args() -> argparse.Namespace:
     parser.add_argument("--conv-kernel-size", type=int, default=21)
     parser.add_argument("--dil-kernel-size", type=int, default=3)
     parser.add_argument("--profile-kernel-size", type=int, default=75)
+    parser.add_argument(
+        "--accessibility-stem-activation",
+        choices=["relu", "gelu"],
+        default="relu",
+        help="Activation after the accessibility stem; bias remains ReLU.",
+    )
+    parser.add_argument(
+        "--accessibility-tower-activation",
+        choices=["relu", "gelu"],
+        default="relu",
+        help="Activation in accessibility residual blocks; bias remains ReLU.",
+    )
+    parser.add_argument(
+        "--accessibility-batch-norm",
+        action="store_true",
+        help=(
+            "Add BatchNorm after the accessibility stem and every dilated "
+            "convolution. The frozen bias branch is unchanged."
+        ),
+    )
+    parser.add_argument("--accessibility-stem-dropout", type=float, default=0.0)
+    parser.add_argument("--accessibility-dropout", type=float, default=0.0)
+    parser.add_argument(
+        "--accessibility-l2",
+        type=float,
+        default=0.0,
+        help=(
+            "Explicit L2 coefficient for accessibility stem/dilated convolution "
+            "kernels only; independent of optimizer weight decay."
+        ),
+    )
 
     # --- Bias branch architecture (must match stage-1 trainer) ---
     parser.add_argument("--bias-filters", type=int, default=128)
@@ -526,6 +557,14 @@ def main() -> None:
 
         if args.cosine_weight < 0:
             raise ValueError("--cosine-weight must be non-negative")
+        for name, value in (
+            ("--accessibility-stem-dropout", args.accessibility_stem_dropout),
+            ("--accessibility-dropout", args.accessibility_dropout),
+        ):
+            if not 0 <= value < 1:
+                raise ValueError(f"{name} must satisfy 0 <= value < 1")
+        if args.accessibility_l2 < 0:
+            raise ValueError("--accessibility-l2 must be >= 0")
         if args.cosine_weight and args.loss != "multinomial-mse":
             raise ValueError(
                 "--cosine-weight is currently supported only with "
@@ -608,13 +647,20 @@ def main() -> None:
             "bias_count_mode": args.bias_count_mode,
             "accessibility_count_mode": args.accessibility_count_mode,
             "count_pseudocount": count_pseudocount_scaled,
+            "accessibility_l2": args.accessibility_l2,
             "accessibility_args": {
                 "filters": args.filters,
                 "n_dilated_layers": args.n_layers,
                 "conv_kernel_size": args.conv_kernel_size,
                 "dil_kernel_size": args.dil_kernel_size,
                 "profile_kernel_size": args.profile_kernel_size,
-                "activation": "relu",
+                "activation": args.accessibility_tower_activation,
+                "stem_activation": args.accessibility_stem_activation,
+                "batch_norm": args.accessibility_batch_norm,
+                "batch_norm_momentum": 0.1,
+                "batch_norm_epsilon": 1e-3,
+                "stem_dropout": args.accessibility_stem_dropout,
+                "dropout": args.accessibility_dropout,
                 "weight_norm": False,
                 "residual_architecture": args.residual_architecture,
             },

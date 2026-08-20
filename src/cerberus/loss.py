@@ -479,15 +479,21 @@ class MSEMultinomialLoss(nn.Module):
                 target_global_count + self.count_pseudocount
             )
             count_loss = F.mse_loss(pred_log_counts.flatten(), target_log_global_count)
-        return {"profile_loss": profile_loss, "count_loss": count_loss}
+        components = {"profile_loss": profile_loss, "count_loss": count_loss}
+        if outputs.regularization_loss is not None:
+            components["regularization_loss"] = (
+                outputs.regularization_loss.float().mean()
+            )
+        return components
 
     def forward(
         self, outputs: object, targets: torch.Tensor, **kwargs: object
     ) -> torch.Tensor:
         components = self.loss_components(outputs, targets, **kwargs)
-        return (
+        return add_regularization(
             self.profile_weight * components["profile_loss"]
-            + self.count_weight * components["count_loss"]
+            + self.count_weight * components["count_loss"],
+            components,
         )
 
 

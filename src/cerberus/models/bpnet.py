@@ -7,7 +7,12 @@ import torch.nn.functional as F
 from torch.nn.utils.parametrizations import weight_norm as _apply_weight_norm
 from torchmetrics import MetricCollection
 
-from cerberus.loss import CosineMSELogLoss, DifferentialCountLoss, MSEMultinomialLoss
+from cerberus.loss import (
+    CosineMSELogLoss,
+    DifferentialCountLoss,
+    MSEMultinomialLoss,
+    add_regularization,
+)
 
 logger = logging.getLogger(__name__)
 from cerberus.layers import DilatedResidualBlock
@@ -83,6 +88,12 @@ class BPNet(nn.Module):
         activation: str = "relu",
         weight_norm: bool = False,
         residual_architecture: str = "residual_pre-activation_conv",
+        stem_activation: str | None = None,
+        batch_norm: bool = False,
+        batch_norm_momentum: float = 0.1,
+        batch_norm_epsilon: float = 1e-3,
+        stem_dropout: float = 0.0,
+        dropout: float = 0.0,
     ):
         super().__init__()
         if input_channels is None:
@@ -109,22 +120,39 @@ class BPNet(nn.Module):
         self.final_tower_relu = nn.ReLU()
 
         # 1. Initial Convolution (plain — weight_norm applied after reinit if requested)
-        self.iconv: nn.Module = nn.Conv1d(
+        self.iconv: nn.Conv1d = nn.Conv1d(
             self.n_input_channels,
             filters,
             kernel_size=conv_kernel_size,
             padding="valid",
+            bias=not batch_norm,
+        )
+        self.iconv_batch_norm: nn.Module = (
+            nn.BatchNorm1d(
+                filters,
+                eps=batch_norm_epsilon,
+                momentum=batch_norm_momentum,
+            )
+            if batch_norm
+            else nn.Identity()
+        )
+        self.iconv_dropout: nn.Module = (
+            nn.Dropout(stem_dropout) if stem_dropout > 0 else nn.Identity()
         )
 
         # Activation module used for the initial conv output when the selected
         # residual architecture is post-activation.
-        if activation == "relu":
+        resolved_stem_activation = (
+            activation if stem_activation is None else stem_activation
+        )
+        if resolved_stem_activation == "relu":
             self.iconv_act: nn.Module = nn.ReLU()
-        elif activation == "gelu":
+        elif resolved_stem_activation == "gelu":
             self.iconv_act = nn.GELU()
         else:
             raise ValueError(
-                f"BPNet: unsupported activation {activation!r}. Must be 'relu' or 'gelu'."
+                "BPNet: unsupported stem_activation "
+                f"{resolved_stem_activation!r}. Must be 'relu' or 'gelu'."
             )
 
         # 2. Dilated Residual Tower (built plain — weight_norm applied after reinit if requested)
@@ -140,6 +168,10 @@ class BPNet(nn.Module):
                     activation=activation,
                     weight_norm=False,
                     residual_architecture=residual_architecture,
+                    batch_norm=batch_norm,
+                    batch_norm_momentum=batch_norm_momentum,
+                    batch_norm_epsilon=batch_norm_epsilon,
+                    dropout=dropout,
                 )
             )
 
@@ -172,11 +204,16 @@ class BPNet(nn.Module):
 
         logger.info(
             "BPNet initialized: filters=%d, n_dilated_layers=%d, activation=%s, "
+            "stem_activation=%s, batch_norm=%s, stem_dropout=%.3g, dropout=%.3g, "
             "weight_norm=%s, residual_architecture=%s, iconv_activation_before_tower=%s, "
             "final_tower_relu=%s",
             filters,
             n_dilated_layers,
             activation,
+            resolved_stem_activation,
+            batch_norm,
+            stem_dropout,
+            dropout,
             weight_norm,
             residual_architecture,
             self._activate_iconv_before_tower,
@@ -254,9 +291,10 @@ class BPNet(nn.Module):
         # 1. Initial Conv
         # bpnet-refactor pre-activation variants pass an unactivated tensor into
         # the first dilated block. The post-activation variant applies activation here.
-        x = self.iconv(x)
+        x = self.iconv_batch_norm(self.iconv(x))
         if self._activate_iconv_before_tower:
             x = self.iconv_act(x)
+        x = self.iconv_dropout(x)
 
         # 2. Residual Tower
         for layer in self.res_layers:
@@ -337,6 +375,12 @@ class BPNet1024(BPNet):
         activation: str = "relu",
         weight_norm: bool = False,
         residual_architecture: str = "residual_pre-activation_conv",
+        stem_activation: str | None = None,
+        batch_norm: bool = False,
+        batch_norm_momentum: float = 0.1,
+        batch_norm_epsilon: float = 1e-3,
+        stem_dropout: float = 0.0,
+        dropout: float = 0.0,
     ):
         super().__init__(
             input_len=input_len,
@@ -353,6 +397,12 @@ class BPNet1024(BPNet):
             activation=activation,
             weight_norm=weight_norm,
             residual_architecture=residual_architecture,
+            stem_activation=stem_activation,
+            batch_norm=batch_norm,
+            batch_norm_momentum=batch_norm_momentum,
+            batch_norm_epsilon=batch_norm_epsilon,
+            stem_dropout=stem_dropout,
+            dropout=dropout,
         )
 
 
@@ -614,10 +664,11 @@ class MultitaskBPNetCosineLoss(MultitaskBPNetLoss):
         self, outputs: object, targets: torch.Tensor, **kwargs: object
     ) -> torch.Tensor:
         components = self.loss_components(outputs, targets, **kwargs)
-        return (
+        return add_regularization(
             self.profile_weight * components["profile_loss"]
             + self.count_weight * components["count_loss"]
-            + self.cosine_weight * components["cosine_loss"]
+            + self.cosine_weight * components["cosine_loss"],
+            components,
         )
 
 
