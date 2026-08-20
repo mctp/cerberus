@@ -52,6 +52,70 @@ class ModelOutput:
 
 
 @dataclass
+class PeakRegressionOutput(ModelOutput):
+    """Output for models predicting one scalar signal value per task.
+
+    ``regularization_loss`` is repeated once per batch item so training losses
+    can average it before adding it to the data objective. It is training-only
+    metadata and is excluded from model and interval aggregation.
+    """
+
+    predictions: torch.Tensor  # (Batch, Channels)
+    regularization_loss: torch.Tensor | None = dataclasses.field(
+        default=None,
+        metadata={"aggregate": False},
+    )  # (Batch,)
+
+    def detach(self) -> PeakRegressionOutput:
+        return PeakRegressionOutput(
+            predictions=self.predictions.detach(),
+            regularization_loss=(
+                None
+                if self.regularization_loss is None
+                else self.regularization_loss.detach()
+            ),
+            out_interval=self.out_interval,
+        )
+
+
+def reduce_peak_regression_tensors(
+    outputs: object,
+    targets: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Return matching ``(batch, task)`` peak-regression tensors.
+
+    Unwraps :class:`PeakRegressionOutput` predictions and mean-reduces
+    base-resolution ``(batch, task, length)`` targets, matching CREsted's
+    ``target="mean"`` import convention. Bare prediction tensors are also
+    accepted so losses and metrics can be used independently of a model.
+    """
+    if isinstance(outputs, PeakRegressionOutput):
+        predictions = outputs.predictions.float()
+    elif isinstance(outputs, torch.Tensor):
+        predictions = outputs.float()
+    else:
+        raise TypeError(
+            "Peak regression requires PeakRegressionOutput or a Tensor, "
+            f"got {type(outputs).__name__}"
+        )
+    targets = targets.float()
+    if targets.ndim == 3:
+        targets = targets.mean(dim=-1)
+    elif targets.ndim != 2:
+        raise ValueError(
+            "Peak regression requires targets shaped (B, C) or (B, C, L), "
+            f"got {tuple(targets.shape)}"
+        )
+    # Targets are 2-D here, so this also pins predictions to (B, C).
+    if predictions.shape != targets.shape:
+        raise ValueError(
+            "Peak regression requires predictions and reduced targets to "
+            f"match, got {tuple(predictions.shape)} and {tuple(targets.shape)}"
+        )
+    return predictions, targets
+
+
+@dataclass
 class ProfileLogits(ModelOutput):
     """Output for models predicting a profile shape as unnormalized log-probabilities.
 
@@ -90,11 +154,21 @@ class ProfileCountOutput(ProfileLogits):
     """
 
     log_counts: torch.Tensor  # (Batch, Channels)
+    regularization_loss: torch.Tensor | None = dataclasses.field(
+        default=None,
+        kw_only=True,
+        metadata={"aggregate": False},
+    )  # (Batch,)
 
     def detach(self) -> ProfileCountOutput:
         return ProfileCountOutput(
             logits=self.logits.detach(),
             log_counts=self.log_counts.detach(),
+            regularization_loss=(
+                None
+                if self.regularization_loss is None
+                else self.regularization_loss.detach()
+            ),
             out_interval=self.out_interval,
         )
 
@@ -121,6 +195,11 @@ class FactorizedProfileCountOutput(ProfileCountOutput):
             bias_log_counts=self.bias_log_counts.detach(),
             signal_logits=self.signal_logits.detach(),
             signal_log_counts=self.signal_log_counts.detach(),
+            regularization_loss=(
+                None
+                if self.regularization_loss is None
+                else self.regularization_loss.detach()
+            ),
             out_interval=self.out_interval,
         )
 
@@ -247,7 +326,9 @@ def aggregate_intervals(
     """Merges predictions from multiple genomic intervals into a single ModelOutput.
 
     Delegates per-tensor spatial merging to ``aggregate_tensor_track_values``.
-    All intervals must be on the same chromosome and strand.
+    Dataclass fields marked ``metadata={"aggregate": False}`` are training-only
+    and retain their constructor default in the merged output. All intervals
+    must be on the same chromosome and strand.
 
     Args:
         outputs: Per-interval output dicts (from ``unbatch_modeloutput``).
@@ -259,7 +340,15 @@ def aggregate_intervals(
     Returns:
         A single ModelOutput covering the union of all input intervals.
     """
-    keys = [k for k in outputs[0].keys() if isinstance(outputs[0][k], torch.Tensor)]
+    if output_cls is None:
+        raise ValueError("output_cls must be provided to aggregate_intervals")
+
+    keys = [
+        field.name
+        for field in dataclasses.fields(output_cls)
+        if field.metadata.get("aggregate", True)
+        and isinstance(outputs[0].get(field.name), torch.Tensor)
+    ]
 
     chrom = intervals[0].chrom
     strand = intervals[0].strand
@@ -275,9 +364,6 @@ def aggregate_intervals(
         )
         aggregated_components[key] = torch.from_numpy(agg_np)
 
-    if output_cls is None:
-        raise ValueError("output_cls must be provided to aggregate_intervals")
-
     logger.debug(f"Aggregated {len(outputs)} intervals into {merged_interval}")
     return output_cls(**aggregated_components, out_interval=merged_interval)
 
@@ -290,8 +376,10 @@ def aggregate_models(
     """Ensembles outputs from multiple models by reducing each tensor field.
 
     All outputs must be the same ModelOutput subclass with identically-shaped
-    tensors. The out_interval is taken from the first output (all models
-    predict on the same intervals).
+    tensors. Dataclass fields marked ``metadata={"aggregate": False}`` are
+    training-only and retain their constructor default in the ensembled output.
+    The out_interval is taken from the first output (all models predict on the
+    same intervals).
 
     When *masks* is provided, each mask is a ``(B,)`` bool tensor indicating
     which batch samples the corresponding model contributed to.  The
@@ -313,17 +401,16 @@ def aggregate_models(
         for out in outputs
     ]
     keys = [
-        k
-        for k in output_dicts[0].keys()
-        if isinstance(output_dicts[0][k], torch.Tensor)
+        field.name
+        for field in dataclasses.fields(outputs[0])
+        if field.metadata.get("aggregate", True)
+        and isinstance(output_dicts[0][field.name], torch.Tensor)
     ]
 
     # Pre-compute mask quantities once (independent of per-field tensor shape).
     if masks is not None:
         if method != "mean":
-            raise ValueError(
-                f"Masked aggregation only supports 'mean', got '{method}'"
-            )
+            raise ValueError(f"Masked aggregation only supports 'mean', got '{method}'")
         mask_stacked = torch.stack(masks)  # (M, B)
         count = mask_stacked.sum(dim=0).clamp_min(1)  # (B,)
 
@@ -340,15 +427,9 @@ def aggregate_models(
         else:
             # Broadcast (M, B) mask to match this field's shape (M, B, ...)
             extra_dims = stacked.ndim - mask_stacked.ndim
-            mask_broad = mask_stacked.reshape(
-                *mask_stacked.shape, *((1,) * extra_dims)
-            )
-            count_broad = count.reshape(
-                *count.shape, *((1,) * extra_dims)
-            )
-            aggregated_elements[key] = (
-                (stacked * mask_broad).sum(dim=0) / count_broad
-            )
+            mask_broad = mask_stacked.reshape(*mask_stacked.shape, *((1,) * extra_dims))
+            count_broad = count.reshape(*count.shape, *((1,) * extra_dims))
+            aggregated_elements[key] = (stacked * mask_broad).sum(dim=0) / count_broad
 
     cls = type(outputs[0])
     out_int = outputs[0].out_interval
@@ -569,9 +650,9 @@ def compute_channel_log_counts(
         if log_counts.shape[-1] == 1 and n_channels > 1:
             import math
 
-            log_counts = log_counts.expand(*log_counts.shape[:-1], n_channels) - math.log(
-                n_channels
-            )
+            log_counts = log_counts.expand(
+                *log_counts.shape[:-1], n_channels
+            ) - math.log(n_channels)
 
         return log_counts
 

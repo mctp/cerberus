@@ -36,6 +36,19 @@ class CerberusLoss(Protocol):
     ) -> torch.Tensor: ...
 
 
+def _signed_log1p(values: torch.Tensor, multiplier: float) -> torch.Tensor:
+    """CREsted's sign-preserving ``log1p`` transform.
+
+    Returns ``sign(x) * log1p(multiplier * abs(x))``, written as the
+    difference of the positive and negative branches so it stays
+    differentiable at zero. Shared by the CREsted loss and DeepPBMC's
+    log-space metrics.
+    """
+    return torch.log1p(multiplier * values.clamp_min(0.0)) - torch.log1p(
+        (multiplier * values.clamp_max(0.0)).abs()
+    )
+
+
 class ProfilePoissonNLLLoss(nn.PoissonNLLLoss):
     """
     Poisson NLL Loss on Profile LogRates.

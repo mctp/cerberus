@@ -2,10 +2,123 @@ from typing import Any, cast
 
 import torch
 import torch.nn.functional as F
-from torchmetrics import MeanSquaredError, Metric, MetricCollection
+from torchmetrics import MeanAbsoluteError, MeanSquaredError, Metric, MetricCollection
+from torchmetrics.regression import ConcordanceCorrCoef, PearsonCorrCoef
 
 from cerberus.output import ProfileCountOutput, ProfileLogits, ProfileLogRates
 from cerberus.pseudocount import _log_count_plus_pseudocount
+
+
+def _prepare_multitask_correlation_inputs(
+    predictions: torch.Tensor,
+    targets: torch.Tensor,
+    log1p_multiplier: float | None,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Validate and optionally transform ``(region, task)`` tensors."""
+    if predictions.shape != targets.shape:
+        raise ValueError(
+            "predictions and targets must have the same shape, got "
+            f"{tuple(predictions.shape)} and {tuple(targets.shape)}"
+        )
+    if predictions.ndim != 2:
+        raise ValueError(
+            "multitask correlations require tensors shaped (regions, tasks), "
+            f"got {tuple(predictions.shape)}"
+        )
+
+    predictions = predictions.float()
+    targets = targets.float()
+    if log1p_multiplier is not None:
+        predictions = torch.log1p(log1p_multiplier * predictions.clamp_min(0.0))
+        targets = torch.log1p(log1p_multiplier * targets)
+    return predictions, targets
+
+
+def _validate_log1p_multiplier(log1p_multiplier: float | None) -> None:
+    """Reject invalid optional multipliers at metric construction."""
+    if log1p_multiplier is not None and log1p_multiplier <= 0:
+        raise ValueError("log1p_multiplier must be positive")
+
+
+class PerTaskPearsonCorrCoef(PearsonCorrCoef):
+    """Pearson correlation across regions independently for every task.
+
+    Updates accept matching ``(regions, tasks)`` tensors. ``compute()``
+    returns a length-``num_tasks`` tensor, preserving task order. A constant
+    prediction or target column produces ``NaN`` for that task. When
+    ``log1p_multiplier`` is set, both tensors are transformed before
+    accumulation; predictions are clamped at zero first to match CREsted's
+    non-negative peak-regression metric.
+    """
+
+    def __init__(
+        self,
+        num_tasks: int,
+        *,
+        log1p_multiplier: float | None = None,
+        **kwargs: Any,
+    ) -> None:
+        if num_tasks < 2:
+            raise ValueError("num_tasks must be at least 2")
+        _validate_log1p_multiplier(log1p_multiplier)
+        super().__init__(num_outputs=num_tasks, **kwargs)
+        self.log1p_multiplier = log1p_multiplier
+
+    def update(self, predictions: torch.Tensor, targets: torch.Tensor) -> None:
+        predictions, targets = _prepare_multitask_correlation_inputs(
+            predictions, targets, self.log1p_multiplier
+        )
+        if predictions.shape[1] != self.num_outputs:
+            raise ValueError(
+                f"expected {self.num_outputs} tasks, got {predictions.shape[1]}"
+            )
+        super().update(predictions, targets)
+
+
+class FlattenedPearsonCorrCoef(PearsonCorrCoef):
+    """One Pearson correlation pooled across all regions and tasks.
+
+    Updates accept matching ``(regions, tasks)`` tensors and flatten them to
+    one vector. This differs from averaging the correlations returned by
+    :class:`PerTaskPearsonCorrCoef` because between-task scale differences
+    contribute to the pooled statistic.
+    """
+
+    def __init__(
+        self,
+        *,
+        log1p_multiplier: float | None = None,
+        **kwargs: Any,
+    ) -> None:
+        _validate_log1p_multiplier(log1p_multiplier)
+        super().__init__(num_outputs=1, **kwargs)
+        self.log1p_multiplier = log1p_multiplier
+
+    def update(self, predictions: torch.Tensor, targets: torch.Tensor) -> None:
+        predictions, targets = _prepare_multitask_correlation_inputs(
+            predictions, targets, self.log1p_multiplier
+        )
+        super().update(predictions.flatten(), targets.flatten())
+
+
+class FlattenedConcordanceCorrCoef(ConcordanceCorrCoef):
+    """One concordance correlation pooled across all regions and tasks."""
+
+    def __init__(
+        self,
+        *,
+        log1p_multiplier: float | None = None,
+        **kwargs: Any,
+    ) -> None:
+        _validate_log1p_multiplier(log1p_multiplier)
+        super().__init__(num_outputs=1, **kwargs)
+        self.log1p_multiplier = log1p_multiplier
+
+    def update(self, predictions: torch.Tensor, targets: torch.Tensor) -> None:
+        predictions, targets = _prepare_multitask_correlation_inputs(
+            predictions, targets, self.log1p_multiplier
+        )
+        super().update(predictions.flatten(), targets.flatten())
 
 
 def _per_example_pearson(

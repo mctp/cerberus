@@ -34,7 +34,13 @@ from .variants import Variant, compute_variant_effects, generate_variants, load_
 from .predict_variants import VariantResult, score_variants, score_variants_from_ensemble
 from .utils import get_precision_kwargs, parse_use_folds, resolve_device
 from .logging import setup_logging
+from .metrics import (
+    FlattenedConcordanceCorrCoef,
+    FlattenedPearsonCorrCoef,
+    PerTaskPearsonCorrCoef,
+)
 from .module import CerberusModule, instantiate, instantiate_model
+from .output import reduce_peak_regression_tensors
 from .pseudocount import (
     resolve_noise_floor_pseudocount,
     resolve_read_coverage_pseudocount,
@@ -57,6 +63,10 @@ __all__ = [
     "load_vcf",
     "variant_to_ref_alt",
     "compute_variant_effects",
+    "reduce_peak_regression_tensors",
+    "PerTaskPearsonCorrCoef",
+    "FlattenedPearsonCorrCoef",
+    "FlattenedConcordanceCorrCoef",
     # Config
     "GenomeConfig",
     "DataConfig",

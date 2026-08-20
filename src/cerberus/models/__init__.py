@@ -14,6 +14,7 @@ from .bpnet import (
 )
 from .chrombpnet import ChromBPNet, MultitaskChromBPNet
 from .dalmatian import Dalmatian
+from .deeppbmc import DeepPBMC, DeepPBMCMetricCollection
 from .gopher import GlobalProfileCNN
 from .pomeranian import Pomeranian, PomeranianK5, PomeranianMetricCollection
 
@@ -33,6 +34,8 @@ __all__ = [
     "ChromBPNet",
     "MultitaskChromBPNet",
     "Dalmatian",
+    "DeepPBMC",
+    "DeepPBMCMetricCollection",
     "GlobalProfileCNN",
     "Pomeranian",
     "PomeranianK5",

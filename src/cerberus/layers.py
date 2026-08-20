@@ -297,6 +297,10 @@ class DilatedResidualBlock(nn.Module):
         activation: str = "relu",
         weight_norm: bool = False,
         residual_architecture: str = "residual_post-activation_conv",
+        batch_norm: bool = False,
+        batch_norm_momentum: float = 0.1,
+        batch_norm_epsilon: float = 1e-3,
+        dropout: float = 0.0,
     ):
         super().__init__()
         conv = nn.Conv1d(
@@ -305,10 +309,21 @@ class DilatedResidualBlock(nn.Module):
             kernel_size=kernel_size,
             dilation=dilation,
             padding="valid",
+            bias=not batch_norm,
         )
         if weight_norm:
             _apply_weight_norm(conv)
         self.conv = conv
+        self.batch_norm = (
+            nn.BatchNorm1d(
+                filters,
+                eps=batch_norm_epsilon,
+                momentum=batch_norm_momentum,
+            )
+            if batch_norm
+            else nn.Identity()
+        )
+        self.dropout = nn.Dropout(dropout) if dropout > 0 else nn.Identity()
         if activation == "relu":
             self.act: nn.Module = nn.ReLU()
         elif activation == "gelu":
@@ -349,22 +364,22 @@ class DilatedResidualBlock(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         if self.residual_architecture == "residual_post-activation_conv":
             # x + act(conv(x))
-            out = self.act(self.conv(x))
+            out = self.act(self.batch_norm(self.conv(x)))
             residual = self._center_crop_to_length(x, out.shape[-1])
-            return residual + out
+            return self.dropout(residual + out)
 
         if self.residual_architecture == "residual_pre-activation_conv":
             # x + conv(act(x))
             x_act = self.act(x)
-            out = self.conv(x_act)
+            out = self.batch_norm(self.conv(x_act))
             residual = self._center_crop_to_length(x, out.shape[-1])
-            return residual + out
+            return self.dropout(residual + out)
 
         # activated_residual_pre-activation_conv: act(x) + conv(act(x))
         x_act = self.act(x)
-        out = self.conv(x_act)
+        out = self.batch_norm(self.conv(x_act))
         residual = self._center_crop_to_length(x_act, out.shape[-1])
-        return residual + out
+        return self.dropout(residual + out)
 
 
 class SimpleResidualBlock(nn.Module):
