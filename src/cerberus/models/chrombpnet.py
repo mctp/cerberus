@@ -13,6 +13,7 @@ from typing import Any
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 from cerberus.models.bpnet import BPNet
 from cerberus.output import ProfileCountOutput
@@ -93,6 +94,9 @@ class ChromBPNet(nn.Module):
       :attr:`ModelConfig.freeze`.
     - Profile combination: raw logit addition
       (``acc.logits + bias.logits``).
+    - Accessibility count head: either the native unconstrained
+      ``log_counts`` output or a direct positive ``softplus_mean`` prediction
+      converted to the existing ``log(total + pseudocount)`` output contract.
     - Count combination: either ``profile_and_counts`` mode, where bias
       counts are added to accessibility counts with ``torch.logaddexp``,
       or a bpAI-TAC-style ``profile_only`` mode where the bias branch
@@ -146,6 +150,16 @@ class ChromBPNet(nn.Module):
             but ignores bias log-counts, matching bpAI-TAC's treatment of Tn5
             bias as a local profile-shape effect rather than an
             accessibility/count signal. Default: ``"profile_and_counts"``.
+        accessibility_count_mode (str): Interpretation of the accessibility
+            branch's per-task count-head output. ``"log_counts"`` preserves
+            the native BPNet log-total prediction. ``"softplus_mean"`` treats
+            the dense output as a logit for a direct positive mean-accessibility
+            prediction and converts it to ``log(mean * output_len +
+            count_pseudocount)`` for the existing loss/output contract.
+            Default: ``"log_counts"``.
+        count_pseudocount (float): Pseudocount used only for the
+            ``softplus_mean`` conversion. It must match the loss's count
+            pseudocount. Default: ``1.0``.
         shared_bias (bool): If ``True``, the bias branch is built with
             ``output_channels=["bias"]`` (one channel) and broadcast
             across the accessibility branch's channels at forward time.
@@ -165,6 +179,8 @@ class ChromBPNet(nn.Module):
         bias_args: dict[str, Any] | None = None,
         bias_logcount_offset: float = 0.0,
         bias_count_mode: str = "profile_and_counts",
+        accessibility_count_mode: str = "log_counts",
+        count_pseudocount: float = 1.0,
         shared_bias: bool = False,
     ):
         super().__init__()
@@ -174,6 +190,15 @@ class ChromBPNet(nn.Module):
                 "bias_count_mode must be one of "
                 f"{sorted(allowed_bias_count_modes)}, got {bias_count_mode!r}"
             )
+        allowed_accessibility_count_modes = {"log_counts", "softplus_mean"}
+        if accessibility_count_mode not in allowed_accessibility_count_modes:
+            raise ValueError(
+                "accessibility_count_mode must be one of "
+                f"{sorted(allowed_accessibility_count_modes)}, "
+                f"got {accessibility_count_mode!r}"
+            )
+        if count_pseudocount < 0:
+            raise ValueError("count_pseudocount must be >= 0")
         if input_channels is None:
             input_channels = ["A", "C", "G", "T"]
         if output_channels is None:
@@ -207,6 +232,9 @@ class ChromBPNet(nn.Module):
 
         self.shared_bias = shared_bias
         self.bias_count_mode = bias_count_mode
+        self.accessibility_count_mode = accessibility_count_mode
+        self.count_pseudocount = float(count_pseudocount)
+        self.output_len = output_len
         self.accessibility_model = BPNet(**acc_kw)
         self.bias_model = BPNet(**bias_kw)
 
@@ -223,14 +251,23 @@ class ChromBPNet(nn.Module):
         logger.info(
             "ChromBPNet initialized: accessibility_model=%s params, "
             "bias_model=%s params, total=%s params, bias_logcount_offset=%.4f, "
-            "bias_count_mode=%s, shared_bias=%s",
+            "bias_count_mode=%s, accessibility_count_mode=%s, shared_bias=%s",
             f"{acc_params:,}",
             f"{bias_params:,}",
             f"{acc_params + bias_params:,}",
             float(bias_logcount_offset),
             bias_count_mode,
+            accessibility_count_mode,
             shared_bias,
         )
+
+    def _accessibility_log_counts(self, raw_counts: torch.Tensor) -> torch.Tensor:
+        """Return accessibility counts in the public log-total contract."""
+        if self.accessibility_count_mode == "log_counts":
+            return raw_counts
+
+        predicted_means = F.softplus(raw_counts)
+        return torch.log(predicted_means * self.output_len + self.count_pseudocount)
 
     def forward(self, x) -> ProfileCountOutput:
         """
@@ -244,7 +281,8 @@ class ChromBPNet(nn.Module):
                 Output_Len) from raw logit addition and ``log_counts``
                 (Batch, Out_Channels) from either ``logaddexp`` combination
                 or the accessibility branch, depending on
-                :attr:`bias_count_mode`.
+                :attr:`bias_count_mode`. The accessibility values are first
+                interpreted according to :attr:`accessibility_count_mode`.
         """
         acc_out = self.accessibility_model(x)
         bias_out = self.bias_model(x)
@@ -252,24 +290,32 @@ class ChromBPNet(nn.Module):
         # Broadcast a singleton-channel bias output over the accessibility
         # channels when shared_bias=True; pass-through otherwise.
         bias_logits = _resolve_branch_shapes(
-            "bias logits", bias_out.logits, acc_out.logits,
+            "bias logits",
+            bias_out.logits,
+            acc_out.logits,
         )
         combined_logits = acc_out.logits + bias_logits
+        accessibility_log_counts = self._accessibility_log_counts(acc_out.log_counts)
         if self.bias_count_mode == "profile_and_counts":
             bias_log_counts_raw = _resolve_branch_shapes(
-                "bias log_counts", bias_out.log_counts, acc_out.log_counts,
+                "bias log_counts",
+                bias_out.log_counts,
+                accessibility_log_counts,
             )
 
             # Deviation vs chrombpnet-pytorch: reference bakes this offset into
             # bias_model.linear.bias before training; we apply it at forward time
             # from a wrapper-level buffer.  Forward math is identical.
             offset: torch.Tensor = self.bias_logcount_offset.to(  # type: ignore[union-attr]
-                dtype=bias_log_counts_raw.dtype, device=bias_log_counts_raw.device,
+                dtype=bias_log_counts_raw.dtype,
+                device=bias_log_counts_raw.device,
             )
             bias_log_counts = bias_log_counts_raw + offset
-            combined_log_counts = torch.logaddexp(acc_out.log_counts, bias_log_counts)
+            combined_log_counts = torch.logaddexp(
+                accessibility_log_counts, bias_log_counts
+            )
         else:
-            combined_log_counts = acc_out.log_counts
+            combined_log_counts = accessibility_log_counts
         return ProfileCountOutput(
             logits=combined_logits,
             log_counts=combined_log_counts,
@@ -298,8 +344,9 @@ class MultitaskChromBPNet(ChromBPNet):
 
     Args:
         input_len, output_len, output_bin_size, input_channels,
-        accessibility_args, bias_args, bias_logcount_offset, bias_count_mode: forwarded
-            to :class:`ChromBPNet`.
+        accessibility_args, bias_args, bias_logcount_offset, bias_count_mode,
+        accessibility_count_mode, count_pseudocount: forwarded to
+            :class:`ChromBPNet`.
         output_channels (list[str]): Task names; must contain at least
             two entries.
 
@@ -318,6 +365,8 @@ class MultitaskChromBPNet(ChromBPNet):
         bias_args: dict[str, Any] | None = None,
         bias_logcount_offset: float = 0.0,
         bias_count_mode: str = "profile_and_counts",
+        accessibility_count_mode: str = "log_counts",
+        count_pseudocount: float = 1.0,
     ):
         if output_channels is None or len(output_channels) < 2:
             raise ValueError(
@@ -362,6 +411,8 @@ class MultitaskChromBPNet(ChromBPNet):
             bias_args=bias_kw,
             bias_logcount_offset=bias_logcount_offset,
             bias_count_mode=bias_count_mode,
+            accessibility_count_mode=accessibility_count_mode,
+            count_pseudocount=count_pseudocount,
             shared_bias=True,
         )
 

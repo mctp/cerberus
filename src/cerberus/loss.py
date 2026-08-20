@@ -6,8 +6,10 @@ import torch.nn.functional as F
 
 from cerberus.output import (
     FactorizedProfileCountOutput,
+    PeakRegressionOutput,
     ProfileCountOutput,
     ProfileLogRates,
+    reduce_peak_regression_tensors,
 )
 from cerberus.pseudocount import _log_count_plus_pseudocount
 from cerberus.samplers import PEAK_INTERVAL_SOURCES
@@ -41,12 +43,108 @@ def _signed_log1p(values: torch.Tensor, multiplier: float) -> torch.Tensor:
 
     Returns ``sign(x) * log1p(multiplier * abs(x))``, written as the
     difference of the positive and negative branches so it stays
-    differentiable at zero. Shared by the CREsted loss and DeepPBMC's
-    log-space metrics.
+    differentiable at zero.  Shared by :class:`CosineMSELogLoss` and the
+    DeepPBMC log-space metrics.
     """
     return torch.log1p(multiplier * values.clamp_min(0.0)) - torch.log1p(
         (multiplier * values.clamp_max(0.0)).abs()
     )
+
+
+def add_regularization(
+    loss: torch.Tensor, components: dict[str, torch.Tensor]
+) -> torch.Tensor:
+    """Add a model-supplied regularization term to a data loss, if present.
+
+    Model-level penalties (e.g. :attr:`ChromBPNet.accessibility_l2`) arrive on
+    the output object and are surfaced by ``loss_components``.  Losses call
+    this instead of repeating the presence check in every ``forward``.
+    """
+    if "regularization_loss" not in components:
+        return loss
+    return loss + components["regularization_loss"]
+
+
+class CosineMSELogLoss(nn.Module):
+    """CREsted peak-regression loss, reproduced exactly in PyTorch.
+
+    The objective combines one batch-global log-space MSE with a per-example
+    negative cosine similarity:
+
+    ``loss = mean(weight * -cosine(y_true, y_pred) + log_mse)``
+
+    where ``weight = clip(log_mse, 1, max_weight)``.  CREsted writes that as
+    ``min(max(abs(log_mse), 1), max_weight)``; the ``abs`` is a no-op because
+    ``log_mse`` is a mean of squares.  CREsted's default mean-coverage
+    mean-coverage configuration uses ``max_weight=1`` while the released
+    DeepPBMC fine-tuned checkpoint records ``max_weight=100``. Cerberus defaults
+    to the released checkpoint value and uses ``multiplier=1000``.
+
+    Predictions use CREsted's signed log transform so this loss remains
+    equivalent for unconstrained heads, although DeepPBMC itself has a
+    non-negative softplus head.  Three-dimensional profile targets are
+    reduced to their mean over the last axis, matching CREsted's
+    ``target="mean"`` import convention.
+    """
+
+    uses_count_pseudocount: bool = False
+
+    def __init__(
+        self,
+        max_weight: float = 100.0,
+        multiplier: float = 1000.0,
+        count_pseudocount: float = 0.0,
+    ) -> None:
+        super().__init__()
+        if max_weight <= 0:
+            raise ValueError("max_weight must be positive")
+        if multiplier <= 0:
+            raise ValueError("multiplier must be positive")
+        self.max_weight = float(max_weight)
+        self.multiplier = float(multiplier)
+        # Accepted for Cerberus's common loss-construction plumbing. This loss
+        # uses log1p(multiplier * value), not a count pseudocount.
+        self.count_pseudocount = float(count_pseudocount)
+
+    def loss_components(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> dict[str, torch.Tensor]:
+        predictions, targets = reduce_peak_regression_tensors(outputs, targets)
+        regularization = targets.new_zeros(())
+        if (
+            isinstance(outputs, PeakRegressionOutput)
+            and outputs.regularization_loss is not None
+        ):
+            regularization = outputs.regularization_loss.float().mean()
+
+        normalized_targets = F.normalize(targets, p=2, dim=-1)
+        normalized_predictions = F.normalize(predictions, p=2, dim=-1)
+
+        log_predictions = _signed_log1p(predictions, self.multiplier)
+        log_targets = torch.log1p(self.multiplier * targets)
+
+        log_mse = (log_predictions - log_targets).square().mean()
+        cosine_weight = log_mse.clamp(min=1.0, max=self.max_weight)
+        cosine_similarity = (normalized_targets * normalized_predictions).sum(dim=-1)
+        cosine_loss = -cosine_similarity.mean()
+
+        return {
+            "log_mse_loss": log_mse,
+            "cosine_similarity": cosine_similarity.mean(),
+            "cosine_loss": cosine_loss,
+            "cosine_weight": cosine_weight,
+            "regularization_loss": regularization,
+        }
+
+    def forward(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> torch.Tensor:
+        components = self.loss_components(outputs, targets, **kwargs)
+        return add_regularization(
+            components["cosine_weight"] * components["cosine_loss"]
+            + components["log_mse_loss"],
+            components,
+        )
 
 
 class ProfilePoissonNLLLoss(nn.PoissonNLLLoss):
@@ -617,9 +715,7 @@ class CoupledPoissonMultinomialLoss(PoissonMultinomialLoss):
             logits_flat = logits.flatten(start_dim=1)
             pred_log_counts = torch.logsumexp(logits_flat.float(), dim=-1)
             target_global_count = targets.sum(dim=(1, 2))
-            count_loss = self._compute_count_loss(
-                pred_log_counts, target_global_count
-            )
+            count_loss = self._compute_count_loss(pred_log_counts, target_global_count)
         profile_loss = self._compute_profile_loss(logits, targets)
         return {"profile_loss": profile_loss, "count_loss": count_loss}
 

@@ -7,7 +7,7 @@ import torch.nn.functional as F
 from torch.nn.utils.parametrizations import weight_norm as _apply_weight_norm
 from torchmetrics import MetricCollection
 
-from cerberus.loss import DifferentialCountLoss, MSEMultinomialLoss
+from cerberus.loss import CosineMSELogLoss, DifferentialCountLoss, MSEMultinomialLoss
 
 logger = logging.getLogger(__name__)
 from cerberus.layers import DilatedResidualBlock
@@ -20,7 +20,7 @@ from cerberus.metrics import (
     LogCountsMeanSquaredError,
     LogCountsPearsonCorrCoef,
 )
-from cerberus.output import ProfileCountOutput
+from cerberus.output import PeakRegressionOutput, ProfileCountOutput
 
 
 class BPNet(nn.Module):
@@ -619,6 +619,73 @@ class MultitaskBPNetCosineLoss(MultitaskBPNetLoss):
             + self.count_weight * components["count_loss"]
             + self.cosine_weight * components["cosine_loss"]
         )
+
+
+class MultitaskBPNetCosineMSELogLoss(nn.Module):
+    """Apply CREsted's count-only peak-regression loss to BPNet count heads.
+
+    The profile logits in :class:`~cerberus.output.ProfileCountOutput` are
+    intentionally ignored. Predicted totals are reconstructed from the
+    MSE-family log-count contract, converted to mean peak height, and passed to
+    :class:`cerberus.loss.CosineMSELogLoss` with the matching mean-reduced
+    targets. This makes the objective identical to CREsted's for a fixed batch
+    while retaining the BPNet/ChromBPNet architecture. A model-supplied
+    ``regularization_loss`` is forwarded with the reconstructed predictions,
+    so ChromBPNet's accessibility-only L2 remains part of the objective.
+
+    Args:
+        max_weight: Upper clip for CREsted's dynamic cosine weight.
+        multiplier: Scale inside CREsted's signed ``log1p`` transform.
+        count_pseudocount: Pseudocount included in ``outputs.log_counts``.
+    """
+
+    uses_count_pseudocount: bool = True
+
+    def __init__(
+        self,
+        max_weight: float = 100.0,
+        multiplier: float = 1000.0,
+        count_pseudocount: float = 1.0,
+    ) -> None:
+        super().__init__()
+        self.count_pseudocount = float(count_pseudocount)
+        self.criterion = CosineMSELogLoss(
+            max_weight=max_weight,
+            multiplier=multiplier,
+        )
+
+    def _reduce_to_peak_means(
+        self, outputs: object, targets: torch.Tensor
+    ) -> tuple[PeakRegressionOutput, torch.Tensor]:
+        """Convert BPNet outputs and profile targets to peak-regression inputs."""
+        if not isinstance(outputs, ProfileCountOutput):
+            raise TypeError(
+                "MultitaskBPNetCosineMSELogLoss requires ProfileCountOutput"
+            )
+        if targets.ndim != 3:
+            raise ValueError(
+                "MultitaskBPNetCosineMSELogLoss requires targets shaped "
+                f"(B, C, L), got {tuple(targets.shape)}"
+            )
+
+        predicted_total = torch.exp(outputs.log_counts.float()) - self.count_pseudocount
+        peak_output = PeakRegressionOutput(
+            predictions=predicted_total / targets.shape[-1],
+            regularization_loss=outputs.regularization_loss,
+        )
+        return peak_output, targets.float().mean(dim=-1)
+
+    def loss_components(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> dict[str, torch.Tensor]:
+        peak_output, target_mean = self._reduce_to_peak_means(outputs, targets)
+        return self.criterion.loss_components(peak_output, target_mean, **kwargs)
+
+    def forward(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> torch.Tensor:
+        peak_output, target_mean = self._reduce_to_peak_means(outputs, targets)
+        return self.criterion(peak_output, target_mean, **kwargs)
 
 
 class MultitaskBPNetJointDifferentialLoss(MultitaskBPNetLoss):

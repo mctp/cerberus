@@ -291,6 +291,20 @@ def get_args() -> argparse.Namespace:
             "profile/accessibility decoupling."
         ),
     )
+    parser.add_argument(
+        "--accessibility-count-mode",
+        type=str,
+        default="log_counts",
+        choices=["log_counts", "softplus_mean"],
+        help=(
+            "Interpretation of each accessibility count-head scalar. "
+            "'log_counts' preserves native ChromBPNet log-total prediction. "
+            "'softplus_mean' predicts a direct positive mean accessibility "
+            "and converts it back to the standard log-total output contract. "
+            "Use with --bias-count-mode profile_only for a direct seven-task "
+            "head with profile supervision retained."
+        ),
+    )
 
     # --- Accessibility branch architecture (chrombpnet-pytorch defaults) ---
     parser.add_argument("--filters", type=int, default=512)
@@ -321,10 +335,17 @@ def get_args() -> argparse.Namespace:
         "--loss",
         type=str,
         default="multinomial-mse",
-        choices=["multinomial-mse", "bpaitac-pnll", "poisson-multinomial"],
+        choices=[
+            "multinomial-mse",
+            "crested-cosine-mse",
+            "bpaitac-pnll",
+            "poisson-multinomial",
+        ],
         help=(
             "Training objective. 'multinomial-mse' is the existing multi-task "
             "ChromBPNet profile MNLL + log-count MSE objective. "
+            "'crested-cosine-mse' ignores profile logits and applies CREsted's "
+            "exact dynamic cosine + log-MSE objective to per-task mean counts. "
             "'bpaitac-pnll' reconstructs per-base rates from logits and "
             "per-task log-counts, then applies Poisson NLL directly. "
             "'poisson-multinomial' keeps the factorized profile/count "
@@ -333,6 +354,24 @@ def get_args() -> argparse.Namespace:
     )
     parser.add_argument("--alpha", type=_parse_alpha, default="adaptive")
     parser.add_argument("--beta", type=float, default=1.0)
+    parser.add_argument(
+        "--crested-max-weight",
+        type=float,
+        default=100.0,
+        help=(
+            "Upper clip for the dynamic cosine weight under "
+            "--loss crested-cosine-mse. Defaults to the released DeepPBMC "
+            "specificity fine-tuning value (100); use 1 for base training."
+        ),
+    )
+    parser.add_argument(
+        "--crested-multiplier",
+        type=float,
+        default=1000.0,
+        help=(
+            "Scale inside the signed log1p transform under --loss crested-cosine-mse."
+        ),
+    )
     parser.add_argument(
         "--cosine-weight",
         type=float,
@@ -493,7 +532,21 @@ def main() -> None:
                 "--loss multinomial-mse"
             )
 
-        if args.loss == "bpaitac-pnll":
+        metrics_cls = "cerberus.models.bpnet.BPNetMetricCollection"
+        if args.loss == "crested-cosine-mse":
+            count_pseudocount_scaled = resolve_count_pseudocount_from_args(
+                args,
+                bin_size=output_bin_size,
+                target_scale=target_scale,
+            )
+            loss_cls = "cerberus.models.bpnet.MultitaskBPNetCosineMSELogLoss"
+            loss_args = {
+                "max_weight": args.crested_max_weight,
+                "multiplier": args.crested_multiplier,
+            }
+            model_name = "MultitaskChromBPNet_CRESTED_CosineMSE"
+            metrics_args = {}
+        elif args.loss == "bpaitac-pnll":
             count_pseudocount_scaled = 0.0
             loss_cls = "cerberus.loss.BPAITACPoissonNLLLoss"
             loss_args = {}
@@ -553,6 +606,8 @@ def main() -> None:
             "output_channels": output_channels,
             "bias_logcount_offset": args.bias_logcount_offset,
             "bias_count_mode": args.bias_count_mode,
+            "accessibility_count_mode": args.accessibility_count_mode,
+            "count_pseudocount": count_pseudocount_scaled,
             "accessibility_args": {
                 "filters": args.filters,
                 "n_dilated_layers": args.n_layers,
@@ -604,7 +659,7 @@ def main() -> None:
             model_cls="cerberus.models.chrombpnet.MultitaskChromBPNet",
             loss_cls=loss_cls,
             loss_args=loss_args,
-            metrics_cls="cerberus.models.bpnet.BPNetMetricCollection",
+            metrics_cls=metrics_cls,
             metrics_args=metrics_args,
             model_args=model_args,
             pretrained=pretrained,
