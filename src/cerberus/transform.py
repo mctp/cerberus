@@ -400,6 +400,31 @@ class Bin:
         return inputs, targets, interval
 
 
+def create_reverse_complement_transform(
+    data_config: DataConfig, *, probability: float = 0.5
+) -> ReverseComplement:
+    """Build a reverse-complement transform with configured channel swaps."""
+    input_channel_names = sorted(data_config.inputs)
+    target_channel_names = sorted(data_config.targets)
+    input_channel_swaps = _resolve_channel_pair_indices(
+        input_channel_names,
+        data_config.reverse_complement_input_channel_pairs,
+        index_offset=4 if data_config.use_sequence else 0,
+        field_name="reverse_complement_input_channel_pairs",
+    )
+    target_channel_swaps = _resolve_channel_pair_indices(
+        target_channel_names,
+        data_config.reverse_complement_target_channel_pairs,
+        field_name="reverse_complement_target_channel_pairs",
+    )
+    return ReverseComplement(
+        probability=probability,
+        dna_channels=slice(0, 4),
+        input_channel_swaps=input_channel_swaps,
+        target_channel_swaps=target_channel_swaps,
+    )
+
+
 def create_default_transforms(
     data_config: DataConfig, deterministic: bool = False
 ) -> list[DataTransform]:
@@ -429,27 +454,12 @@ def create_default_transforms(
 
     # 2. Reverse Complement (random)
     # If deterministic, skip RC
-    if data_config.reverse_complement and not deterministic:
-        input_channel_names = sorted(data_config.inputs)
-        target_channel_names = sorted(data_config.targets)
-        input_channel_swaps = _resolve_channel_pair_indices(
-            input_channel_names,
-            data_config.reverse_complement_input_channel_pairs,
-            index_offset=4 if data_config.use_sequence else 0,
-            field_name="reverse_complement_input_channel_pairs",
-        )
-        target_channel_swaps = _resolve_channel_pair_indices(
-            target_channel_names,
-            data_config.reverse_complement_target_channel_pairs,
-            field_name="reverse_complement_target_channel_pairs",
-        )
-        transforms.append(
-            ReverseComplement(
-                dna_channels=slice(0, 4),
-                input_channel_swaps=input_channel_swaps,
-                target_channel_swaps=target_channel_swaps,
-            )
-        )
+    if (
+        data_config.reverse_complement
+        and data_config.reverse_complement_mode == "random"
+        and not deterministic
+    ):
+        transforms.append(create_reverse_complement_transform(data_config))
 
     # 3. Target Cropping (deterministic)
     if data_config.output_len < data_config.input_len:

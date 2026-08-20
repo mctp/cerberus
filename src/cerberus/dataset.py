@@ -22,7 +22,13 @@ from .sequence import (
     SequenceExtractor,
 )
 from .signal import BaseSignalExtractor, UniversalExtractor
-from .transform import Compose, DataTransform, create_default_transforms
+from .transform import (
+    Compose,
+    DataTransform,
+    ReverseComplement,
+    create_default_transforms,
+    create_reverse_complement_transform,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +58,7 @@ class CerberusDataset(Dataset):
     target_signal_extractor: BaseSignalExtractor | None
     transforms: Compose
     deterministic_transforms: Compose
+    paired_reverse_complement: ReverseComplement | None
     in_memory: bool
     is_train: bool
 
@@ -195,6 +202,15 @@ class CerberusDataset(Dataset):
             self.deterministic_transforms = Compose(
                 create_default_transforms(self.data_config, deterministic=True)
             )
+        self.paired_reverse_complement = None
+        if (
+            self.is_train
+            and self.data_config.reverse_complement
+            and self.data_config.reverse_complement_mode == "paired"
+        ):
+            self.paired_reverse_complement = create_reverse_complement_transform(
+                self.data_config, probability=1.0
+            )
 
     def _get_exclude_intervals(self) -> dict[str, InterLap]:
         """Loads excluded intervals from files specified in config."""
@@ -221,7 +237,8 @@ class CerberusDataset(Dataset):
         """Returns the total number of samples available."""
         if self.sampler is None:
             return 0
-        return len(self.sampler)
+        multiplier = 2 if self.paired_reverse_complement is not None else 1
+        return len(self.sampler) * multiplier
 
     def get_raw_targets(
         self,
@@ -275,7 +292,9 @@ class CerberusDataset(Dataset):
         interval = resolve_interval(query)
         return self._get_interval(interval)
 
-    def _get_interval(self, interval: Interval) -> dict[str, Any]:
+    def _get_interval(
+        self, interval: Interval, *, force_reverse_complement: bool = False
+    ) -> dict[str, Any]:
         """
         Internal method to extract data for a resolved interval.
 
@@ -322,6 +341,14 @@ class CerberusDataset(Dataset):
             inputs, targets, interval = self.deterministic_transforms(
                 inputs, targets, interval
             )
+        if force_reverse_complement:
+            if self.paired_reverse_complement is None:
+                raise RuntimeError(
+                    "Forced reverse complement requires paired training mode"
+                )
+            inputs, targets, interval = self.paired_reverse_complement(
+                inputs, targets, interval
+            )
 
         return {
             "inputs": inputs,
@@ -360,9 +387,16 @@ class CerberusDataset(Dataset):
         # Copy so that in-place transforms (Jitter) don't mutate the
         # sampler's stored interval, which would make jitter a no-op on
         # subsequent accesses to the same index.
-        interval = copy.copy(self.sampler[idx])
-        result = self._get_interval(interval)
-        result["interval_source"] = self.sampler.get_interval_source(idx)
+        # Paired mode presents each region twice: even indices forward, odd
+        # indices reverse-complemented.
+        paired = self.paired_reverse_complement is not None
+        sampler_idx = idx // 2 if paired else idx
+        interval = copy.copy(self.sampler[sampler_idx])
+        result = self._get_interval(
+            interval,
+            force_reverse_complement=paired and bool(idx % 2),
+        )
+        result["interval_source"] = self.sampler.get_interval_source(sampler_idx)
         return result
 
     def __getitems__(self, indices: list[int]) -> list[dict[str, object]]:

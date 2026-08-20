@@ -123,6 +123,7 @@ data_config = DataConfig(
     max_jitter=128,
     log_transform=True,
     reverse_complement=True,
+    reverse_complement_mode="random",  # use "paired" for explicit forward + RC examples
     use_sequence=True,
     target_scale=1.0,  # Multiplicative scale applied to targets before log transform
 )
@@ -271,6 +272,44 @@ model.eval()
 ### Logging
 
 Cerberus automatically logs all configurations (`genome_config`, `data_config`, `sampler_config`, `model_config`, `train_config`) to `lightning_logs/version_{#}/hparams.yaml` via Lightning's `save_hyperparameters`. This is the authoritative config file used by `ModelEnsemble` for inference.
+
+### Multitask correlation scopes
+
+For scalar multitask predictions arranged as `(regions, tasks)`, Cerberus
+provides separate metrics for within-task and pooled evaluation:
+
+```python
+import torch
+from cerberus import FlattenedPearsonCorrCoef, PerTaskPearsonCorrCoef
+
+predictions = torch.rand(100, 7)
+targets = torch.rand(100, 7)
+
+per_task_metric = PerTaskPearsonCorrCoef(
+    num_tasks=7,
+    log1p_multiplier=1000.0,
+)
+flattened_metric = FlattenedPearsonCorrCoef(log1p_multiplier=1000.0)
+
+per_task_metric.update(predictions, targets)
+flattened_metric.update(predictions, targets)
+
+per_task_r = per_task_metric.compute()       # shape: (7,)
+mean_per_task_r = torch.nanmean(per_task_r)  # one equally weighted summary
+flattened_r = flattened_metric.compute()     # one correlation over 100 * 7 pairs
+```
+
+`PerTaskPearsonCorrCoef` measures region ranking independently within each
+task. `FlattenedPearsonCorrCoef` also reflects between-task scale differences,
+so it can be much higher than the mean per-task correlation; report both when
+comparing multitask models. `FlattenedConcordanceCorrCoef` provides the same
+pooled scope for concordance correlation. All three metrics stream across
+batches, synchronize their states under distributed evaluation, and return
+`NaN` for a constant task or an undefined pooled correlation.
+
+The per-task result is a vector whose entries retain input-column order. When
+logging it through Lightning, expand it into task-named scalar entries rather
+than passing the vector directly to `log_dict`.
 
 ## Manual Usage (PyTorch Dataset)
 
@@ -454,11 +493,22 @@ For quick training on custom data, use the model-specific scripts in the `tools/
         --pretrained-bias models/chrombpnet_bias/single-fold/fold_0/model.pt \
         --output-dir models/chrombpnet_multitask
     ```
+    Architecture/training-contract ablations are independent flags: use
+    `--accessibility-batch-norm --accessibility-stem-activation gelu` for the
+    normalization/stem-activation condition,
+    `--accessibility-stem-dropout 0.1 --accessibility-dropout 0.1 --accessibility-l2 1e-5`
+    for dropout plus convolution-only L2, or
+    `--reverse-complement-mode paired` for explicit two-strand presentation.
+    Run those conditions separately when attributing an effect.
     With the default multinomial-MSE objective, add
     `--cosine-weight VALUE` to supervise the direction of the per-task linear
     count vector. A value of zero preserves the original objective exactly;
     positive values select `MultitaskBPNetCosineLoss` and log
     `train_cosine_loss` / `val_cosine_loss`.
+    To remove profile supervision and use CREsted's exact peak-regression
+    objective on the model's mean-count predictions, pass
+    `--loss crested-cosine-mse --crested-max-weight VALUE`. The default `100`
+    matches CREsted-style specificity fine-tuning; use `1` for base training.
 
 *   `tools/train_chrombpnet_multitask_differential.py`: Phase-2 differential fine-tuning for an existing multi-task ChromBPNet. Reloads the phase-1 accessibility branch as trainable, keeps the bias frozen, and supervises the `delta_count_pseudocount`-shrunk predicted log fold-change between `cond_b` and `cond_a` against the inline-derived per-peak target log fold-change, using `DifferentialCountLoss`. Pseudocount is derived from training data by default (data-driven noise floor); override with `--phase2-pseudocount-override`.
     ```bash
@@ -1186,6 +1236,10 @@ class DataConfig(BaseModel):
     # Whether to apply reverse complement augmentation during training
     reverse_complement: bool
 
+    # "random" samples one orientation per region and epoch; "paired" doubles
+    # the training dataset so every region has forward and reverse presentations.
+    reverse_complement_mode: Literal["random", "paired"] = "random"
+
     # Input signal channel-name pairs to swap under reverse complement.
     # Use for stranded input tracks, e.g. [("plus", "minus")].
     # DNA sequence channels are handled separately and should not be listed here.
@@ -1203,6 +1257,9 @@ class DataConfig(BaseModel):
     # Whether to include DNA sequence as an input channel (default: True)
     use_sequence: bool
 ```
+
+`reverse_complement_mode="paired"` requires `reverse_complement=True`; only
+the training split is doubled.
 
 #### Reverse-complement channel swaps for stranded tracks
 
@@ -1913,7 +1970,7 @@ Cerberus provides a composable transformation pipeline via `cerberus.transform.C
 When `transforms` are not explicitly provided to `CerberusDataset`, they are automatically constructed from `DataConfig` by `create_default_transforms` in the following order:
 
 1.  **Jitter**: Crops to `input_len`, with random offset up to `max_jitter` (or centered for inference).
-2.  **ReverseComplement**: (If `reverse_complement=True` and not in deterministic/inference mode). DNA sequence channels are complemented, signal positions are reversed, and any named pairs in `reverse_complement_input_channel_pairs` or `reverse_complement_target_channel_pairs` are swapped for stranded tracks.
+2.  **ReverseComplement**: In `reverse_complement_mode="random"`, this is inserted when `reverse_complement=True` and the dataset is not deterministic/inference mode. DNA sequence channels are complemented, signal positions are reversed, and any named pairs in `reverse_complement_input_channel_pairs` or `reverse_complement_target_channel_pairs` are swapped for stranded tracks. In `"paired"` mode the random transform is omitted; the training dataset instead presents adjacent forward and forced reverse-complement examples after applying the normal transform pipeline.
 3.  **TargetCrop**: Crops targets to `output_len` (if `output_len < input_len`).
 4.  **Scale**: Multiplies targets by `target_scale` (if `target_scale != 1.0`).
 5.  **Bin**: Downsamples targets by `output_bin_size` (if `output_bin_size > 1`).
@@ -1934,6 +1991,7 @@ Use the table below as a starting point:
 | ChIP-seq with adaptive count weight | `BPNetLoss` | `ProfileCountOutput` | Extends `MSEMultinomialLoss` with a single `alpha` parameter (set to `"adaptive"` in `loss_args`). |
 | Low-coverage or high-variance signal | `NegativeBinomialMultinomialLoss` | `ProfileCountOutput` | NB count loss accounts for overdispersion (variance >> mean). Set `total_count` to control dispersion. |
 | Poisson count model | `PoissonMultinomialLoss` | `ProfileCountOutput` | Poisson count loss. Better statistical match when counts follow a Poisson distribution. Defaults to a shifted form (`shift_poisson_loss=True`) that is zero at perfect prediction; gradients match the unshifted PNLL. Pass `shift_poisson_loss=False` for the legacy behavior. |
+| Scalar peak regression | `CosineMSELogLoss` | `PeakRegressionOutput` | CRESTed/DeepPBMC dynamic cosine plus log-MSE objective, including model-supplied convolutional L2 metadata. |
 | Single output head (no count head) | `CoupledMSEMultinomialLoss` | `ProfileLogRates` | Derives total count via LogSumExp of log-rates. No separate count head needed. |
 | Single head, Poisson counts | `CoupledPoissonMultinomialLoss` | `ProfileLogRates` | Coupled Poisson variant for log-rate models. Inherits the same shifted-default behavior as `PoissonMultinomialLoss`. |
 | Single head, overdispersed | `CoupledNegativeBinomialMultinomialLoss` | `ProfileLogRates` | Coupled NB variant for log-rate models. |
@@ -2050,6 +2108,10 @@ Models return standardized dataclasses (defined in `cerberus.output`) to ensure 
 *   **Content**: `logits` (Batch, Channels, Length) and `log_counts` (Batch, Channels).
 *   **Use Case**: BPNet-style models with separate heads for profile shape and total count.
 
+### PeakRegressionOutput
+*   **Content**: `predictions` (Batch, Channels) plus optional training-only `regularization_loss` metadata.
+*   **Use Case**: DeepPBMC-style models predicting one scalar signal value per task. The regularization field is consumed by compatible training losses and excluded from inference aggregation.
+
 ### FactorizedProfileCountOutput
 *   **Content**: Extends `ProfileCountOutput` with `bias_logits`, `bias_log_counts`, `signal_logits`, `signal_log_counts`.
 *   **Use Case**: Bias-factorized models (Dalmatian) that decompose predictions into bias and signal components. Fully compatible with losses/metrics expecting `ProfileCountOutput`.
@@ -2127,6 +2189,11 @@ The `ModelEnsemble` class is the central entry point for prediction. It:
 When multiple models predict on the same interval, or when tiling produces overlapping predictions, Cerberus needs to merge them.
 *   **"model"**: Aggregates outputs across models (e.g., averaging predictions from all folds). Returns batched `ModelOutput` objects.
 *   **"interval+model"**: Aggregates across models AND merges overlapping interval predictions into a single contiguous track. Returns unbatched `ModelOutput` objects.
+
+Fields marked as training-only output metadata are not aggregated. In
+particular, DeepPBMC and accessibility-L2 ChromBPNet outputs carry
+`regularization_loss` while computing training and validation objectives, but
+aggregated inference outputs set that field to `None`.
 
     **Note on Alignment**: When merging overlapping predictions (e.g. from tiling), if `output_bin_size > 1`, Cerberus performs a **"snap-to-grid"** alignment. 
     Prediction starts are floored to the nearest bin relative to the merged interval start. This ensures consistent binning but means sub-bin shifts (e.g. from jitter) are quantized.
@@ -2608,6 +2675,9 @@ mkdocs gh-deploy
 
 Cerberus provides implementations of standard deep learning architectures for genomic sequence modeling.
 
+For CREsted-compatible scalar peak regression, see
+[DeepPBMC peak regression](deeppbmc.md).
+
 ## Pretrained Models
 
 Ready-to-use models are shipped in the `pretrained/` directory:
@@ -2839,6 +2909,47 @@ Cerberus intentionally exposes an independent fixed coefficient because its
 objective also contains profile MNLL and an adaptively weighted count loss;
 the numeric coefficient is therefore not transferable between the two loss
 scales.
+
+For a count-only architecture ablation, `MultitaskBPNetCosineMSELogLoss`
+applies CREsted's exact dynamic cosine + log-MSE objective to a BPNet or
+ChromBPNet model's reconstructed per-task mean counts and ignores profile
+logits. The multi-task trainer selects it with
+`--loss crested-cosine-mse`. Its default `--crested-max-weight 100` matches
+the released specificity fine-tuning checkpoint; use `1` explicitly for
+CREsted-style base training.
+
+To isolate count-head parameterization without removing profile supervision,
+`MultitaskChromBPNet(accessibility_count_mode="softplus_mean",
+bias_count_mode="profile_only")` interprets each accessibility count-head
+scalar as a direct positive mean via softplus. It converts that mean to
+`log(mean * output_len + count_pseudocount)` only to preserve the existing
+profile/count loss, metric, and prediction interfaces. The multitask trainer
+exposes this as `--accessibility-count-mode softplus_mean`; its default
+`log_counts` mode is unchanged.
+
+Controlled DeepPBMC-style architecture ablations can be applied only to the
+accessibility branch while the frozen bias/profile correction remains intact.
+`BPNet` accepts separate stem and tower activations, optional BatchNorm after
+the stem and each dilated convolution, and separate stem/residual dropout.
+The multitask trainer exposes these as
+`--accessibility-stem-activation`, `--accessibility-tower-activation`,
+`--accessibility-batch-norm`, `--accessibility-stem-dropout`, and
+`--accessibility-dropout`. `--accessibility-l2` adds an explicit
+convolution-kernel L2 term over only the accessibility stem and dilated tower;
+it does not regularize the profile/count heads or use optimizer-wide weight
+decay. Every option defaults to the original ChromBPNet behavior.
+
+`DataConfig(reverse_complement_mode="paired")` explicitly presents a forward
+and reverse-complement example for every training region, instead of sampling
+one random orientation. Validation/test sets and interval manifests remain
+unduplicated. The multitask trainer selects this contract with
+`--reverse-complement-mode paired`; its default is `random`.
+
+For hardware-matched reruns on fewer devices, the same trainer accepts
+`--accumulate-grad-batches`; for example, batch size 128 with two accumulated
+batches preserves the effective batch of a two-device, 128-per-device run.
+`--val-batch-size` can pin validation memory use independently when a larger
+single-device training batch is used.
 
 ### Usage
 
@@ -3383,6 +3494,15 @@ Architecturally identical to `ChromBPNet(shared_bias=True, accessibility_args={"
 
 Forward output is the standard `ProfileCountOutput` with `(B, N, L)` logits and `(B, N)` log_counts. Pairs with `MultitaskBPNetLoss` for absolute-counts training and with `DifferentialCountLoss` for differential fine-tuning across two of the task channels.
 
+When `accessibility_l2 > 0`, the same output also carries a keyword-only
+`regularization_loss` tensor. The standard multinomial/count loss and its fixed
+cosine extension add that term to the data objective, as does the count-only
+`MultitaskBPNetCosineMSELogLoss` adapter. With the default zero coefficient the
+field is `None`, state-dict keys are unchanged, and existing checkpoints load
+strictly. The field is training-only metadata: model ensembling and interval
+aggregation discard it instead of treating the scalar penalty as a genomic
+prediction, so aggregated inference outputs expose `regularization_loss=None`.
+
 ```python
 from cerberus.config import ModelConfig
 from cerberus.models import MultitaskChromBPNet
@@ -3539,6 +3659,127 @@ returned by `model.named_modules()` works.
 For composite models such as Dalmatian, patterns can address the
 sub-model directly (`"bias_model"`) or any nested path
 (`"signal_model.stem"`, `"signal_model.layers.3"`).
+
+## DeepPBMC  [deeppbmc.md]
+
+# DeepPBMC peak regression
+
+`cerberus.models.DeepPBMC` is a PyTorch implementation of CREsted 1.4's
+released DeepPBMC architecture. It predicts one non-negative scalar per cell
+type from a 2,114 bp one-hot sequence.
+
+## Architecture
+
+For the released seven-cell-type model, the network is:
+
+1. A same-padded, bias-free 1D convolution with 512 filters and kernel size 5.
+2. Batch normalization (`epsilon=0.001`, PyTorch `momentum=0.1`), exact GELU,
+   and dropout 0.1.
+3. Eight bias-free, valid-padding residual convolutions with 512 filters,
+   kernel size 3, and dilations 2, 4, 8, ..., 256. Each branch applies batch
+   normalization, ReLU, residual addition after symmetric cropping, and
+   dropout 0.1.
+4. Global average pooling over the resulting 1,094 positions.
+5. A seven-unit dense layer with a softplus output.
+
+The receptive field of each final spatial feature is 1,025 bp; global pooling
+lets their union use the entire input. The model has 6,314,503 trainable
+parameters. The often-reported approximately 18.9 million Keras archive
+values include two Adam optimizer slots for every trainable parameter, not
+18.9 million model parameters.
+
+The implementation also matches the Keras initializers (truncated
+variance-corrected He normal for convolution kernels and Glorot uniform for
+the dense head), batch-normalization settings, and L2 penalties on convolution
+kernels only.
+
+## Loss
+
+`cerberus.loss.CosineMSELogLoss` reproduces CREsted's loss math:
+
+```text
+log_mse = mean((signed_log1p(multiplier * prediction)
+                - log1p(multiplier * target))^2)
+weight = min(max(abs(log_mse), 1), max_weight)
+loss = log_mse - weight * mean(cosine(target, prediction)) + conv_L2
+```
+
+Cerberus defaults to `max_weight=100`, matching the released DeepPBMC
+fine-tuned checkpoint, and `multiplier=1000`. CREsted's base mean-coverage
+configuration used `max_weight=1`; select that value explicitly when
+reproducing base training. The cosine term is negative cosine similarity, not
+`1 - cosine`; this differs only by a constant for a fixed weight, but CREsted's
+weight is dynamically derived from the batch-global MSE.
+
+The convolutional L2 value travels on `PeakRegressionOutput` so the training
+criterion can add it to the data loss. It is training-only metadata: model
+ensembling and interval aggregation discard it, and aggregated inference
+outputs therefore expose `regularization_loss=None`.
+
+`DeepPBMCMetricCollection` also reproduces the seven CREsted 1.4 metrics:
+MAE, MSE, cosine similarity, flattened Pearson correlation, concordance
+correlation, log-space Pearson correlation, and the zero-target penalty. The
+collection unwraps `PeakRegressionOutput` and mean-reduces base-resolution
+targets once before passing matching `(batch, task)` tensors to every metric.
+The shared normalization is implemented by
+`cerberus.output.reduce_peak_regression_tensors`, rather than by either the
+loss or metric layer. Flattened Pearson and concordance use the reusable,
+numerically stable `cerberus.metrics.FlattenedPearsonCorrCoef` and
+`FlattenedConcordanceCorrCoef` implementations. Cosine similarity uses
+TorchMetrics' standard `CosineSimilarity(reduction="mean")`; unlike Keras,
+that implementation returns `NaN` if a complete task vector is exactly zero.
+
+The seven-metric collection intentionally remains scalar for CREsted and
+Lightning logging compatibility. To evaluate how well regions are ranked
+within every cell type, use `cerberus.metrics.PerTaskPearsonCorrCoef` on the
+same `(region, task)` tensors and report its task-level vector and
+`torch.nanmean` separately from the flattened correlation. These scopes are
+not interchangeable: the flattened value also captures differences in scale
+between cell types.
+
+The zero-target penalty is retained solely for the historical seven-metric
+CREsted 1.4 contract. CREsted 1.9 still ships `ZeroPenaltyMetric`, but removed
+it from the default peak-regression metric collections. The diagnostic is a
+mean of per-batch sums, so its magnitude depends on batching and should not be
+treated as a normalized model-quality score.
+
+When passed base-resolution targets shaped `(batch, task, length)`, the loss
+averages over length. This corresponds to CREsted's `target="mean"` import
+over the central 1,000 bp.
+
+## Cerberus configuration
+
+```python
+from cerberus.config import ModelConfig
+
+model_config = ModelConfig(
+    name="DeepPBMC",
+    model_cls="cerberus.models.DeepPBMC",
+    loss_cls="cerberus.loss.CosineMSELogLoss",
+    loss_args={"multiplier": 1000.0},  # max_weight defaults to 100
+    metrics_cls="cerberus.models.DeepPBMCMetricCollection",
+    metrics_args={"multiplier": 1000.0},
+    model_args={
+        "input_channels": ["A", "C", "G", "T"],
+        "output_channels": [
+            "B_cell",
+            "CD14_monocyte",
+            "CD16_monocyte",
+            "CD4_T_cell",
+            "Cytotoxic_T_cell",
+            "Dendritic_cell",
+            "Natural_killer_cell",
+        ],
+    },
+    count_pseudocount=0.0,
+)
+```
+
+For a faithful DeepPBMC reproduction, scalar targets must remain fixed when
+the input sequence is shifted, and every training interval must be presented
+in both forward and reverse-complement orientation. Those data semantics
+differ from profile-prediction augmentation, where sequence and target
+profiles are shifted together.
 
 ## Complexity Metrics  [complexity.md]
 
@@ -3877,7 +4118,13 @@ from .variants import Variant, compute_variant_effects, generate_variants, load_
 from .predict_variants import VariantResult, score_variants, score_variants_from_ensemble
 from .utils import get_precision_kwargs, parse_use_folds, resolve_device
 from .logging import setup_logging
+from .metrics import (
+    FlattenedConcordanceCorrCoef,
+    FlattenedPearsonCorrCoef,
+    PerTaskPearsonCorrCoef,
+)
 from .module import CerberusModule, instantiate, instantiate_model
+from .output import reduce_peak_regression_tensors
 from .pseudocount import (
     resolve_noise_floor_pseudocount,
     resolve_read_coverage_pseudocount,
@@ -3900,6 +4147,10 @@ __all__ = [
     "load_vcf",
     "variant_to_ref_alt",
     "compute_variant_effects",
+    "reduce_peak_regression_tensors",
+    "PerTaskPearsonCorrCoef",
+    "FlattenedPearsonCorrCoef",
+    "FlattenedConcordanceCorrCoef",
     # Config
     "GenomeConfig",
     "DataConfig",
@@ -3970,7 +4221,7 @@ construction time.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -4053,6 +4304,9 @@ class DataConfig(BaseModel):
         encoding: DNA encoding strategy (e.g. ``'ACGT'``).
         log_transform: Whether to apply ``log(x + 1)`` to signal.
         reverse_complement: Whether to apply reverse-complement augmentation.
+        reverse_complement_mode: ``"random"`` samples one orientation per
+            region and epoch; ``"paired"`` presents explicit forward and
+            reverse-complement examples for every training region.
         reverse_complement_input_channel_pairs: Input signal channel name pairs
             to swap after reverse-complementing, e.g. ``[("plus", "minus")]``.
             Indices are resolved after DNA sequence channels.
@@ -4073,6 +4327,7 @@ class DataConfig(BaseModel):
     encoding: str
     log_transform: bool
     reverse_complement: bool
+    reverse_complement_mode: Literal["random", "paired"] = "random"
     reverse_complement_input_channel_pairs: list[tuple[str, str]] = Field(
         default_factory=list
     )
@@ -4088,6 +4343,14 @@ class DataConfig(BaseModel):
             raise ValueError(
                 "reverse_complement=True requires use_sequence=True. "
                 "Reverse complement operates on DNA sequence channels."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def check_paired_rc_is_enabled(self) -> DataConfig:
+        if self.reverse_complement_mode == "paired" and not self.reverse_complement:
+            raise ValueError(
+                "reverse_complement_mode='paired' requires reverse_complement=True"
             )
         return self
 
@@ -8391,6 +8654,31 @@ class Bin:
         return inputs, targets, interval
 
 
+def create_reverse_complement_transform(
+    data_config: DataConfig, *, probability: float = 0.5
+) -> ReverseComplement:
+    """Build a reverse-complement transform with configured channel swaps."""
+    input_channel_names = sorted(data_config.inputs)
+    target_channel_names = sorted(data_config.targets)
+    input_channel_swaps = _resolve_channel_pair_indices(
+        input_channel_names,
+        data_config.reverse_complement_input_channel_pairs,
+        index_offset=4 if data_config.use_sequence else 0,
+        field_name="reverse_complement_input_channel_pairs",
+    )
+    target_channel_swaps = _resolve_channel_pair_indices(
+        target_channel_names,
+        data_config.reverse_complement_target_channel_pairs,
+        field_name="reverse_complement_target_channel_pairs",
+    )
+    return ReverseComplement(
+        probability=probability,
+        dna_channels=slice(0, 4),
+        input_channel_swaps=input_channel_swaps,
+        target_channel_swaps=target_channel_swaps,
+    )
+
+
 def create_default_transforms(
     data_config: DataConfig, deterministic: bool = False
 ) -> list[DataTransform]:
@@ -8420,27 +8708,12 @@ def create_default_transforms(
 
     # 2. Reverse Complement (random)
     # If deterministic, skip RC
-    if data_config.reverse_complement and not deterministic:
-        input_channel_names = sorted(data_config.inputs)
-        target_channel_names = sorted(data_config.targets)
-        input_channel_swaps = _resolve_channel_pair_indices(
-            input_channel_names,
-            data_config.reverse_complement_input_channel_pairs,
-            index_offset=4 if data_config.use_sequence else 0,
-            field_name="reverse_complement_input_channel_pairs",
-        )
-        target_channel_swaps = _resolve_channel_pair_indices(
-            target_channel_names,
-            data_config.reverse_complement_target_channel_pairs,
-            field_name="reverse_complement_target_channel_pairs",
-        )
-        transforms.append(
-            ReverseComplement(
-                dna_channels=slice(0, 4),
-                input_channel_swaps=input_channel_swaps,
-                target_channel_swaps=target_channel_swaps,
-            )
-        )
+    if (
+        data_config.reverse_complement
+        and data_config.reverse_complement_mode == "random"
+        and not deterministic
+    ):
+        transforms.append(create_reverse_complement_transform(data_config))
 
     # 3. Target Cropping (deterministic)
     if data_config.output_len < data_config.input_len:
@@ -8494,7 +8767,13 @@ from .sequence import (
     SequenceExtractor,
 )
 from .signal import BaseSignalExtractor, UniversalExtractor
-from .transform import Compose, DataTransform, create_default_transforms
+from .transform import (
+    Compose,
+    DataTransform,
+    ReverseComplement,
+    create_default_transforms,
+    create_reverse_complement_transform,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -8524,6 +8803,7 @@ class CerberusDataset(Dataset):
     target_signal_extractor: BaseSignalExtractor | None
     transforms: Compose
     deterministic_transforms: Compose
+    paired_reverse_complement: ReverseComplement | None
     in_memory: bool
     is_train: bool
 
@@ -8667,6 +8947,15 @@ class CerberusDataset(Dataset):
             self.deterministic_transforms = Compose(
                 create_default_transforms(self.data_config, deterministic=True)
             )
+        self.paired_reverse_complement = None
+        if (
+            self.is_train
+            and self.data_config.reverse_complement
+            and self.data_config.reverse_complement_mode == "paired"
+        ):
+            self.paired_reverse_complement = create_reverse_complement_transform(
+                self.data_config, probability=1.0
+            )
 
     def _get_exclude_intervals(self) -> dict[str, InterLap]:
         """Loads excluded intervals from files specified in config."""
@@ -8693,7 +8982,8 @@ class CerberusDataset(Dataset):
         """Returns the total number of samples available."""
         if self.sampler is None:
             return 0
-        return len(self.sampler)
+        multiplier = 2 if self.paired_reverse_complement is not None else 1
+        return len(self.sampler) * multiplier
 
     def get_raw_targets(
         self,
@@ -8747,7 +9037,9 @@ class CerberusDataset(Dataset):
         interval = resolve_interval(query)
         return self._get_interval(interval)
 
-    def _get_interval(self, interval: Interval) -> dict[str, Any]:
+    def _get_interval(
+        self, interval: Interval, *, force_reverse_complement: bool = False
+    ) -> dict[str, Any]:
         """
         Internal method to extract data for a resolved interval.
 
@@ -8794,6 +9086,14 @@ class CerberusDataset(Dataset):
             inputs, targets, interval = self.deterministic_transforms(
                 inputs, targets, interval
             )
+        if force_reverse_complement:
+            if self.paired_reverse_complement is None:
+                raise RuntimeError(
+                    "Forced reverse complement requires paired training mode"
+                )
+            inputs, targets, interval = self.paired_reverse_complement(
+                inputs, targets, interval
+            )
 
         return {
             "inputs": inputs,
@@ -8832,9 +9132,16 @@ class CerberusDataset(Dataset):
         # Copy so that in-place transforms (Jitter) don't mutate the
         # sampler's stored interval, which would make jitter a no-op on
         # subsequent accesses to the same index.
-        interval = copy.copy(self.sampler[idx])
-        result = self._get_interval(interval)
-        result["interval_source"] = self.sampler.get_interval_source(idx)
+        # Paired mode presents each region twice: even indices forward, odd
+        # indices reverse-complemented.
+        paired = self.paired_reverse_complement is not None
+        sampler_idx = idx // 2 if paired else idx
+        interval = copy.copy(self.sampler[sampler_idx])
+        result = self._get_interval(
+            interval,
+            force_reverse_complement=paired and bool(idx % 2),
+        )
+        result["interval_source"] = self.sampler.get_interval_source(sampler_idx)
         return result
 
     def __getitems__(self, indices: list[int]) -> list[dict[str, object]]:
@@ -9357,7 +9664,10 @@ class CerberusDataModule(pl.LightningDataModule):
             raise RuntimeError(
                 "train_dataset has no sampler; cannot compute median counts."
             )
-        n = len(dataset)
+        # Sample unique genomic regions, not augmented presentations. Paired
+        # reverse-complement mode doubles ``len(dataset)`` but does not add
+        # regions to the underlying sampler.
+        n = len(dataset.sampler)
         indices = random.sample(range(n), min(n_samples, n))
 
         # Use a short-lived temporary extractor so the dataset's own handles are
@@ -9448,7 +9758,9 @@ class CerberusDataModule(pl.LightningDataModule):
                 "train_dataset has no sampler; cannot compute count quantile."
             )
 
-        n = len(dataset)
+        # Paired-strand augmentation doubles dataset presentation length;
+        # count statistics must still sample each genomic region once.
+        n = len(dataset.sampler)
         # Isolated RNG stream: random.Random(seed) creates a fresh instance
         # whose state is not shared with -- and does not advance -- the
         # module-level random state.  random.Random(None) seeds from OS
@@ -10578,6 +10890,70 @@ class ModelOutput:
 
 
 @dataclass
+class PeakRegressionOutput(ModelOutput):
+    """Output for models predicting one scalar signal value per task.
+
+    ``regularization_loss`` is repeated once per batch item so training losses
+    can average it before adding it to the data objective. It is training-only
+    metadata and is excluded from model and interval aggregation.
+    """
+
+    predictions: torch.Tensor  # (Batch, Channels)
+    regularization_loss: torch.Tensor | None = dataclasses.field(
+        default=None,
+        metadata={"aggregate": False},
+    )  # (Batch,)
+
+    def detach(self) -> PeakRegressionOutput:
+        return PeakRegressionOutput(
+            predictions=self.predictions.detach(),
+            regularization_loss=(
+                None
+                if self.regularization_loss is None
+                else self.regularization_loss.detach()
+            ),
+            out_interval=self.out_interval,
+        )
+
+
+def reduce_peak_regression_tensors(
+    outputs: object,
+    targets: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Return matching ``(batch, task)`` peak-regression tensors.
+
+    Unwraps :class:`PeakRegressionOutput` predictions and mean-reduces
+    base-resolution ``(batch, task, length)`` targets, matching CREsted's
+    ``target="mean"`` import convention. Bare prediction tensors are also
+    accepted so losses and metrics can be used independently of a model.
+    """
+    if isinstance(outputs, PeakRegressionOutput):
+        predictions = outputs.predictions.float()
+    elif isinstance(outputs, torch.Tensor):
+        predictions = outputs.float()
+    else:
+        raise TypeError(
+            "Peak regression requires PeakRegressionOutput or a Tensor, "
+            f"got {type(outputs).__name__}"
+        )
+    targets = targets.float()
+    if targets.ndim == 3:
+        targets = targets.mean(dim=-1)
+    elif targets.ndim != 2:
+        raise ValueError(
+            "Peak regression requires targets shaped (B, C) or (B, C, L), "
+            f"got {tuple(targets.shape)}"
+        )
+    # Targets are 2-D here, so this also pins predictions to (B, C).
+    if predictions.shape != targets.shape:
+        raise ValueError(
+            "Peak regression requires predictions and reduced targets to "
+            f"match, got {tuple(predictions.shape)} and {tuple(targets.shape)}"
+        )
+    return predictions, targets
+
+
+@dataclass
 class ProfileLogits(ModelOutput):
     """Output for models predicting a profile shape as unnormalized log-probabilities.
 
@@ -10616,11 +10992,21 @@ class ProfileCountOutput(ProfileLogits):
     """
 
     log_counts: torch.Tensor  # (Batch, Channels)
+    regularization_loss: torch.Tensor | None = dataclasses.field(
+        default=None,
+        kw_only=True,
+        metadata={"aggregate": False},
+    )  # (Batch,)
 
     def detach(self) -> ProfileCountOutput:
         return ProfileCountOutput(
             logits=self.logits.detach(),
             log_counts=self.log_counts.detach(),
+            regularization_loss=(
+                None
+                if self.regularization_loss is None
+                else self.regularization_loss.detach()
+            ),
             out_interval=self.out_interval,
         )
 
@@ -10647,6 +11033,11 @@ class FactorizedProfileCountOutput(ProfileCountOutput):
             bias_log_counts=self.bias_log_counts.detach(),
             signal_logits=self.signal_logits.detach(),
             signal_log_counts=self.signal_log_counts.detach(),
+            regularization_loss=(
+                None
+                if self.regularization_loss is None
+                else self.regularization_loss.detach()
+            ),
             out_interval=self.out_interval,
         )
 
@@ -10773,7 +11164,9 @@ def aggregate_intervals(
     """Merges predictions from multiple genomic intervals into a single ModelOutput.
 
     Delegates per-tensor spatial merging to ``aggregate_tensor_track_values``.
-    All intervals must be on the same chromosome and strand.
+    Dataclass fields marked ``metadata={"aggregate": False}`` are training-only
+    and retain their constructor default in the merged output. All intervals
+    must be on the same chromosome and strand.
 
     Args:
         outputs: Per-interval output dicts (from ``unbatch_modeloutput``).
@@ -10785,7 +11178,15 @@ def aggregate_intervals(
     Returns:
         A single ModelOutput covering the union of all input intervals.
     """
-    keys = [k for k in outputs[0].keys() if isinstance(outputs[0][k], torch.Tensor)]
+    if output_cls is None:
+        raise ValueError("output_cls must be provided to aggregate_intervals")
+
+    keys = [
+        field.name
+        for field in dataclasses.fields(output_cls)
+        if field.metadata.get("aggregate", True)
+        and isinstance(outputs[0].get(field.name), torch.Tensor)
+    ]
 
     chrom = intervals[0].chrom
     strand = intervals[0].strand
@@ -10801,9 +11202,6 @@ def aggregate_intervals(
         )
         aggregated_components[key] = torch.from_numpy(agg_np)
 
-    if output_cls is None:
-        raise ValueError("output_cls must be provided to aggregate_intervals")
-
     logger.debug(f"Aggregated {len(outputs)} intervals into {merged_interval}")
     return output_cls(**aggregated_components, out_interval=merged_interval)
 
@@ -10816,8 +11214,10 @@ def aggregate_models(
     """Ensembles outputs from multiple models by reducing each tensor field.
 
     All outputs must be the same ModelOutput subclass with identically-shaped
-    tensors. The out_interval is taken from the first output (all models
-    predict on the same intervals).
+    tensors. Dataclass fields marked ``metadata={"aggregate": False}`` are
+    training-only and retain their constructor default in the ensembled output.
+    The out_interval is taken from the first output (all models predict on the
+    same intervals).
 
     When *masks* is provided, each mask is a ``(B,)`` bool tensor indicating
     which batch samples the corresponding model contributed to.  The
@@ -10839,17 +11239,16 @@ def aggregate_models(
         for out in outputs
     ]
     keys = [
-        k
-        for k in output_dicts[0].keys()
-        if isinstance(output_dicts[0][k], torch.Tensor)
+        field.name
+        for field in dataclasses.fields(outputs[0])
+        if field.metadata.get("aggregate", True)
+        and isinstance(output_dicts[0][field.name], torch.Tensor)
     ]
 
     # Pre-compute mask quantities once (independent of per-field tensor shape).
     if masks is not None:
         if method != "mean":
-            raise ValueError(
-                f"Masked aggregation only supports 'mean', got '{method}'"
-            )
+            raise ValueError(f"Masked aggregation only supports 'mean', got '{method}'")
         mask_stacked = torch.stack(masks)  # (M, B)
         count = mask_stacked.sum(dim=0).clamp_min(1)  # (B,)
 
@@ -10866,15 +11265,9 @@ def aggregate_models(
         else:
             # Broadcast (M, B) mask to match this field's shape (M, B, ...)
             extra_dims = stacked.ndim - mask_stacked.ndim
-            mask_broad = mask_stacked.reshape(
-                *mask_stacked.shape, *((1,) * extra_dims)
-            )
-            count_broad = count.reshape(
-                *count.shape, *((1,) * extra_dims)
-            )
-            aggregated_elements[key] = (
-                (stacked * mask_broad).sum(dim=0) / count_broad
-            )
+            mask_broad = mask_stacked.reshape(*mask_stacked.shape, *((1,) * extra_dims))
+            count_broad = count.reshape(*count.shape, *((1,) * extra_dims))
+            aggregated_elements[key] = (stacked * mask_broad).sum(dim=0) / count_broad
 
     cls = type(outputs[0])
     out_int = outputs[0].out_interval
@@ -11095,9 +11488,9 @@ def compute_channel_log_counts(
         if log_counts.shape[-1] == 1 and n_channels > 1:
             import math
 
-            log_counts = log_counts.expand(*log_counts.shape[:-1], n_channels) - math.log(
-                n_channels
-            )
+            log_counts = log_counts.expand(
+                *log_counts.shape[:-1], n_channels
+            ) - math.log(n_channels)
 
         return log_counts
 
@@ -11148,8 +11541,10 @@ import torch.nn.functional as F
 
 from cerberus.output import (
     FactorizedProfileCountOutput,
+    PeakRegressionOutput,
     ProfileCountOutput,
     ProfileLogRates,
+    reduce_peak_regression_tensors,
 )
 from cerberus.pseudocount import _log_count_plus_pseudocount
 from cerberus.samplers import PEAK_INTERVAL_SOURCES
@@ -11176,6 +11571,115 @@ class CerberusLoss(Protocol):
         targets: torch.Tensor,
         **kwargs: object,
     ) -> torch.Tensor: ...
+
+
+def _signed_log1p(values: torch.Tensor, multiplier: float) -> torch.Tensor:
+    """CREsted's sign-preserving ``log1p`` transform.
+
+    Returns ``sign(x) * log1p(multiplier * abs(x))``, written as the
+    difference of the positive and negative branches so it stays
+    differentiable at zero.  Shared by :class:`CosineMSELogLoss` and the
+    DeepPBMC log-space metrics.
+    """
+    return torch.log1p(multiplier * values.clamp_min(0.0)) - torch.log1p(
+        (multiplier * values.clamp_max(0.0)).abs()
+    )
+
+
+def add_regularization(
+    loss: torch.Tensor, components: dict[str, torch.Tensor]
+) -> torch.Tensor:
+    """Add a model-supplied regularization term to a data loss, if present.
+
+    Model-level penalties (e.g. :attr:`ChromBPNet.accessibility_l2`) arrive on
+    the output object and are surfaced by ``loss_components``.  Losses call
+    this instead of repeating the presence check in every ``forward``.
+    """
+    if "regularization_loss" not in components:
+        return loss
+    return loss + components["regularization_loss"]
+
+
+class CosineMSELogLoss(nn.Module):
+    """CREsted peak-regression loss, reproduced exactly in PyTorch.
+
+    The objective combines one batch-global log-space MSE with a per-example
+    negative cosine similarity:
+
+    ``loss = mean(weight * -cosine(y_true, y_pred) + log_mse)``
+
+    where ``weight = clip(log_mse, 1, max_weight)``.  CREsted writes that as
+    ``min(max(abs(log_mse), 1), max_weight)``; the ``abs`` is a no-op because
+    ``log_mse`` is a mean of squares.  CREsted's default mean-coverage
+    mean-coverage configuration uses ``max_weight=1`` while the released
+    DeepPBMC fine-tuned checkpoint records ``max_weight=100``. Cerberus defaults
+    to the released checkpoint value and uses ``multiplier=1000``.
+
+    Predictions use CREsted's signed log transform so this loss remains
+    equivalent for unconstrained heads, although DeepPBMC itself has a
+    non-negative softplus head.  Three-dimensional profile targets are
+    reduced to their mean over the last axis, matching CREsted's
+    ``target="mean"`` import convention.
+    """
+
+    uses_count_pseudocount: bool = False
+
+    def __init__(
+        self,
+        max_weight: float = 100.0,
+        multiplier: float = 1000.0,
+        count_pseudocount: float = 0.0,
+    ) -> None:
+        super().__init__()
+        if max_weight <= 0:
+            raise ValueError("max_weight must be positive")
+        if multiplier <= 0:
+            raise ValueError("multiplier must be positive")
+        self.max_weight = float(max_weight)
+        self.multiplier = float(multiplier)
+        # Accepted for Cerberus's common loss-construction plumbing. This loss
+        # uses log1p(multiplier * value), not a count pseudocount.
+        self.count_pseudocount = float(count_pseudocount)
+
+    def loss_components(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> dict[str, torch.Tensor]:
+        predictions, targets = reduce_peak_regression_tensors(outputs, targets)
+        regularization = targets.new_zeros(())
+        if (
+            isinstance(outputs, PeakRegressionOutput)
+            and outputs.regularization_loss is not None
+        ):
+            regularization = outputs.regularization_loss.float().mean()
+
+        normalized_targets = F.normalize(targets, p=2, dim=-1)
+        normalized_predictions = F.normalize(predictions, p=2, dim=-1)
+
+        log_predictions = _signed_log1p(predictions, self.multiplier)
+        log_targets = torch.log1p(self.multiplier * targets)
+
+        log_mse = (log_predictions - log_targets).square().mean()
+        cosine_weight = log_mse.clamp(min=1.0, max=self.max_weight)
+        cosine_similarity = (normalized_targets * normalized_predictions).sum(dim=-1)
+        cosine_loss = -cosine_similarity.mean()
+
+        return {
+            "log_mse_loss": log_mse,
+            "cosine_similarity": cosine_similarity.mean(),
+            "cosine_loss": cosine_loss,
+            "cosine_weight": cosine_weight,
+            "regularization_loss": regularization,
+        }
+
+    def forward(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> torch.Tensor:
+        components = self.loss_components(outputs, targets, **kwargs)
+        return add_regularization(
+            components["cosine_weight"] * components["cosine_loss"]
+            + components["log_mse_loss"],
+            components,
+        )
 
 
 class ProfilePoissonNLLLoss(nn.PoissonNLLLoss):
@@ -11510,15 +12014,21 @@ class MSEMultinomialLoss(nn.Module):
                 target_global_count + self.count_pseudocount
             )
             count_loss = F.mse_loss(pred_log_counts.flatten(), target_log_global_count)
-        return {"profile_loss": profile_loss, "count_loss": count_loss}
+        components = {"profile_loss": profile_loss, "count_loss": count_loss}
+        if outputs.regularization_loss is not None:
+            components["regularization_loss"] = (
+                outputs.regularization_loss.float().mean()
+            )
+        return components
 
     def forward(
         self, outputs: object, targets: torch.Tensor, **kwargs: object
     ) -> torch.Tensor:
         components = self.loss_components(outputs, targets, **kwargs)
-        return (
+        return add_regularization(
             self.profile_weight * components["profile_loss"]
-            + self.count_weight * components["count_loss"]
+            + self.count_weight * components["count_loss"],
+            components,
         )
 
 
@@ -11746,9 +12256,7 @@ class CoupledPoissonMultinomialLoss(PoissonMultinomialLoss):
             logits_flat = logits.flatten(start_dim=1)
             pred_log_counts = torch.logsumexp(logits_flat.float(), dim=-1)
             target_global_count = targets.sum(dim=(1, 2))
-            count_loss = self._compute_count_loss(
-                pred_log_counts, target_global_count
-            )
+            count_loss = self._compute_count_loss(pred_log_counts, target_global_count)
         profile_loss = self._compute_profile_loss(logits, targets)
         return {"profile_loss": profile_loss, "count_loss": count_loss}
 
@@ -12127,10 +12635,123 @@ from typing import Any, cast
 
 import torch
 import torch.nn.functional as F
-from torchmetrics import MeanSquaredError, Metric, MetricCollection
+from torchmetrics import MeanAbsoluteError, MeanSquaredError, Metric, MetricCollection
+from torchmetrics.regression import ConcordanceCorrCoef, PearsonCorrCoef
 
 from cerberus.output import ProfileCountOutput, ProfileLogits, ProfileLogRates
 from cerberus.pseudocount import _log_count_plus_pseudocount
+
+
+def _prepare_multitask_correlation_inputs(
+    predictions: torch.Tensor,
+    targets: torch.Tensor,
+    log1p_multiplier: float | None,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Validate and optionally transform ``(region, task)`` tensors."""
+    if predictions.shape != targets.shape:
+        raise ValueError(
+            "predictions and targets must have the same shape, got "
+            f"{tuple(predictions.shape)} and {tuple(targets.shape)}"
+        )
+    if predictions.ndim != 2:
+        raise ValueError(
+            "multitask correlations require tensors shaped (regions, tasks), "
+            f"got {tuple(predictions.shape)}"
+        )
+
+    predictions = predictions.float()
+    targets = targets.float()
+    if log1p_multiplier is not None:
+        predictions = torch.log1p(log1p_multiplier * predictions.clamp_min(0.0))
+        targets = torch.log1p(log1p_multiplier * targets)
+    return predictions, targets
+
+
+def _validate_log1p_multiplier(log1p_multiplier: float | None) -> None:
+    """Reject invalid optional multipliers at metric construction."""
+    if log1p_multiplier is not None and log1p_multiplier <= 0:
+        raise ValueError("log1p_multiplier must be positive")
+
+
+class PerTaskPearsonCorrCoef(PearsonCorrCoef):
+    """Pearson correlation across regions independently for every task.
+
+    Updates accept matching ``(regions, tasks)`` tensors. ``compute()``
+    returns a length-``num_tasks`` tensor, preserving task order. A constant
+    prediction or target column produces ``NaN`` for that task. When
+    ``log1p_multiplier`` is set, both tensors are transformed before
+    accumulation; predictions are clamped at zero first to match CREsted's
+    non-negative peak-regression metric.
+    """
+
+    def __init__(
+        self,
+        num_tasks: int,
+        *,
+        log1p_multiplier: float | None = None,
+        **kwargs: Any,
+    ) -> None:
+        if num_tasks < 2:
+            raise ValueError("num_tasks must be at least 2")
+        _validate_log1p_multiplier(log1p_multiplier)
+        super().__init__(num_outputs=num_tasks, **kwargs)
+        self.log1p_multiplier = log1p_multiplier
+
+    def update(self, predictions: torch.Tensor, targets: torch.Tensor) -> None:
+        predictions, targets = _prepare_multitask_correlation_inputs(
+            predictions, targets, self.log1p_multiplier
+        )
+        if predictions.shape[1] != self.num_outputs:
+            raise ValueError(
+                f"expected {self.num_outputs} tasks, got {predictions.shape[1]}"
+            )
+        super().update(predictions, targets)
+
+
+class FlattenedPearsonCorrCoef(PearsonCorrCoef):
+    """One Pearson correlation pooled across all regions and tasks.
+
+    Updates accept matching ``(regions, tasks)`` tensors and flatten them to
+    one vector. This differs from averaging the correlations returned by
+    :class:`PerTaskPearsonCorrCoef` because between-task scale differences
+    contribute to the pooled statistic.
+    """
+
+    def __init__(
+        self,
+        *,
+        log1p_multiplier: float | None = None,
+        **kwargs: Any,
+    ) -> None:
+        _validate_log1p_multiplier(log1p_multiplier)
+        super().__init__(num_outputs=1, **kwargs)
+        self.log1p_multiplier = log1p_multiplier
+
+    def update(self, predictions: torch.Tensor, targets: torch.Tensor) -> None:
+        predictions, targets = _prepare_multitask_correlation_inputs(
+            predictions, targets, self.log1p_multiplier
+        )
+        super().update(predictions.flatten(), targets.flatten())
+
+
+class FlattenedConcordanceCorrCoef(ConcordanceCorrCoef):
+    """One concordance correlation pooled across all regions and tasks."""
+
+    def __init__(
+        self,
+        *,
+        log1p_multiplier: float | None = None,
+        **kwargs: Any,
+    ) -> None:
+        _validate_log1p_multiplier(log1p_multiplier)
+        super().__init__(num_outputs=1, **kwargs)
+        self.log1p_multiplier = log1p_multiplier
+
+    def update(self, predictions: torch.Tensor, targets: torch.Tensor) -> None:
+        predictions, targets = _prepare_multitask_correlation_inputs(
+            predictions, targets, self.log1p_multiplier
+        )
+        super().update(predictions.flatten(), targets.flatten())
 
 
 def _per_example_pearson(
@@ -13077,6 +13698,10 @@ class DilatedResidualBlock(nn.Module):
         activation: str = "relu",
         weight_norm: bool = False,
         residual_architecture: str = "residual_post-activation_conv",
+        batch_norm: bool = False,
+        batch_norm_momentum: float = 0.1,
+        batch_norm_epsilon: float = 1e-3,
+        dropout: float = 0.0,
     ):
         super().__init__()
         conv = nn.Conv1d(
@@ -13085,10 +13710,21 @@ class DilatedResidualBlock(nn.Module):
             kernel_size=kernel_size,
             dilation=dilation,
             padding="valid",
+            bias=not batch_norm,
         )
         if weight_norm:
             _apply_weight_norm(conv)
         self.conv = conv
+        self.batch_norm = (
+            nn.BatchNorm1d(
+                filters,
+                eps=batch_norm_epsilon,
+                momentum=batch_norm_momentum,
+            )
+            if batch_norm
+            else nn.Identity()
+        )
+        self.dropout = nn.Dropout(dropout) if dropout > 0 else nn.Identity()
         if activation == "relu":
             self.act: nn.Module = nn.ReLU()
         elif activation == "gelu":
@@ -13129,22 +13765,22 @@ class DilatedResidualBlock(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         if self.residual_architecture == "residual_post-activation_conv":
             # x + act(conv(x))
-            out = self.act(self.conv(x))
+            out = self.act(self.batch_norm(self.conv(x)))
             residual = self._center_crop_to_length(x, out.shape[-1])
-            return residual + out
+            return self.dropout(residual + out)
 
         if self.residual_architecture == "residual_pre-activation_conv":
             # x + conv(act(x))
             x_act = self.act(x)
-            out = self.conv(x_act)
+            out = self.batch_norm(self.conv(x_act))
             residual = self._center_crop_to_length(x, out.shape[-1])
-            return residual + out
+            return self.dropout(residual + out)
 
         # activated_residual_pre-activation_conv: act(x) + conv(act(x))
         x_act = self.act(x)
-        out = self.conv(x_act)
+        out = self.batch_norm(self.conv(x_act))
         residual = self._center_crop_to_length(x_act, out.shape[-1])
-        return residual + out
+        return self.dropout(residual + out)
 
 
 class SimpleResidualBlock(nn.Module):
@@ -14686,11 +15322,13 @@ from .bpnet import (
     JointBPNetMetricCollection,
     MultitaskBPNet,
     MultitaskBPNetCosineLoss,
+    MultitaskBPNetCosineMSELogLoss,
     MultitaskBPNetJointDifferentialLoss,
     MultitaskBPNetLoss,
 )
 from .chrombpnet import ChromBPNet, MultitaskChromBPNet
 from .dalmatian import Dalmatian
+from .deeppbmc import DeepPBMC, DeepPBMCMetricCollection
 from .gopher import GlobalProfileCNN
 from .pomeranian import Pomeranian, PomeranianK5, PomeranianMetricCollection
 
@@ -14705,11 +15343,14 @@ __all__ = [
     "JointBPNetMetricCollection",
     "MultitaskBPNet",
     "MultitaskBPNetCosineLoss",
+    "MultitaskBPNetCosineMSELogLoss",
     "MultitaskBPNetJointDifferentialLoss",
     "MultitaskBPNetLoss",
     "ChromBPNet",
     "MultitaskChromBPNet",
     "Dalmatian",
+    "DeepPBMC",
+    "DeepPBMCMetricCollection",
     "GlobalProfileCNN",
     "Pomeranian",
     "PomeranianK5",
@@ -14934,7 +15575,12 @@ import torch.nn.functional as F
 from torch.nn.utils.parametrizations import weight_norm as _apply_weight_norm
 from torchmetrics import MetricCollection
 
-from cerberus.loss import DifferentialCountLoss, MSEMultinomialLoss
+from cerberus.loss import (
+    CosineMSELogLoss,
+    DifferentialCountLoss,
+    MSEMultinomialLoss,
+    add_regularization,
+)
 
 logger = logging.getLogger(__name__)
 from cerberus.layers import DilatedResidualBlock
@@ -14947,7 +15593,7 @@ from cerberus.metrics import (
     LogCountsMeanSquaredError,
     LogCountsPearsonCorrCoef,
 )
-from cerberus.output import ProfileCountOutput
+from cerberus.output import PeakRegressionOutput, ProfileCountOutput
 
 
 class BPNet(nn.Module):
@@ -15010,6 +15656,12 @@ class BPNet(nn.Module):
         activation: str = "relu",
         weight_norm: bool = False,
         residual_architecture: str = "residual_pre-activation_conv",
+        stem_activation: str | None = None,
+        batch_norm: bool = False,
+        batch_norm_momentum: float = 0.1,
+        batch_norm_epsilon: float = 1e-3,
+        stem_dropout: float = 0.0,
+        dropout: float = 0.0,
     ):
         super().__init__()
         if input_channels is None:
@@ -15036,22 +15688,39 @@ class BPNet(nn.Module):
         self.final_tower_relu = nn.ReLU()
 
         # 1. Initial Convolution (plain — weight_norm applied after reinit if requested)
-        self.iconv: nn.Module = nn.Conv1d(
+        self.iconv: nn.Conv1d = nn.Conv1d(
             self.n_input_channels,
             filters,
             kernel_size=conv_kernel_size,
             padding="valid",
+            bias=not batch_norm,
+        )
+        self.iconv_batch_norm: nn.Module = (
+            nn.BatchNorm1d(
+                filters,
+                eps=batch_norm_epsilon,
+                momentum=batch_norm_momentum,
+            )
+            if batch_norm
+            else nn.Identity()
+        )
+        self.iconv_dropout: nn.Module = (
+            nn.Dropout(stem_dropout) if stem_dropout > 0 else nn.Identity()
         )
 
         # Activation module used for the initial conv output when the selected
         # residual architecture is post-activation.
-        if activation == "relu":
+        resolved_stem_activation = (
+            activation if stem_activation is None else stem_activation
+        )
+        if resolved_stem_activation == "relu":
             self.iconv_act: nn.Module = nn.ReLU()
-        elif activation == "gelu":
+        elif resolved_stem_activation == "gelu":
             self.iconv_act = nn.GELU()
         else:
             raise ValueError(
-                f"BPNet: unsupported activation {activation!r}. Must be 'relu' or 'gelu'."
+                "BPNet: unsupported stem_activation "
+                f"{resolved_stem_activation!r}. Must be 'relu' or 'gelu'."
             )
 
         # 2. Dilated Residual Tower (built plain — weight_norm applied after reinit if requested)
@@ -15067,6 +15736,10 @@ class BPNet(nn.Module):
                     activation=activation,
                     weight_norm=False,
                     residual_architecture=residual_architecture,
+                    batch_norm=batch_norm,
+                    batch_norm_momentum=batch_norm_momentum,
+                    batch_norm_epsilon=batch_norm_epsilon,
+                    dropout=dropout,
                 )
             )
 
@@ -15099,11 +15772,16 @@ class BPNet(nn.Module):
 
         logger.info(
             "BPNet initialized: filters=%d, n_dilated_layers=%d, activation=%s, "
+            "stem_activation=%s, batch_norm=%s, stem_dropout=%.3g, dropout=%.3g, "
             "weight_norm=%s, residual_architecture=%s, iconv_activation_before_tower=%s, "
             "final_tower_relu=%s",
             filters,
             n_dilated_layers,
             activation,
+            resolved_stem_activation,
+            batch_norm,
+            stem_dropout,
+            dropout,
             weight_norm,
             residual_architecture,
             self._activate_iconv_before_tower,
@@ -15181,9 +15859,10 @@ class BPNet(nn.Module):
         # 1. Initial Conv
         # bpnet-refactor pre-activation variants pass an unactivated tensor into
         # the first dilated block. The post-activation variant applies activation here.
-        x = self.iconv(x)
+        x = self.iconv_batch_norm(self.iconv(x))
         if self._activate_iconv_before_tower:
             x = self.iconv_act(x)
+        x = self.iconv_dropout(x)
 
         # 2. Residual Tower
         for layer in self.res_layers:
@@ -15264,6 +15943,12 @@ class BPNet1024(BPNet):
         activation: str = "relu",
         weight_norm: bool = False,
         residual_architecture: str = "residual_pre-activation_conv",
+        stem_activation: str | None = None,
+        batch_norm: bool = False,
+        batch_norm_momentum: float = 0.1,
+        batch_norm_epsilon: float = 1e-3,
+        stem_dropout: float = 0.0,
+        dropout: float = 0.0,
     ):
         super().__init__(
             input_len=input_len,
@@ -15280,6 +15965,12 @@ class BPNet1024(BPNet):
             activation=activation,
             weight_norm=weight_norm,
             residual_architecture=residual_architecture,
+            stem_activation=stem_activation,
+            batch_norm=batch_norm,
+            batch_norm_momentum=batch_norm_momentum,
+            batch_norm_epsilon=batch_norm_epsilon,
+            stem_dropout=stem_dropout,
+            dropout=dropout,
         )
 
 
@@ -15541,11 +16232,79 @@ class MultitaskBPNetCosineLoss(MultitaskBPNetLoss):
         self, outputs: object, targets: torch.Tensor, **kwargs: object
     ) -> torch.Tensor:
         components = self.loss_components(outputs, targets, **kwargs)
-        return (
+        return add_regularization(
             self.profile_weight * components["profile_loss"]
             + self.count_weight * components["count_loss"]
-            + self.cosine_weight * components["cosine_loss"]
+            + self.cosine_weight * components["cosine_loss"],
+            components,
         )
+
+
+class MultitaskBPNetCosineMSELogLoss(nn.Module):
+    """Apply CREsted's count-only peak-regression loss to BPNet count heads.
+
+    The profile logits in :class:`~cerberus.output.ProfileCountOutput` are
+    intentionally ignored. Predicted totals are reconstructed from the
+    MSE-family log-count contract, converted to mean peak height, and passed to
+    :class:`cerberus.loss.CosineMSELogLoss` with the matching mean-reduced
+    targets. This makes the objective identical to CREsted's for a fixed batch
+    while retaining the BPNet/ChromBPNet architecture. A model-supplied
+    ``regularization_loss`` is forwarded with the reconstructed predictions,
+    so ChromBPNet's accessibility-only L2 remains part of the objective.
+
+    Args:
+        max_weight: Upper clip for CREsted's dynamic cosine weight.
+        multiplier: Scale inside CREsted's signed ``log1p`` transform.
+        count_pseudocount: Pseudocount included in ``outputs.log_counts``.
+    """
+
+    uses_count_pseudocount: bool = True
+
+    def __init__(
+        self,
+        max_weight: float = 100.0,
+        multiplier: float = 1000.0,
+        count_pseudocount: float = 1.0,
+    ) -> None:
+        super().__init__()
+        self.count_pseudocount = float(count_pseudocount)
+        self.criterion = CosineMSELogLoss(
+            max_weight=max_weight,
+            multiplier=multiplier,
+        )
+
+    def _reduce_to_peak_means(
+        self, outputs: object, targets: torch.Tensor
+    ) -> tuple[PeakRegressionOutput, torch.Tensor]:
+        """Convert BPNet outputs and profile targets to peak-regression inputs."""
+        if not isinstance(outputs, ProfileCountOutput):
+            raise TypeError(
+                "MultitaskBPNetCosineMSELogLoss requires ProfileCountOutput"
+            )
+        if targets.ndim != 3:
+            raise ValueError(
+                "MultitaskBPNetCosineMSELogLoss requires targets shaped "
+                f"(B, C, L), got {tuple(targets.shape)}"
+            )
+
+        predicted_total = torch.exp(outputs.log_counts.float()) - self.count_pseudocount
+        peak_output = PeakRegressionOutput(
+            predictions=predicted_total / targets.shape[-1],
+            regularization_loss=outputs.regularization_loss,
+        )
+        return peak_output, targets.float().mean(dim=-1)
+
+    def loss_components(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> dict[str, torch.Tensor]:
+        peak_output, target_mean = self._reduce_to_peak_means(outputs, targets)
+        return self.criterion.loss_components(peak_output, target_mean, **kwargs)
+
+    def forward(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> torch.Tensor:
+        peak_output, target_mean = self._reduce_to_peak_means(outputs, targets)
+        return self.criterion(peak_output, target_mean, **kwargs)
 
 
 class MultitaskBPNetJointDifferentialLoss(MultitaskBPNetLoss):
@@ -15714,6 +16473,288 @@ class JointBPNetMetricCollection(MetricCollection):
                 ),
             ]
         )
+
+## src/cerberus/models/deeppbmc.py
+
+"""PyTorch implementation of CREsted's DeepPBMC dilated CNN."""
+
+from __future__ import annotations
+
+import math
+from typing import cast
+
+import torch
+import torch.nn as nn
+from torchmetrics import MeanAbsoluteError, MeanSquaredError, Metric, MetricCollection
+from torchmetrics.regression import CosineSimilarity
+
+from cerberus.layers import DilatedResidualBlock
+from cerberus.loss import _signed_log1p
+from cerberus.metrics import FlattenedConcordanceCorrCoef, FlattenedPearsonCorrCoef
+from cerberus.output import PeakRegressionOutput, reduce_peak_regression_tensors
+
+
+def _keras_he_normal_(tensor: torch.Tensor) -> None:
+    """Initialize a tensor like Keras ``HeNormal``.
+
+    Keras uses a variance-corrected normal distribution truncated at two
+    standard deviations. PyTorch's ``kaiming_normal_`` is untruncated, so use
+    ``trunc_normal_`` explicitly for checkpoint-independent training parity.
+    """
+
+    fan_in, _ = nn.init._calculate_fan_in_and_fan_out(tensor)
+    target_std = math.sqrt(2.0 / fan_in)
+    truncation_std_correction = 0.87962566103423978
+    sampling_std = target_std / truncation_std_correction
+    nn.init.trunc_normal_(
+        tensor,
+        mean=0.0,
+        std=sampling_std,
+        a=-2.0 * sampling_std,
+        b=2.0 * sampling_std,
+    )
+
+
+class DeepPBMC(nn.Module):
+    """CREsted DeepPBMC peak-regression architecture.
+
+    The defaults reproduce CREsted 1.4's released DeepPBMC model: a
+    512-filter, kernel-5 stem followed by eight kernel-3 residual convolutions
+    with dilations 2 through 256, global average pooling, and a seven-task
+    softplus head. Batch-normalization and dropout placement, Keras
+    initialization, and convolution-only L2 regularization are matched.
+
+    ``output_len`` and ``output_bin_size`` are accepted for compatibility with
+    Cerberus model construction. This is a scalar peak-regression model, so
+    they do not change its output geometry.
+    """
+
+    def __init__(
+        self,
+        input_len: int = 2114,
+        output_len: int = 1000,
+        output_bin_size: int = 1,
+        input_channels: list[str] | None = None,
+        output_channels: list[str] | None = None,
+        first_conv_filters: int = 512,
+        first_conv_filter_size: int = 5,
+        first_conv_activation: str = "gelu",
+        first_conv_l2: float = 1e-5,
+        first_conv_dropout: float = 0.1,
+        n_dilated_layers: int = 8,
+        filters: int = 512,
+        dilated_filter_size: int = 3,
+        l2: float = 1e-5,
+        dropout: float = 0.1,
+        batch_norm: bool = True,
+        dense_bias: bool = True,
+        batch_norm_momentum: float = 0.1,
+        batch_norm_epsilon: float = 1e-3,
+    ) -> None:
+        super().__init__()
+        if input_channels is None:
+            input_channels = ["A", "C", "G", "T"]
+        if output_channels is None:
+            output_channels = ["signal"]
+        if first_conv_filters != filters:
+            raise ValueError(
+                "DeepPBMC residual additions require first_conv_filters == filters"
+            )
+        if first_conv_filter_size % 2 == 0:
+            raise ValueError("DeepPBMC first_conv_filter_size must be odd")
+        if dilated_filter_size % 2 == 0:
+            raise ValueError("DeepPBMC dilated_filter_size must be odd")
+        if first_conv_activation != "gelu":
+            raise ValueError(
+                "DeepPBMC equivalence requires first_conv_activation='gelu'"
+            )
+        if min(first_conv_l2, l2) < 0:
+            raise ValueError("L2 coefficients must be >= 0")
+        # Dropout probabilities are range-checked by nn.Dropout itself.
+
+        self.input_len = input_len
+        self.output_len = output_len
+        self.output_bin_size = output_bin_size
+        self.input_channels = list(input_channels)
+        self.output_channels = list(output_channels)
+        self.first_conv_l2 = float(first_conv_l2)
+        self.l2 = float(l2)
+
+        dilations = [2**i for i in range(1, n_dilated_layers + 1)]
+        shrinkage = sum(d * (dilated_filter_size - 1) for d in dilations)
+        self.latent_length = input_len - shrinkage
+        self.receptive_field = 1 + shrinkage + (first_conv_filter_size - 1)
+        if self.latent_length < 1:
+            raise ValueError(
+                f"input_len={input_len} is too short for residual shrinkage {shrinkage}"
+            )
+
+        self.stem_conv = nn.Conv1d(
+            len(input_channels),
+            first_conv_filters,
+            kernel_size=first_conv_filter_size,
+            padding=first_conv_filter_size // 2,
+            bias=False,
+        )
+        self.stem_batch_norm = nn.BatchNorm1d(
+            first_conv_filters,
+            eps=batch_norm_epsilon,
+            momentum=batch_norm_momentum,
+        )
+        self.stem_activation = nn.GELU(approximate="none")
+        self.stem_dropout = nn.Dropout(first_conv_dropout)
+
+        # CREsted's dilated_cnn block is exactly Cerberus's post-activation
+        # residual block: dropout(crop(x) + relu(bn(conv(x)))). Reusing it keeps
+        # DeepPBMC and the ChromBPNet batch-norm ablation on one implementation.
+        # ``dilated_filter_size`` is odd, so the shared center crop is symmetric.
+        self.dilated_blocks = nn.ModuleList(
+            [
+                DilatedResidualBlock(
+                    filters=filters,
+                    kernel_size=dilated_filter_size,
+                    dilation=dilation,
+                    activation="relu",
+                    weight_norm=False,
+                    residual_architecture="residual_post-activation_conv",
+                    batch_norm=batch_norm,
+                    batch_norm_momentum=batch_norm_momentum,
+                    batch_norm_epsilon=batch_norm_epsilon,
+                    dropout=dropout,
+                )
+                for dilation in dilations
+            ]
+        )
+        self.output_dense = nn.Linear(filters, len(output_channels), bias=dense_bias)
+        self.output_activation = nn.Softplus()
+
+        _keras_he_normal_(self.stem_conv.weight)
+        for block in self._dilated_convs():
+            _keras_he_normal_(block.weight)
+        nn.init.xavier_uniform_(self.output_dense.weight)
+        if self.output_dense.bias is not None:
+            nn.init.zeros_(self.output_dense.bias)
+
+    def _dilated_convs(self) -> list[nn.Conv1d]:
+        """Return the dilated tower's convolutions.
+
+        ``nn.ModuleList`` iteration is typed as ``Module``; the cast reaches the
+        block's ``conv`` attribute for initialization and regularization.
+        """
+
+        return [cast(DilatedResidualBlock, block).conv for block in self.dilated_blocks]
+
+    def regularization_loss(self) -> torch.Tensor:
+        """Return Keras-equivalent convolution-kernel L2 penalty."""
+
+        penalty = self.first_conv_l2 * self.stem_conv.weight.square().sum()
+        for conv in self._dilated_convs():
+            penalty = penalty + self.l2 * conv.weight.square().sum()
+        return penalty
+
+    def forward_features(self, x: torch.Tensor) -> torch.Tensor:
+        """Return the globally pooled 512-dimensional sequence embedding."""
+
+        if x.shape[-1] > self.input_len:
+            crop = (x.shape[-1] - self.input_len) // 2
+            x = x[..., crop : crop + self.input_len]
+        elif x.shape[-1] < self.input_len:
+            raise ValueError(
+                f"Input length {x.shape[-1]} is shorter than required {self.input_len}"
+            )
+
+        x = self.stem_dropout(
+            self.stem_activation(self.stem_batch_norm(self.stem_conv(x)))
+        )
+        for block in self.dilated_blocks:
+            x = block(x)
+        return x.mean(dim=-1)
+
+    def forward_tensor(self, x: torch.Tensor) -> torch.Tensor:
+        """Return only the positive task predictions, useful for attribution."""
+
+        return self.output_activation(self.output_dense(self.forward_features(x)))
+
+    def forward(self, x: torch.Tensor) -> PeakRegressionOutput:
+        predictions = self.forward_tensor(x)
+        regularization = self.regularization_loss().expand(predictions.shape[0])
+        return PeakRegressionOutput(
+            predictions=predictions,
+            regularization_loss=regularization,
+        )
+
+
+class _ZeroPenalty(Metric):
+    """CREsted's batch-averaged signed-log prediction at zero targets."""
+
+    full_state_update: bool | None = False
+    penalty_sum: torch.Tensor
+    batch_count: torch.Tensor
+
+    def __init__(self, multiplier: float = 1000.0) -> None:
+        super().__init__()
+        self.multiplier = multiplier
+        self.add_state("penalty_sum", default=torch.tensor(0.0), dist_reduce_fx="sum")
+        self.add_state(
+            "batch_count",
+            default=torch.tensor(0, dtype=torch.long),
+            dist_reduce_fx="sum",
+        )
+
+    def update(self, predictions: torch.Tensor, targets: torch.Tensor) -> None:
+        log_predictions = _signed_log1p(predictions, self.multiplier)
+        self.penalty_sum += (
+            (targets == 0).to(log_predictions.dtype) * log_predictions.abs()
+        ).sum()
+        self.batch_count += 1
+
+    def compute(self) -> torch.Tensor:
+        return self.penalty_sum / self.batch_count.clamp_min(1)
+
+
+class DeepPBMCMetricCollection(MetricCollection):
+    """CREsted metrics for scalar DeepPBMC peak-regression outputs.
+
+    The collection unwraps :class:`PeakRegressionOutput` and mean-reduces
+    base-resolution ``(B, C, L)`` targets once before dispatching matching
+    ``(B, C)`` tensors to every metric.
+    """
+
+    def __init__(self, multiplier: float = 1000.0) -> None:
+        if multiplier <= 0:
+            raise ValueError("multiplier must be positive")
+        super().__init__(
+            {
+                "mean_absolute_error": MeanAbsoluteError(),
+                "mean_squared_error": MeanSquaredError(),
+                "cosine_similarity": CosineSimilarity(reduction="mean"),
+                "pearson_correlation": FlattenedPearsonCorrCoef(),
+                "concordance_correlation_coefficient": FlattenedConcordanceCorrCoef(),
+                "pearson_correlation_log": FlattenedPearsonCorrCoef(
+                    log1p_multiplier=multiplier
+                ),
+                "zero_penalty_metric": _ZeroPenalty(multiplier=multiplier),
+            },
+            compute_groups=False,
+        )
+
+    def update(
+        self,
+        outputs: PeakRegressionOutput | torch.Tensor,
+        targets: torch.Tensor,
+    ) -> None:
+        """Accumulate metrics after normalizing DeepPBMC inputs."""
+        predictions, targets = reduce_peak_regression_tensors(outputs, targets)
+        super().update(predictions, targets)
+
+    def forward(
+        self,
+        outputs: PeakRegressionOutput | torch.Tensor,
+        targets: torch.Tensor,
+    ) -> dict[str, torch.Tensor]:
+        """Return batch metrics after normalizing DeepPBMC inputs."""
+        predictions, targets = reduce_peak_regression_tensors(outputs, targets)
+        return super().forward(predictions, targets)
 
 ## src/cerberus/models/pomeranian.py
 

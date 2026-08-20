@@ -19,6 +19,7 @@ import torch.nn as nn
 import cerberus.models as _cerberus_models
 from cerberus.config import FreezeSpec, PretrainedConfig
 from cerberus.freeze import apply_freeze
+from cerberus.layers import DilatedResidualBlock
 from cerberus.loss import MSEMultinomialLoss, ProfileJSDLoss
 from cerberus.models import ChromBPNet, MultitaskChromBPNet
 from cerberus.models.bpnet import BPNet, MultitaskBPNetLoss
@@ -130,6 +131,108 @@ def test_chrombpnet_profile_only_bias_keeps_accessibility_counts():
     expected_log_counts = torch.full((2, 1), 0.5)
     assert torch.allclose(out.logits, expected_logits)
     assert torch.allclose(out.log_counts, expected_log_counts)
+
+
+def test_chrombpnet_softplus_mean_head_preserves_profile_composition():
+    """Direct mean counts use softplus while profile logits retain bias."""
+    model = _make_small_model()
+    model.bias_count_mode = "profile_only"
+    model.accessibility_count_mode = "softplus_mean"
+    model.count_pseudocount = 1.0
+    model.accessibility_model = _FixedBranch(  # type: ignore[assignment]
+        logits=torch.tensor([[[1.0, 2.0, 3.0]]]),
+        log_counts=torch.tensor([[-1.0]]),
+    )
+    model.bias_model = _FixedBranch(  # type: ignore[assignment]
+        logits=torch.tensor([[[0.2, -0.5, 1.1]]]),
+        log_counts=torch.tensor([[100.0]]),
+    )
+
+    out = model(torch.randn(2, 4, 128))
+
+    expected_logits = torch.tensor([[[1.2, 1.5, 4.1]]]).expand(2, -1, -1)
+    expected_log_counts = torch.log(
+        torch.nn.functional.softplus(torch.full((2, 1), -1.0)) * 64 + 1.0
+    )
+    assert torch.allclose(out.logits, expected_logits)
+    assert torch.allclose(out.log_counts, expected_log_counts)
+
+
+def test_chrombpnet_rejects_unknown_accessibility_count_mode():
+    with pytest.raises(ValueError, match="accessibility_count_mode"):
+        ChromBPNet(
+            input_len=128,
+            output_len=64,
+            accessibility_count_mode="not-a-mode",
+        )
+
+
+def test_chrombpnet_rejects_negative_count_pseudocount():
+    with pytest.raises(ValueError, match="count_pseudocount"):
+        ChromBPNet(
+            input_len=128,
+            output_len=64,
+            count_pseudocount=-1.0,
+        )
+
+
+def test_chrombpnet_rejects_negative_accessibility_l2():
+    with pytest.raises(ValueError, match="accessibility_l2"):
+        ChromBPNet(
+            input_len=128,
+            output_len=64,
+            accessibility_l2=-1.0,
+        )
+
+
+def test_chrombpnet_accessibility_l2_is_convolution_only_and_enters_loss():
+    coefficient = 1e-3
+    model = ChromBPNet(
+        input_len=128,
+        output_len=64,
+        output_channels=["signal"],
+        accessibility_l2=coefficient,
+        accessibility_args={
+            "filters": 8,
+            "n_dilated_layers": 2,
+            "conv_kernel_size": 11,
+            "dil_kernel_size": 3,
+            "profile_kernel_size": 11,
+            "residual_architecture": "residual_post-activation_conv",
+        },
+        bias_args={
+            "filters": 4,
+            "n_dilated_layers": 1,
+            "conv_kernel_size": 11,
+            "dil_kernel_size": 3,
+            "profile_kernel_size": 11,
+            "residual_architecture": "residual_post-activation_conv",
+        },
+    )
+    output = model(torch.randn(2, 4, 128))
+    expected = coefficient * model.accessibility_model.iconv.weight.square().sum()  # type: ignore[union-attr]
+    tower_penalty = torch.zeros_like(expected)
+    for layer in model.accessibility_model.res_layers:
+        assert isinstance(layer, DilatedResidualBlock)
+        tower_penalty = tower_penalty + layer.conv.weight.square().sum()
+    expected = expected + coefficient * tower_penalty
+
+    assert output.regularization_loss is not None
+    assert torch.allclose(output.regularization_loss, expected.expand(2))
+
+    targets = torch.rand_like(output.logits)
+    criterion = MSEMultinomialLoss()
+    regularized_loss = criterion(output, targets)
+    unregularized_loss = criterion(
+        ProfileCountOutput(logits=output.logits, log_counts=output.log_counts),
+        targets,
+    )
+    assert torch.allclose(
+        regularized_loss - unregularized_loss,
+        expected,
+        atol=1e-5,
+        rtol=1e-5,
+    )
 
 
 def test_chrombpnet_rejects_unknown_bias_count_mode():
@@ -290,7 +393,8 @@ def test_chrombpnet_default_constructor_uses_module_defaults():
 def test_chrombpnet_user_args_override_defaults():
     """``accessibility_args`` / ``bias_args`` win over the module-level dicts."""
     model = ChromBPNet(
-        input_len=128, output_len=64,
+        input_len=128,
+        output_len=64,
         accessibility_args={"filters": 16, "n_dilated_layers": 3},
         bias_args={"filters": 8, "n_dilated_layers": 2},
     )
@@ -308,11 +412,22 @@ def test_chrombpnet_shared_kwargs_override_user_duplicates():
     break the forward pass at shape-time.
     """
     model = ChromBPNet(
-        input_len=128, output_len=64,
-        accessibility_args={"input_len": 999, "filters": 8, "n_dilated_layers": 2,
-                            "conv_kernel_size": 11, "profile_kernel_size": 11},
-        bias_args={"input_len": 777, "filters": 4, "n_dilated_layers": 1,
-                   "conv_kernel_size": 11, "profile_kernel_size": 11},
+        input_len=128,
+        output_len=64,
+        accessibility_args={
+            "input_len": 999,
+            "filters": 8,
+            "n_dilated_layers": 2,
+            "conv_kernel_size": 11,
+            "profile_kernel_size": 11,
+        },
+        bias_args={
+            "input_len": 777,
+            "filters": 4,
+            "n_dilated_layers": 1,
+            "conv_kernel_size": 11,
+            "profile_kernel_size": 11,
+        },
     )
     assert model.accessibility_model.input_len == 128
     assert model.bias_model.input_len == 128
@@ -402,7 +517,9 @@ def test_pretrained_bias_loads_and_freezes_via_freeze_spec(tmp_path):
     apply_freeze(target, [FreezeSpec(pattern="bias_model", eval_mode=True)])
 
     for src, dst in zip(
-        source.bias_model.parameters(), target.bias_model.parameters(), strict=True,
+        source.bias_model.parameters(),
+        target.bias_model.parameters(),
+        strict=True,
     ):
         assert torch.allclose(src, dst)
         assert dst.requires_grad is False
@@ -427,10 +544,15 @@ def test_estimate_bias_logcount_offset_honors_max_batches():
         "targets": torch.full((1, 1, 4), 99.0),  # sum=396 -> log(397)
     }
     delta_capped = estimate_bias_logcount_offset(
-        bias_model, [batch1, batch2], device="cpu", max_batches=1,
+        bias_model,
+        [batch1, batch2],
+        device="cpu",
+        max_batches=1,
     )
     delta_full = estimate_bias_logcount_offset(
-        bias_model, [batch1, batch2], device="cpu",
+        bias_model,
+        [batch1, batch2],
+        device="cpu",
     )
     assert delta_capped == pytest.approx(0.0)
     assert delta_full > delta_capped
@@ -513,7 +635,8 @@ def test_chrombpnet_default_shared_bias_is_false():
 
 def test_chrombpnet_shared_bias_builds_singleton_bias_branch():
     model = ChromBPNet(
-        input_len=64, output_len=32,
+        input_len=64,
+        output_len=32,
         output_channels=["task_a", "task_b", "task_c"],
         shared_bias=True,
         accessibility_args=_multitask_args(filters=6),
@@ -531,7 +654,8 @@ def test_chrombpnet_shared_bias_forward_broadcasts():
     """Forward math: combined[:, k, :] == acc[:, k, :] + bias[:, 0, :]
     for every k, with bias contributing identically to every task."""
     model = ChromBPNet(
-        input_len=16, output_len=4,
+        input_len=16,
+        output_len=4,
         output_channels=["task_a", "task_b"],
         shared_bias=True,
         accessibility_args=_multitask_args(),
@@ -542,10 +666,12 @@ def test_chrombpnet_shared_bias_forward_broadcasts():
     bias_logits = torch.tensor([[[0.5, 0.5, 0.5, 0.5]]])
     bias_log_counts = torch.log(torch.tensor([[8.0]]))
     model.accessibility_model = _FixedBranch(  # type: ignore[assignment]
-        logits=acc_logits, log_counts=acc_log_counts,
+        logits=acc_logits,
+        log_counts=acc_log_counts,
     )
     model.bias_model = _FixedBranch(  # type: ignore[assignment]
-        logits=bias_logits, log_counts=bias_log_counts,
+        logits=bias_logits,
+        log_counts=bias_log_counts,
     )
 
     out = model(torch.zeros(3, 4, 16))
@@ -565,7 +691,8 @@ def test_chrombpnet_shared_bias_forward_equals_manual_broadcast():
     rewrite cannot silently drift from add-then-logaddexp semantics."""
     torch.manual_seed(0)
     model = ChromBPNet(
-        input_len=32, output_len=16,
+        input_len=32,
+        output_len=16,
         output_channels=["a", "b", "c"],
         shared_bias=True,
         accessibility_args=_multitask_args(filters=6),
@@ -582,7 +709,8 @@ def test_chrombpnet_shared_bias_forward_equals_manual_broadcast():
         bias_log_counts_broadcast = bias_out.log_counts.expand_as(acc_out.log_counts)
         expected_logits = acc_out.logits + bias_logits_broadcast
         expected_log_counts = torch.logaddexp(
-            acc_out.log_counts, bias_log_counts_broadcast,
+            acc_out.log_counts,
+            bias_log_counts_broadcast,
         )
     assert torch.allclose(out.logits, expected_logits)
     assert torch.allclose(out.log_counts, expected_log_counts)
@@ -593,7 +721,8 @@ def test_chrombpnet_non_shared_bias_keeps_per_channel_branches():
     bias branch; regression guard so the new branch doesn't silently
     collapse the old contract."""
     model = ChromBPNet(
-        input_len=64, output_len=32,
+        input_len=64,
+        output_len=32,
         output_channels=["task_a", "task_b"],
         accessibility_args=_multitask_args(filters=6),
         bias_args=_multitask_args(filters=4),
@@ -612,7 +741,8 @@ def test_multitask_chrombpnet_forward_shape_and_count_modes():
     """Forward emits (B, N, L) logits + (B, N) log-counts; sub-branches
     have the pinned predict_total_count modes."""
     model = MultitaskChromBPNet(
-        input_len=64, output_len=32,
+        input_len=64,
+        output_len=32,
         output_channels=["task_a", "task_b", "task_c"],
         accessibility_args=_multitask_args(filters=6),
         bias_args=_multitask_args(filters=4),
@@ -635,7 +765,8 @@ def test_multitask_chrombpnet_profile_only_bias_keeps_accessibility_counts():
     shared-bias broadcast: bias logits broadcast over tasks, but the final
     log_counts come purely from the per-task accessibility heads."""
     model = MultitaskChromBPNet(
-        input_len=64, output_len=32,
+        input_len=64,
+        output_len=32,
         output_channels=["task_a", "task_b", "task_c"],
         accessibility_args=_multitask_args(filters=6),
         bias_args=_multitask_args(filters=4),
@@ -686,7 +817,8 @@ def test_multitask_chrombpnet_warns_on_accessibility_predict_total_count_overrid
     and overrides rather than silently accepting it."""
     with caplog.at_level(logging.WARNING, logger="cerberus.models.chrombpnet"):
         model = MultitaskChromBPNet(
-            input_len=64, output_len=32,
+            input_len=64,
+            output_len=32,
             output_channels=["task_a", "task_b"],
             accessibility_args={
                 **_multitask_args(filters=5),
@@ -694,16 +826,17 @@ def test_multitask_chrombpnet_warns_on_accessibility_predict_total_count_overrid
             },
             bias_args=_multitask_args(filters=4),
         )
-    assert any(
-        "predict_total_count" in m and "False" in m for m in caplog.messages
-    ), caplog.messages
+    assert any("predict_total_count" in m and "False" in m for m in caplog.messages), (
+        caplog.messages
+    )
     assert model.accessibility_model.predict_total_count is False
 
 
 def test_multitask_chrombpnet_warns_on_bias_predict_total_count_override(caplog):
     with caplog.at_level(logging.WARNING, logger="cerberus.models.chrombpnet"):
         model = MultitaskChromBPNet(
-            input_len=64, output_len=32,
+            input_len=64,
+            output_len=32,
             output_channels=["task_a", "task_b"],
             accessibility_args=_multitask_args(filters=5),
             bias_args={
@@ -711,9 +844,9 @@ def test_multitask_chrombpnet_warns_on_bias_predict_total_count_override(caplog)
                 "predict_total_count": False,
             },
         )
-    assert any(
-        "bias_args['predict_total_count']" in m for m in caplog.messages
-    ), caplog.messages
+    assert any("bias_args['predict_total_count']" in m for m in caplog.messages), (
+        caplog.messages
+    )
     assert model.bias_model.predict_total_count is True
 
 
@@ -723,7 +856,8 @@ def test_multitask_chrombpnet_accepts_matching_predict_total_count_silently(capl
     surprise, not for user clarity."""
     with caplog.at_level(logging.WARNING, logger="cerberus.models.chrombpnet"):
         MultitaskChromBPNet(
-            input_len=64, output_len=32,
+            input_len=64,
+            output_len=32,
             output_channels=["task_a", "task_b"],
             accessibility_args={
                 **_multitask_args(filters=5),
@@ -734,15 +868,16 @@ def test_multitask_chrombpnet_accepts_matching_predict_total_count_silently(capl
                 "predict_total_count": True,
             },
         )
-    assert not [
-        m for m in caplog.messages if "predict_total_count" in m
-    ], caplog.messages
+    assert not [m for m in caplog.messages if "predict_total_count" in m], (
+        caplog.messages
+    )
 
 
 def test_multitask_chrombpnet_loss_is_per_channel_compatible():
     """Output flows through :class:`MultitaskBPNetLoss` without shape errors."""
     model = MultitaskChromBPNet(
-        input_len=64, output_len=32,
+        input_len=64,
+        output_len=32,
         output_channels=["task_a", "task_b"],
         accessibility_args=_multitask_args(filters=5),
         bias_args=_multitask_args(filters=4),
@@ -763,7 +898,8 @@ def test_non_shared_multitask_chrombpnet_fails_per_channel_loss():
     test pins the failure mode so a future "helpful" change can't
     silently let the wrong shape through."""
     model = ChromBPNet(
-        input_len=64, output_len=32,
+        input_len=64,
+        output_len=32,
         output_channels=["task_a", "task_b"],
         accessibility_args=_multitask_args(filters=5),
         bias_args=_multitask_args(filters=4),
@@ -787,7 +923,8 @@ def test_multitask_chrombpnet_loads_single_channel_bias_then_freezes(tmp_path):
     """
     bias_args = _multitask_args(filters=4)
     single_bias = BPNet(
-        input_len=64, output_len=32,
+        input_len=64,
+        output_len=32,
         output_channels=["signal"],
         predict_total_count=True,
         **bias_args,
@@ -800,7 +937,8 @@ def test_multitask_chrombpnet_loads_single_channel_bias_then_freezes(tmp_path):
     torch.save(single_bias.state_dict(), ckpt_path)
 
     model = MultitaskChromBPNet(
-        input_len=64, output_len=32,
+        input_len=64,
+        output_len=32,
         output_channels=["task_a", "task_b"],
         accessibility_args=_multitask_args(filters=5),
         bias_args=bias_args,
@@ -835,10 +973,13 @@ def test_multitask_chrombpnet_loads_single_channel_bias_then_freezes(tmp_path):
 
 
 def _hand_built_equivalent(
-    output_channels: list[str], acc_args: dict, bias_args: dict,
+    output_channels: list[str],
+    acc_args: dict,
+    bias_args: dict,
 ) -> ChromBPNet:
     return ChromBPNet(
-        input_len=64, output_len=32,
+        input_len=64,
+        output_len=32,
         output_channels=output_channels,
         accessibility_args={**acc_args, "predict_total_count": False},
         bias_args={**bias_args, "predict_total_count": True},
@@ -853,7 +994,8 @@ def test_multitask_chrombpnet_matches_hand_built_state_dict_layout():
     output_channels = ["task_a", "task_b", "task_c"]
 
     multitask = MultitaskChromBPNet(
-        input_len=64, output_len=32,
+        input_len=64,
+        output_len=32,
         output_channels=output_channels,
         accessibility_args=acc,
         bias_args=bias,
@@ -876,7 +1018,8 @@ def test_multitask_chrombpnet_forward_matches_hand_built_under_same_weights():
 
     torch.manual_seed(7)
     multitask = MultitaskChromBPNet(
-        input_len=64, output_len=32,
+        input_len=64,
+        output_len=32,
         output_channels=output_channels,
         accessibility_args=acc,
         bias_args=bias,
@@ -897,7 +1040,8 @@ def test_multitask_chrombpnet_state_dict_round_trip_preserves_offset(tmp_path):
     """Saving and reloading a MultitaskChromBPNet preserves the
     bias_logcount_offset buffer -- key for the calibration step."""
     model = MultitaskChromBPNet(
-        input_len=64, output_len=32,
+        input_len=64,
+        output_len=32,
         output_channels=["task_a", "task_b"],
         accessibility_args=_multitask_args(filters=5),
         bias_args=_multitask_args(filters=4),
@@ -908,7 +1052,8 @@ def test_multitask_chrombpnet_state_dict_round_trip_preserves_offset(tmp_path):
     torch.save(model.state_dict(), ckpt)
 
     fresh = MultitaskChromBPNet(
-        input_len=64, output_len=32,
+        input_len=64,
+        output_len=32,
         output_channels=["task_a", "task_b"],
         accessibility_args=_multitask_args(filters=5),
         bias_args=_multitask_args(filters=4),

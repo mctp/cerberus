@@ -218,7 +218,23 @@ def get_args() -> argparse.Namespace:
     parser.add_argument("--output-dir", type=str, required=True)
     parser.add_argument("--num-workers", type=int, default=8)
     parser.add_argument("--batch-size", type=int, default=32)
+    parser.add_argument(
+        "--val-batch-size",
+        type=int,
+        default=None,
+        help="Validation batch size. Defaults to four times --batch-size.",
+    )
     parser.add_argument("--max-epochs", type=int, default=50)
+    parser.add_argument(
+        "--accumulate-grad-batches",
+        type=int,
+        default=1,
+        help=(
+            "Number of batches to accumulate per optimizer step. This can "
+            "preserve a multi-GPU run's effective global batch size when "
+            "reproducing it on fewer devices."
+        ),
+    )
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--silent", action="store_true")
 
@@ -232,11 +248,24 @@ def get_args() -> argparse.Namespace:
     parser.add_argument("--output-len", type=int, default=1000)
     parser.add_argument("--jitter", type=int, default=256)
     parser.add_argument(
-        "--background-ratio", type=float, default=1.0,
+        "--reverse-complement-mode",
+        choices=["random", "paired"],
+        default="random",
+        help=(
+            "'random' samples one sequence orientation per region per epoch; "
+            "'paired' presents explicit forward and reverse-complement examples."
+        ),
+    )
+    parser.add_argument(
+        "--background-ratio",
+        type=float,
+        default=1.0,
         help="Non-peak to peak ratio during stage-2 training",
     )
     parser.add_argument(
-        "--target-scale", type=float, default=1.0,
+        "--target-scale",
+        type=float,
+        default=1.0,
         help="Multiplicative scaling factor for already-normalised targets "
         "(typically 1.0 for the original MNLL+MSE objective; for "
         "Poisson-family losses on comparable CPM tracks, use one shared "
@@ -352,7 +381,8 @@ def get_args() -> argparse.Namespace:
     parser.add_argument("--bias-profile-kernel-size", type=int, default=75)
 
     parser.add_argument(
-        "--residual-architecture", type=str,
+        "--residual-architecture",
+        type=str,
         default="residual_post-activation_conv",
         choices=[
             "residual_post-activation_conv",
@@ -501,7 +531,9 @@ def main() -> None:
             species=args.species,
             fold_type="chrom_partition",
             fold_args={
-                "k": 5, "val_fold": args.val_fold, "test_fold": args.test_fold,
+                "k": 5,
+                "val_fold": args.val_fold,
+                "test_fold": args.test_fold,
             },
             exclude_intervals=exclude_intervals,
         )
@@ -523,6 +555,7 @@ def main() -> None:
             encoding="ACGT",
             log_transform=False,
             reverse_complement=True,
+            reverse_complement_mode=args.reverse_complement_mode,
             use_sequence=True,
             target_scale=target_scale,
         )
@@ -555,6 +588,10 @@ def main() -> None:
             gradient_clip_val=None,
         )
 
+        if args.val_batch_size is not None and args.val_batch_size < 1:
+            raise ValueError("--val-batch-size must be >= 1")
+        if args.accumulate_grad_batches < 1:
+            raise ValueError("--accumulate-grad-batches must be >= 1")
         if args.cosine_weight < 0:
             raise ValueError("--cosine-weight must be non-negative")
         for name, value in (
@@ -745,8 +782,9 @@ def main() -> None:
             root_dir=str(output_dir),
             enable_checkpointing=True,
             log_every_n_steps=10,
-            val_batch_size=args.batch_size * 4,
+            val_batch_size=args.val_batch_size or args.batch_size * 4,
             enable_progress_bar=not args.silent,
+            accumulate_grad_batches=args.accumulate_grad_batches,
             seed=args.seed,
             **precision_args,
         )

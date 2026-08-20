@@ -432,7 +432,10 @@ class CerberusDataModule(pl.LightningDataModule):
             raise RuntimeError(
                 "train_dataset has no sampler; cannot compute median counts."
             )
-        n = len(dataset)
+        # Sample unique genomic regions, not augmented presentations. Paired
+        # reverse-complement mode doubles ``len(dataset)`` but does not add
+        # regions to the underlying sampler.
+        n = len(dataset.sampler)
         indices = random.sample(range(n), min(n_samples, n))
 
         # Use a short-lived temporary extractor so the dataset's own handles are
@@ -523,7 +526,9 @@ class CerberusDataModule(pl.LightningDataModule):
                 "train_dataset has no sampler; cannot compute count quantile."
             )
 
-        n = len(dataset)
+        # Paired-strand augmentation doubles dataset presentation length;
+        # count statistics must still sample each genomic region once.
+        n = len(dataset.sampler)
         # Isolated RNG stream: random.Random(seed) creates a fresh instance
         # whose state is not shared with -- and does not advance -- the
         # module-level random state.  random.Random(None) seeds from OS

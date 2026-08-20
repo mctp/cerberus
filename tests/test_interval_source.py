@@ -144,6 +144,9 @@ def test_dataset_getitem_includes_interval_source_from_sampler() -> None:
 
     dataset = MagicMock(spec=CerberusDataset)
     dataset.sampler = mock_sampler
+    # ``spec`` covers methods and class attributes, not instance fields assigned
+    # in __init__, so declare the ones __getitem__/__len__ read.
+    dataset.paired_reverse_complement = None
     dataset._get_interval = MagicMock(
         return_value={
             "inputs": MagicMock(),
@@ -154,4 +157,5 @@ def test_dataset_getitem_includes_interval_source_from_sampler() -> None:
     result = CerberusDataset.__getitem__(dataset, 0)
 
     assert result["interval_source"] == "ComplexityMatchedSampler"
+    assert CerberusDataset.__len__(dataset) == 2
     mock_sampler.get_interval_source.assert_called_once_with(0)

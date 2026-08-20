@@ -182,7 +182,7 @@ Cerberus provides a composable transformation pipeline via `cerberus.transform.C
 When `transforms` are not explicitly provided to `CerberusDataset`, they are automatically constructed from `DataConfig` by `create_default_transforms` in the following order:
 
 1.  **Jitter**: Crops to `input_len`, with random offset up to `max_jitter` (or centered for inference).
-2.  **ReverseComplement**: (If `reverse_complement=True` and not in deterministic/inference mode). DNA sequence channels are complemented, signal positions are reversed, and any named pairs in `reverse_complement_input_channel_pairs` or `reverse_complement_target_channel_pairs` are swapped for stranded tracks.
+2.  **ReverseComplement**: In `reverse_complement_mode="random"`, this is inserted when `reverse_complement=True` and the dataset is not deterministic/inference mode. DNA sequence channels are complemented, signal positions are reversed, and any named pairs in `reverse_complement_input_channel_pairs` or `reverse_complement_target_channel_pairs` are swapped for stranded tracks. In `"paired"` mode the random transform is omitted; the training dataset instead presents adjacent forward and forced reverse-complement examples after applying the normal transform pipeline.
 3.  **TargetCrop**: Crops targets to `output_len` (if `output_len < input_len`).
 4.  **Scale**: Multiplies targets by `target_scale` (if `target_scale != 1.0`).
 5.  **Bin**: Downsamples targets by `output_bin_size` (if `output_bin_size > 1`).
@@ -203,6 +203,7 @@ Use the table below as a starting point:
 | ChIP-seq with adaptive count weight | `BPNetLoss` | `ProfileCountOutput` | Extends `MSEMultinomialLoss` with a single `alpha` parameter (set to `"adaptive"` in `loss_args`). |
 | Low-coverage or high-variance signal | `NegativeBinomialMultinomialLoss` | `ProfileCountOutput` | NB count loss accounts for overdispersion (variance >> mean). Set `total_count` to control dispersion. |
 | Poisson count model | `PoissonMultinomialLoss` | `ProfileCountOutput` | Poisson count loss. Better statistical match when counts follow a Poisson distribution. Defaults to a shifted form (`shift_poisson_loss=True`) that is zero at perfect prediction; gradients match the unshifted PNLL. Pass `shift_poisson_loss=False` for the legacy behavior. |
+| Scalar peak regression | `CosineMSELogLoss` | `PeakRegressionOutput` | CRESTed/DeepPBMC dynamic cosine plus log-MSE objective, including model-supplied convolutional L2 metadata. |
 | Single output head (no count head) | `CoupledMSEMultinomialLoss` | `ProfileLogRates` | Derives total count via LogSumExp of log-rates. No separate count head needed. |
 | Single head, Poisson counts | `CoupledPoissonMultinomialLoss` | `ProfileLogRates` | Coupled Poisson variant for log-rate models. Inherits the same shifted-default behavior as `PoissonMultinomialLoss`. |
 | Single head, overdispersed | `CoupledNegativeBinomialMultinomialLoss` | `ProfileLogRates` | Coupled NB variant for log-rate models. |
@@ -318,6 +319,10 @@ Models return standardized dataclasses (defined in `cerberus.output`) to ensure 
 ### ProfileCountOutput
 *   **Content**: `logits` (Batch, Channels, Length) and `log_counts` (Batch, Channels).
 *   **Use Case**: BPNet-style models with separate heads for profile shape and total count.
+
+### PeakRegressionOutput
+*   **Content**: `predictions` (Batch, Channels) plus optional training-only `regularization_loss` metadata.
+*   **Use Case**: DeepPBMC-style models predicting one scalar signal value per task. The regularization field is consumed by compatible training losses and excluded from inference aggregation.
 
 ### FactorizedProfileCountOutput
 *   **Content**: Extends `ProfileCountOutput` with `bias_logits`, `bias_log_counts`, `signal_logits`, `signal_log_counts`.

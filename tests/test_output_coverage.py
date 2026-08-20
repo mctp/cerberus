@@ -6,9 +6,11 @@ import torch
 from cerberus.interval import Interval
 from cerberus.output import (
     ModelOutput,
+    PeakRegressionOutput,
     ProfileCountOutput,
     ProfileLogits,
     ProfileLogRates,
+    aggregate_intervals,
     aggregate_models,
     compute_channel_log_counts,
     compute_profile_probs,
@@ -126,6 +128,28 @@ class TestAggregateModels:
         assert isinstance(result, ProfileLogits)
         expected = torch.tensor([[[2.0, 3.0]]])
         torch.testing.assert_close(result.logits, expected)
+
+    def test_training_only_regularization_is_not_aggregated(self):
+        """Inference aggregation drops L2 while retaining prediction fields."""
+        outputs = [
+            ProfileCountOutput(
+                logits=torch.tensor([[[1.0, 3.0]]]),
+                log_counts=torch.tensor([[2.0]]),
+                regularization_loss=torch.tensor([0.1]),
+            ),
+            ProfileCountOutput(
+                logits=torch.tensor([[[3.0, 5.0]]]),
+                log_counts=torch.tensor([[6.0]]),
+                regularization_loss=torch.tensor([0.3]),
+            ),
+        ]
+
+        result = aggregate_models(outputs, method="mean")
+
+        assert isinstance(result, ProfileCountOutput)
+        torch.testing.assert_close(result.logits, torch.tensor([[[2.0, 4.0]]]))
+        torch.testing.assert_close(result.log_counts, torch.tensor([[4.0]]))
+        assert result.regularization_loss is None
 
     def test_invalid_method_raises(self):
         """aggregate_models with unknown method raises ValueError."""
@@ -310,6 +334,52 @@ class TestUnbatchModelOutput:
             assert "log_counts" in item
 
 
+class TestAggregateIntervalsTrainingMetadata:
+    def test_profile_count_l2_is_dropped_after_unbatching(self):
+        """Accessibility L2 must not be treated as a scalar genomic track."""
+        batched = ProfileCountOutput(
+            logits=torch.stack(
+                [torch.full((1, 10), 1.0), torch.full((1, 10), 3.0)]
+            ),
+            log_counts=torch.tensor([[2.0], [6.0]]),
+            regularization_loss=torch.tensor([0.1, 0.1]),
+        )
+        intervals = [Interval("chr1", 0, 10), Interval("chr1", 0, 10)]
+
+        result = aggregate_intervals(
+            unbatch_modeloutput(batched, batch_size=2),
+            intervals,
+            output_len=10,
+            output_bin_size=1,
+            output_cls=ProfileCountOutput,
+        )
+
+        assert isinstance(result, ProfileCountOutput)
+        torch.testing.assert_close(result.logits, torch.full((1, 10), 2.0))
+        torch.testing.assert_close(result.log_counts, torch.tensor([4.0]))
+        assert result.regularization_loss is None
+
+    def test_peak_regression_l2_is_dropped_after_unbatching(self):
+        """DeepPBMC scalar predictions aggregate without aggregating its L2."""
+        batched = PeakRegressionOutput(
+            predictions=torch.tensor([[1.0, 2.0], [3.0, 4.0]]),
+            regularization_loss=torch.tensor([0.1, 0.1]),
+        )
+        intervals = [Interval("chr1", 0, 10), Interval("chr1", 0, 10)]
+
+        result = aggregate_intervals(
+            unbatch_modeloutput(batched, batch_size=2),
+            intervals,
+            output_len=10,
+            output_bin_size=1,
+            output_cls=PeakRegressionOutput,
+        )
+
+        assert isinstance(result, PeakRegressionOutput)
+        torch.testing.assert_close(result.predictions, torch.tensor([2.0, 3.0]))
+        assert result.regularization_loss is None
+
+
 # ---------------------------------------------------------------------------
 # ModelOutput.detach() and subclasses
 # ---------------------------------------------------------------------------
@@ -338,10 +408,17 @@ class TestDetach:
     def test_profile_count_output_detach(self):
         logits = torch.randn(2, 1, 10, requires_grad=True)
         log_counts = torch.randn(2, 1, requires_grad=True)
-        out = ProfileCountOutput(logits=logits, log_counts=log_counts)
+        regularization = torch.randn(2, requires_grad=True)
+        out = ProfileCountOutput(
+            logits=logits,
+            log_counts=log_counts,
+            regularization_loss=regularization,
+        )
         detached = out.detach()
         assert not detached.logits.requires_grad
         assert not detached.log_counts.requires_grad
+        assert detached.regularization_loss is not None
+        assert not detached.regularization_loss.requires_grad
         assert isinstance(detached, ProfileCountOutput)
 
     def test_detach_preserves_interval(self):

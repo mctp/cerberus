@@ -98,3 +98,15 @@ def test_interval_string_jitter_and_rc(mock_dataset):
     interval_str = item["intervals"]
 
     assert interval_str == "chr1:125-175(-)"
+
+
+def test_paired_rc_uses_adjacent_forward_and_reverse_examples(mock_dataset):
+    mock_dataset.paired_reverse_complement = ReverseComplement(probability=1.0)
+
+    assert len(mock_dataset) == 2
+    forward = mock_dataset[0]
+    reverse = mock_dataset[1]
+
+    assert forward["intervals"] == "chr1:100-200(+)"
+    assert reverse["intervals"] == "chr1:100-200(-)"
+    assert forward["interval_source"] == reverse["interval_source"]

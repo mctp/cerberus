@@ -94,6 +94,67 @@ def test_bpnet_architecture_defaults():
     assert out.log_counts.shape == (batch_size, 1)
 
 
+def test_bpnet_explicit_regularization_defaults_preserve_state_dict():
+    kwargs = {
+        "input_len": 128,
+        "output_len": 64,
+        "filters": 8,
+        "n_dilated_layers": 2,
+        "conv_kernel_size": 11,
+        "profile_kernel_size": 11,
+        "residual_architecture": "residual_post-activation_conv",
+    }
+    torch.manual_seed(17)
+    implicit = BPNet(**kwargs)
+    torch.manual_seed(17)
+    explicit = BPNet(
+        **kwargs,
+        stem_activation=None,
+        batch_norm=False,
+        stem_dropout=0.0,
+        dropout=0.0,
+    )
+
+    assert implicit.state_dict().keys() == explicit.state_dict().keys()
+    for key, value in implicit.state_dict().items():
+        assert torch.equal(value, explicit.state_dict()[key])
+
+
+def test_bpnet_batch_norm_stem_gelu_and_dropout_forward():
+    model = BPNet(
+        input_len=128,
+        output_len=64,
+        filters=8,
+        n_dilated_layers=2,
+        conv_kernel_size=11,
+        profile_kernel_size=11,
+        residual_architecture="residual_post-activation_conv",
+        stem_activation="gelu",
+        activation="relu",
+        batch_norm=True,
+        stem_dropout=0.1,
+        dropout=0.1,
+    )
+    model.eval()
+
+    assert isinstance(model.iconv_batch_norm, nn.BatchNorm1d)
+    assert isinstance(model.iconv_act, nn.GELU)
+    assert isinstance(model.iconv_dropout, nn.Dropout)
+    assert model.iconv.bias is None  # type: ignore[union-attr]
+    for layer in model.res_layers:
+        assert isinstance(layer, DilatedResidualBlock)
+        assert isinstance(layer.batch_norm, nn.BatchNorm1d)
+        assert isinstance(layer.act, nn.ReLU)
+        assert isinstance(layer.dropout, nn.Dropout)
+        assert layer.conv.bias is None
+
+    output = model(torch.randn(2, 4, 128))
+    assert output.logits.shape == (2, 1, 64)
+    assert output.log_counts.shape == (2, 1)
+    assert torch.isfinite(output.logits).all()
+    assert torch.isfinite(output.log_counts).all()
+
+
 def test_bpnet_counts_head_dimensionality_param():
     batch_size = 2
     input_len = 1200

@@ -87,6 +87,29 @@ def test_validate_data_config_rc_without_sequence():
         )
 
 
+def test_validate_data_config_paired_rc_requires_rc_enabled():
+    with pytest.raises(ValidationError, match="reverse_complement_mode='paired'"):
+        DataConfig(
+            inputs={},
+            targets={},
+            input_len=100,
+            output_len=100,
+            max_jitter=0,
+            output_bin_size=1,
+            encoding="ACGT",
+            log_transform=False,
+            reverse_complement=False,
+            reverse_complement_mode="paired",
+            use_sequence=True,
+            target_scale=1.0,
+        )
+
+
+def test_validate_data_config_paired_rc_is_accepted():
+    cfg = DataConfig(**_base_data_config_kwargs(), reverse_complement_mode="paired")
+    assert cfg.reverse_complement_mode == "paired"
+
+
 def _base_data_config_kwargs() -> dict:
     return {
         "inputs": {},

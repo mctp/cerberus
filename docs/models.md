@@ -2,6 +2,9 @@
 
 Cerberus provides implementations of standard deep learning architectures for genomic sequence modeling.
 
+For CREsted-compatible scalar peak regression, see
+[DeepPBMC peak regression](deeppbmc.md).
+
 ## Pretrained Models
 
 Ready-to-use models are shipped in the `pretrained/` directory:
@@ -233,6 +236,47 @@ Cerberus intentionally exposes an independent fixed coefficient because its
 objective also contains profile MNLL and an adaptively weighted count loss;
 the numeric coefficient is therefore not transferable between the two loss
 scales.
+
+For a count-only architecture ablation, `MultitaskBPNetCosineMSELogLoss`
+applies CREsted's exact dynamic cosine + log-MSE objective to a BPNet or
+ChromBPNet model's reconstructed per-task mean counts and ignores profile
+logits. The multi-task trainer selects it with
+`--loss crested-cosine-mse`. Its default `--crested-max-weight 100` matches
+the released specificity fine-tuning checkpoint; use `1` explicitly for
+CREsted-style base training.
+
+To isolate count-head parameterization without removing profile supervision,
+`MultitaskChromBPNet(accessibility_count_mode="softplus_mean",
+bias_count_mode="profile_only")` interprets each accessibility count-head
+scalar as a direct positive mean via softplus. It converts that mean to
+`log(mean * output_len + count_pseudocount)` only to preserve the existing
+profile/count loss, metric, and prediction interfaces. The multitask trainer
+exposes this as `--accessibility-count-mode softplus_mean`; its default
+`log_counts` mode is unchanged.
+
+Controlled DeepPBMC-style architecture ablations can be applied only to the
+accessibility branch while the frozen bias/profile correction remains intact.
+`BPNet` accepts separate stem and tower activations, optional BatchNorm after
+the stem and each dilated convolution, and separate stem/residual dropout.
+The multitask trainer exposes these as
+`--accessibility-stem-activation`, `--accessibility-tower-activation`,
+`--accessibility-batch-norm`, `--accessibility-stem-dropout`, and
+`--accessibility-dropout`. `--accessibility-l2` adds an explicit
+convolution-kernel L2 term over only the accessibility stem and dilated tower;
+it does not regularize the profile/count heads or use optimizer-wide weight
+decay. Every option defaults to the original ChromBPNet behavior.
+
+`DataConfig(reverse_complement_mode="paired")` explicitly presents a forward
+and reverse-complement example for every training region, instead of sampling
+one random orientation. Validation/test sets and interval manifests remain
+unduplicated. The multitask trainer selects this contract with
+`--reverse-complement-mode paired`; its default is `random`.
+
+For hardware-matched reruns on fewer devices, the same trainer accepts
+`--accumulate-grad-batches`; for example, batch size 128 with two accumulated
+batches preserves the effective batch of a two-device, 128-per-device run.
+`--val-batch-size` can pin validation memory use independently when a larger
+single-device training batch is used.
 
 ### Usage
 
@@ -776,6 +820,15 @@ Multi-condition ChromBPNet with a reusable single-channel bias branch. The acces
 Architecturally identical to `ChromBPNet(shared_bias=True, accessibility_args={"predict_total_count": False}, bias_args={"predict_total_count": True}, ...)`; the subclass pins the two `predict_total_count` flags (warning on caller override) and validates that `len(output_channels) >= 2`. The low-level `shared_bias=True` path on `ChromBPNet` itself is also available for callers who need to tune the count modes directly.
 
 Forward output is the standard `ProfileCountOutput` with `(B, N, L)` logits and `(B, N)` log_counts. Pairs with `MultitaskBPNetLoss` for absolute-counts training and with `DifferentialCountLoss` for differential fine-tuning across two of the task channels.
+
+When `accessibility_l2 > 0`, the same output also carries a keyword-only
+`regularization_loss` tensor. The standard multinomial/count loss and its fixed
+cosine extension add that term to the data objective, as does the count-only
+`MultitaskBPNetCosineMSELogLoss` adapter. With the default zero coefficient the
+field is `None`, state-dict keys are unchanged, and existing checkpoints load
+strictly. The field is training-only metadata: model ensembling and interval
+aggregation discard it instead of treating the scalar penalty as a genomic
+prediction, so aggregated inference outputs expose `regularization_loss=None`.
 
 ```python
 from cerberus.config import ModelConfig

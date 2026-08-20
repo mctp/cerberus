@@ -147,12 +147,36 @@ def _make_mock_dataset(data_config: SimpleNamespace, n: int = 5):
     mock_dataset = MagicMock()
     mock_dataset.__len__ = MagicMock(return_value=n)
     mock_dataset.sampler = MagicMock()
+    mock_dataset.sampler.__len__ = MagicMock(return_value=n)
     mock_dataset.sampler.__getitem__ = MagicMock(return_value="interval")
     mock_dataset.data_config = data_config
     # target_signal_extractor starts with no open handles (mimics reality)
     mock_dataset.target_signal_extractor = MagicMock()
     mock_dataset.target_signal_extractor._bigwig_files = None
     return mock_dataset
+
+
+def test_compute_median_counts_uses_unique_sampler_size_under_paired_rc():
+    from cerberus.datamodule import CerberusDataModule
+
+    dm = MagicMock(spec=CerberusDataModule)
+    dm._is_initialized = True
+    dm.data_config = DataConfig.model_construct(target_scale=1.0)
+    data_config = SimpleNamespace(
+        targets={"sig": "sig.bw"}, input_len=10, output_len=10
+    )
+    mock_dataset = _make_mock_dataset(data_config, n=3)
+    mock_dataset.__len__ = MagicMock(return_value=6)
+    dm.train_dataset = mock_dataset
+    mock_extractor = MagicMock()
+    mock_extractor.extract.return_value = torch.ones(1, 10)
+
+    with patch("cerberus.datamodule.UniversalExtractor", return_value=mock_extractor):
+        with patch("random.sample", wraps=__import__("random").sample) as sample:
+            CerberusDataModule.compute_median_counts(dm, n_samples=10)
+
+    assert sample.call_args.args[0] == range(3)
+    assert mock_dataset.sampler.__getitem__.call_count == 3
 
 
 def test_compute_median_counts_applies_target_scale():

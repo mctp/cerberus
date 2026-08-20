@@ -17,6 +17,7 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 - [Multi-GPU](https://mctp.github.io/cerberus/multi_gpu/)
 - [Maintaining Docs](https://mctp.github.io/cerberus/contributing/)
 - [Models](https://mctp.github.io/cerberus/models/)
+- [DeepPBMC](https://mctp.github.io/cerberus/deeppbmc/)
 - [Complexity Metrics](https://mctp.github.io/cerberus/complexity/)
 - [Codebase Structure](https://mctp.github.io/cerberus/structure/)
 - [Model Comparison (K5 vs K9)](https://mctp.github.io/cerberus/model_comparison_k5_vs_k9/)
@@ -117,6 +118,7 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 - **`class Arcsinh`** — Applies arcsinh transformation (log(x + sqrt(x^2 + 1))).
 - **`class Scale`** — Multiplies targets (or inputs) by a constant factor.
 - **`class Bin`** — Bins the signal by pooling.
+- **`create_reverse_complement_transform()`** — Build a reverse-complement transform with configured channel swaps.
 - **`create_default_transforms()`** — Creates a list of default transforms based on DataConfig options.
 
 ### `cerberus.dataset`
@@ -146,6 +148,8 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 
 - **`get_log_count_params()`** — Determine log-count transform parameters from the model configuration.
 - **`class ModelOutput`** — Base class for model outputs.
+- **`class PeakRegressionOutput(ModelOutput)`** — Output for models predicting one scalar signal value per task.
+- **`reduce_peak_regression_tensors()`** — Return matching ``(batch, task)`` peak-regression tensors.
 - **`class ProfileLogits(ModelOutput)`** — Output for models predicting a profile shape as unnormalized log-probabilities.
 - **`class ProfileLogRates(ModelOutput)`** — Output for models predicting log-rates (log-intensities).
 - **`class ProfileCountOutput(ProfileLogits)`** — Output for models with factored profile shape (logits) and total counts.
@@ -163,6 +167,8 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 ### `cerberus.loss`
 
 - **`class CerberusLoss(Protocol)`** — Protocol for all cerberus loss functions.
+- **`add_regularization()`** — Add a model-supplied regularization term to a data loss, if present.
+- **`class CosineMSELogLoss(nn.Module)`** — CREsted peak-regression loss, reproduced exactly in PyTorch.
 - **`class ProfilePoissonNLLLoss(nn.PoissonNLLLoss)`** — Poisson NLL Loss on Profile LogRates.
 - **`class BPAITACPoissonNLLLoss(nn.Module)`** — bpAI-TAC-style Poisson NLL on reconstructed base-resolution counts.
 - **`class ProfileJSDLoss(nn.Module)`** — Profile-only Jensen-Shannon divergence loss.
@@ -177,6 +183,9 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 
 ### `cerberus.metrics`
 
+- **`class PerTaskPearsonCorrCoef(PearsonCorrCoef)`** — Pearson correlation across regions independently for every task.
+- **`class FlattenedPearsonCorrCoef(PearsonCorrCoef)`** — One Pearson correlation pooled across all regions and tasks.
+- **`class FlattenedConcordanceCorrCoef(ConcordanceCorrCoef)`** — One concordance correlation pooled across all regions and tasks.
 - **`class ProfilePearsonCorrCoef(Metric)`** — Pearson Correlation Coefficient for profile probabilities.
 - **`class CountProfilePearsonCorrCoef(Metric)`** — Pearson Correlation for reconstructed profile counts (BPNet-style).
 - **`class CountProfileMeanSquaredError(MeanSquaredError)`** — Mean Squared Error for reconstructed profile counts (BPNet-style).
@@ -232,10 +241,16 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 - **`class MultitaskBPNet(BPNet)`** — Multi-task BPNet: shared dilated tower with N condition-specific output channels.
 - **`class MultitaskBPNetLoss(MSEMultinomialLoss)`** — Multi-task BPNet loss: per-channel profile + count for :class:`MultitaskBPNet`.
 - **`class MultitaskBPNetCosineLoss(MultitaskBPNetLoss)`** — Multi-task BPNet loss with cross-condition count-direction supervision.
+- **`class MultitaskBPNetCosineMSELogLoss(nn.Module)`** — Apply CREsted's count-only peak-regression loss to BPNet count heads.
 - **`class MultitaskBPNetJointDifferentialLoss(MultitaskBPNetLoss)`** — Multi-task absolute BPNet loss with an added differential count target.
 - **`class BPNetMetricCollection(MetricCollection)`** — MetricCollection for BPNet models.
 - **`class DifferentialBPNetMetricCollection(MetricCollection)`** — MetricCollection for log-fold-change supervision (``DifferentialCountLoss``).
 - **`class JointBPNetMetricCollection(MetricCollection)`** — Absolute profile/count metrics plus differential log-count metrics.
+
+### `cerberus.models.deeppbmc`
+
+- **`class DeepPBMC(nn.Module)`** — CREsted DeepPBMC peak-regression architecture.
+- **`class DeepPBMCMetricCollection(MetricCollection)`** — CREsted metrics for scalar DeepPBMC peak-regression outputs.
 
 ### `cerberus.models.pomeranian`
 

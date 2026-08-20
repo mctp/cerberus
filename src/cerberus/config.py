@@ -12,7 +12,7 @@ construction time.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -95,6 +95,9 @@ class DataConfig(BaseModel):
         encoding: DNA encoding strategy (e.g. ``'ACGT'``).
         log_transform: Whether to apply ``log(x + 1)`` to signal.
         reverse_complement: Whether to apply reverse-complement augmentation.
+        reverse_complement_mode: ``"random"`` samples one orientation per
+            region and epoch; ``"paired"`` presents explicit forward and
+            reverse-complement examples for every training region.
         reverse_complement_input_channel_pairs: Input signal channel name pairs
             to swap after reverse-complementing, e.g. ``[("plus", "minus")]``.
             Indices are resolved after DNA sequence channels.
@@ -115,6 +118,7 @@ class DataConfig(BaseModel):
     encoding: str
     log_transform: bool
     reverse_complement: bool
+    reverse_complement_mode: Literal["random", "paired"] = "random"
     reverse_complement_input_channel_pairs: list[tuple[str, str]] = Field(
         default_factory=list
     )
@@ -130,6 +134,14 @@ class DataConfig(BaseModel):
             raise ValueError(
                 "reverse_complement=True requires use_sequence=True. "
                 "Reverse complement operates on DNA sequence channels."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def check_paired_rc_is_enabled(self) -> DataConfig:
+        if self.reverse_complement_mode == "paired" and not self.reverse_complement:
+            raise ValueError(
+                "reverse_complement_mode='paired' requires reverse_complement=True"
             )
         return self
 

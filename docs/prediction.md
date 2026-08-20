@@ -18,6 +18,11 @@ When multiple models predict on the same interval, or when tiling produces overl
 *   **"model"**: Aggregates outputs across models (e.g., averaging predictions from all folds). Returns batched `ModelOutput` objects.
 *   **"interval+model"**: Aggregates across models AND merges overlapping interval predictions into a single contiguous track. Returns unbatched `ModelOutput` objects.
 
+Fields marked as training-only output metadata are not aggregated. In
+particular, DeepPBMC and accessibility-L2 ChromBPNet outputs carry
+`regularization_loss` while computing training and validation objectives, but
+aggregated inference outputs set that field to `None`.
+
     **Note on Alignment**: When merging overlapping predictions (e.g. from tiling), if `output_bin_size > 1`, Cerberus performs a **"snap-to-grid"** alignment. 
     Prediction starts are floored to the nearest bin relative to the merged interval start. This ensures consistent binning but means sub-bin shifts (e.g. from jitter) are quantized.
 

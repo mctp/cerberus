@@ -41,6 +41,7 @@ data_config = DataConfig(
     max_jitter=128,
     log_transform=True,
     reverse_complement=True,
+    reverse_complement_mode="random",  # use "paired" for explicit forward + RC examples
     use_sequence=True,
     target_scale=1.0,  # Multiplicative scale applied to targets before log transform
 )
@@ -189,6 +190,44 @@ model.eval()
 ### Logging
 
 Cerberus automatically logs all configurations (`genome_config`, `data_config`, `sampler_config`, `model_config`, `train_config`) to `lightning_logs/version_{#}/hparams.yaml` via Lightning's `save_hyperparameters`. This is the authoritative config file used by `ModelEnsemble` for inference.
+
+### Multitask correlation scopes
+
+For scalar multitask predictions arranged as `(regions, tasks)`, Cerberus
+provides separate metrics for within-task and pooled evaluation:
+
+```python
+import torch
+from cerberus import FlattenedPearsonCorrCoef, PerTaskPearsonCorrCoef
+
+predictions = torch.rand(100, 7)
+targets = torch.rand(100, 7)
+
+per_task_metric = PerTaskPearsonCorrCoef(
+    num_tasks=7,
+    log1p_multiplier=1000.0,
+)
+flattened_metric = FlattenedPearsonCorrCoef(log1p_multiplier=1000.0)
+
+per_task_metric.update(predictions, targets)
+flattened_metric.update(predictions, targets)
+
+per_task_r = per_task_metric.compute()       # shape: (7,)
+mean_per_task_r = torch.nanmean(per_task_r)  # one equally weighted summary
+flattened_r = flattened_metric.compute()     # one correlation over 100 * 7 pairs
+```
+
+`PerTaskPearsonCorrCoef` measures region ranking independently within each
+task. `FlattenedPearsonCorrCoef` also reflects between-task scale differences,
+so it can be much higher than the mean per-task correlation; report both when
+comparing multitask models. `FlattenedConcordanceCorrCoef` provides the same
+pooled scope for concordance correlation. All three metrics stream across
+batches, synchronize their states under distributed evaluation, and return
+`NaN` for a constant task or an undefined pooled correlation.
+
+The per-task result is a vector whose entries retain input-column order. When
+logging it through Lightning, expand it into task-named scalar entries rather
+than passing the vector directly to `log_dict`.
 
 ## Manual Usage (PyTorch Dataset)
 
@@ -372,11 +411,22 @@ For quick training on custom data, use the model-specific scripts in the `tools/
         --pretrained-bias models/chrombpnet_bias/single-fold/fold_0/model.pt \
         --output-dir models/chrombpnet_multitask
     ```
+    Architecture/training-contract ablations are independent flags: use
+    `--accessibility-batch-norm --accessibility-stem-activation gelu` for the
+    normalization/stem-activation condition,
+    `--accessibility-stem-dropout 0.1 --accessibility-dropout 0.1 --accessibility-l2 1e-5`
+    for dropout plus convolution-only L2, or
+    `--reverse-complement-mode paired` for explicit two-strand presentation.
+    Run those conditions separately when attributing an effect.
     With the default multinomial-MSE objective, add
     `--cosine-weight VALUE` to supervise the direction of the per-task linear
     count vector. A value of zero preserves the original objective exactly;
     positive values select `MultitaskBPNetCosineLoss` and log
     `train_cosine_loss` / `val_cosine_loss`.
+    To remove profile supervision and use CREsted's exact peak-regression
+    objective on the model's mean-count predictions, pass
+    `--loss crested-cosine-mse --crested-max-weight VALUE`. The default `100`
+    matches CREsted-style specificity fine-tuning; use `1` for base training.
 
 *   `tools/train_chrombpnet_multitask_differential.py`: Phase-2 differential fine-tuning for an existing multi-task ChromBPNet. Reloads the phase-1 accessibility branch as trainable, keeps the bias frozen, and supervises the `delta_count_pseudocount`-shrunk predicted log fold-change between `cond_b` and `cond_a` against the inline-derived per-peak target log fold-change, using `DifferentialCountLoss`. Pseudocount is derived from training data by default (data-driven noise floor); override with `--phase2-pseudocount-override`.
     ```bash

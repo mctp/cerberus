@@ -86,6 +86,7 @@ nav:
     - Maintaining Docs: contributing.md
   - Reference:
     - Models: models.md
+    - DeepPBMC: deeppbmc.md
     - Complexity Metrics: complexity.md
     - Codebase Structure: structure.md
     - Model Comparison (K5 vs K9): model_comparison_k5_vs_k9.md

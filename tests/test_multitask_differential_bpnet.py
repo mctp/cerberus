@@ -13,11 +13,12 @@ Covers:
 import pytest
 import torch
 
-from cerberus.loss import DifferentialCountLoss
+from cerberus.loss import CosineMSELogLoss, DifferentialCountLoss
 from cerberus.models.bpnet import (
     JointBPNetMetricCollection,
     MultitaskBPNet,
     MultitaskBPNetCosineLoss,
+    MultitaskBPNetCosineMSELogLoss,
     MultitaskBPNetJointDifferentialLoss,
     MultitaskBPNetLoss,
 )
@@ -219,6 +220,78 @@ def test_multitask_cosine_component_is_scale_invariant_and_differentiable():
     assert log_counts.grad is not None
     assert torch.isfinite(log_counts.grad).all()
     assert log_counts.grad.abs().sum() > 0
+
+
+def test_multitask_crested_loss_matches_mean_count_formula_and_ignores_profiles():
+    targets = torch.zeros(2, 3, 4)
+    target_totals = torch.tensor([[1.0, 2.0, 3.0], [4.0, 1.0, 2.0]])
+    targets[:, :, 0] = target_totals
+    predicted_totals = torch.tensor(
+        [[3.0, 2.0, 1.0], [2.0, 1.0, 4.0]], requires_grad=True
+    )
+    log_counts = torch.log(predicted_totals + 7.0)
+    first = ProfileCountOutput(
+        logits=torch.randn_like(targets),
+        log_counts=log_counts,
+    )
+    second = ProfileCountOutput(
+        logits=torch.randn_like(targets) * 100.0,
+        log_counts=log_counts,
+    )
+    observed = MultitaskBPNetCosineMSELogLoss(
+        max_weight=100.0,
+        multiplier=1000.0,
+        count_pseudocount=7.0,
+    )
+    expected = CosineMSELogLoss(max_weight=100.0, multiplier=1000.0)
+
+    observed_components = observed.loss_components(first, targets)
+    expected_components = expected.loss_components(
+        predicted_totals / targets.shape[-1], targets.mean(dim=-1)
+    )
+    assert observed.uses_count_pseudocount is True
+    for key in expected_components:
+        torch.testing.assert_close(observed_components[key], expected_components[key])
+    torch.testing.assert_close(observed(first, targets), observed(second, targets))
+
+    observed(first, targets).backward()
+    assert predicted_totals.grad is not None
+    assert torch.isfinite(predicted_totals.grad).all()
+
+
+def test_multitask_crested_loss_rejects_wrong_contracts():
+    loss_fn = MultitaskBPNetCosineMSELogLoss()
+    with pytest.raises(TypeError, match="requires ProfileCountOutput"):
+        loss_fn(torch.zeros(2, 3), torch.zeros(2, 3, 4))
+    output = ProfileCountOutput(
+        logits=torch.zeros(2, 3, 4),
+        log_counts=torch.zeros(2, 3),
+    )
+    with pytest.raises(ValueError, match=r"requires targets shaped \(B, C, L\)"):
+        loss_fn(output, torch.zeros(2, 3))
+
+
+def test_multitask_crested_loss_adds_chrombpnet_accessibility_l2():
+    targets = torch.rand(2, 3, 4)
+    output = ProfileCountOutput(
+        logits=torch.randn_like(targets),
+        log_counts=torch.randn(2, 3),
+        regularization_loss=torch.full((2,), 0.25),
+    )
+    unregularized_output = ProfileCountOutput(
+        logits=output.logits,
+        log_counts=output.log_counts,
+    )
+    loss_fn = MultitaskBPNetCosineMSELogLoss()
+
+    regularized_components = loss_fn.loss_components(output, targets)
+    torch.testing.assert_close(
+        regularized_components["regularization_loss"], torch.tensor(0.25)
+    )
+    torch.testing.assert_close(
+        loss_fn(output, targets) - loss_fn(unregularized_output, targets),
+        torch.tensor(0.25),
+    )
 
 
 def test_multitask_cosine_inversion_matches_direct_formula():

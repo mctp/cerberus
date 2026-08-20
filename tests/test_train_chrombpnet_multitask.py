@@ -125,6 +125,157 @@ def test_cosine_weight_cli_default_and_override(monkeypatch):
     assert get_args().cosine_weight == 300.0
 
 
+def test_accessibility_count_mode_cli_default_and_override(monkeypatch):
+    required = [
+        "train_chrombpnet_multitask.py",
+        "--targets-json",
+        "targets.json",
+        "--pretrained-bias",
+        "bias.pt",
+        "--output-dir",
+        "output",
+    ]
+    monkeypatch.setattr(sys, "argv", required)
+    assert get_args().accessibility_count_mode == "log_counts"
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [*required, "--accessibility-count-mode", "softplus_mean"],
+    )
+    assert get_args().accessibility_count_mode == "softplus_mean"
+
+
+def test_accessibility_architecture_ablation_cli(monkeypatch):
+    required = [
+        "train_chrombpnet_multitask.py",
+        "--targets-json",
+        "targets.json",
+        "--pretrained-bias",
+        "bias.pt",
+        "--output-dir",
+        "output",
+    ]
+    monkeypatch.setattr(sys, "argv", required)
+    args = get_args()
+    assert args.accessibility_stem_activation == "relu"
+    assert args.accessibility_tower_activation == "relu"
+    assert args.accessibility_batch_norm is False
+    assert args.accessibility_stem_dropout == 0.0
+    assert args.accessibility_dropout == 0.0
+    assert args.accessibility_l2 == 0.0
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            *required,
+            "--accessibility-stem-activation",
+            "gelu",
+            "--accessibility-batch-norm",
+            "--accessibility-stem-dropout",
+            "0.1",
+            "--accessibility-dropout",
+            "0.1",
+            "--accessibility-l2",
+            "1e-5",
+        ],
+    )
+    args = get_args()
+    assert args.accessibility_stem_activation == "gelu"
+    assert args.accessibility_tower_activation == "relu"
+    assert args.accessibility_batch_norm is True
+    assert args.accessibility_stem_dropout == pytest.approx(0.1)
+    assert args.accessibility_dropout == pytest.approx(0.1)
+    assert args.accessibility_l2 == pytest.approx(1e-5)
+
+
+def test_reverse_complement_mode_cli_default_and_override(monkeypatch):
+    required = [
+        "train_chrombpnet_multitask.py",
+        "--targets-json",
+        "targets.json",
+        "--pretrained-bias",
+        "bias.pt",
+        "--output-dir",
+        "output",
+    ]
+    monkeypatch.setattr(sys, "argv", required)
+    assert get_args().reverse_complement_mode == "random"
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [*required, "--reverse-complement-mode", "paired"],
+    )
+    assert get_args().reverse_complement_mode == "paired"
+
+
+def test_accumulate_grad_batches_cli_default_and_override(monkeypatch):
+    required = [
+        "train_chrombpnet_multitask.py",
+        "--targets-json",
+        "targets.json",
+        "--pretrained-bias",
+        "bias.pt",
+        "--output-dir",
+        "output",
+    ]
+    monkeypatch.setattr(sys, "argv", required)
+    assert get_args().accumulate_grad_batches == 1
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [*required, "--accumulate-grad-batches", "2"],
+    )
+    assert get_args().accumulate_grad_batches == 2
+
+
+def test_val_batch_size_cli_default_and_override(monkeypatch):
+    required = [
+        "train_chrombpnet_multitask.py",
+        "--targets-json",
+        "targets.json",
+        "--pretrained-bias",
+        "bias.pt",
+        "--output-dir",
+        "output",
+    ]
+    monkeypatch.setattr(sys, "argv", required)
+    assert get_args().val_batch_size is None
+
+    monkeypatch.setattr(sys, "argv", [*required, "--val-batch-size", "512"])
+    assert get_args().val_batch_size == 512
+
+
+def test_crested_loss_cli_defaults_and_overrides(monkeypatch):
+    required = [
+        "train_chrombpnet_multitask.py",
+        "--targets-json",
+        "targets.json",
+        "--pretrained-bias",
+        "bias.pt",
+        "--output-dir",
+        "output",
+        "--loss",
+        "crested-cosine-mse",
+    ]
+    monkeypatch.setattr(sys, "argv", required)
+    args = get_args()
+    assert args.crested_max_weight == 100.0
+    assert args.crested_multiplier == 1000.0
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [*required, "--crested-max-weight", "1", "--crested-multiplier", "500"],
+    )
+    args = get_args()
+    assert args.crested_max_weight == 1.0
+    assert args.crested_multiplier == 500.0
+
+
 # ---------------------------------------------------------------------------
 # _merge_peaks -- concatenates BED / BED.gz files
 # ---------------------------------------------------------------------------

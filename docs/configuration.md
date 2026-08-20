@@ -160,6 +160,10 @@ class DataConfig(BaseModel):
     # Whether to apply reverse complement augmentation during training
     reverse_complement: bool
 
+    # "random" samples one orientation per region and epoch; "paired" doubles
+    # the training dataset so every region has forward and reverse presentations.
+    reverse_complement_mode: Literal["random", "paired"] = "random"
+
     # Input signal channel-name pairs to swap under reverse complement.
     # Use for stranded input tracks, e.g. [("plus", "minus")].
     # DNA sequence channels are handled separately and should not be listed here.
@@ -177,6 +181,9 @@ class DataConfig(BaseModel):
     # Whether to include DNA sequence as an input channel (default: True)
     use_sequence: bool
 ```
+
+`reverse_complement_mode="paired"` requires `reverse_complement=True`; only
+the training split is doubled.
 
 #### Reverse-complement channel swaps for stranded tracks
 

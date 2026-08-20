@@ -84,6 +84,14 @@ class TestCreateDefaultTransforms:
         jitters = [t for t in transforms if isinstance(t, Jitter)]
         assert len(jitters) == 1
 
+    def test_paired_rc_is_not_randomly_applied_by_default_pipeline(self):
+        dc = self._make_data_config(
+            reverse_complement=True,
+            reverse_complement_mode="paired",
+        )
+        transforms = create_default_transforms(dc, deterministic=False)
+        assert not any(isinstance(t, ReverseComplement) for t in transforms)
+
     def test_with_output_len_less_than_input(self):
         dc = self._make_data_config(input_len=200, output_len=100)
         transforms = create_default_transforms(dc)

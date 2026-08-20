@@ -69,6 +69,43 @@ def test_deterministic_transforms_auto_generation(basic_files):
     assert not any(isinstance(t, ReverseComplement) for t in det_transforms)
 
 
+def test_paired_rc_doubles_only_training_presentation(basic_files):
+    genome_path, peaks_path = basic_files
+    genome_config = create_genome_config(
+        name="test", fasta_path=genome_path, species="human"
+    )
+    data_config = DataConfig(
+        inputs={},
+        targets={},
+        input_len=100,
+        output_len=100,
+        output_bin_size=1,
+        encoding="ACGT",
+        max_jitter=0,
+        log_transform=False,
+        reverse_complement=True,
+        reverse_complement_mode="paired",
+        target_scale=1.0,
+        use_sequence=True,
+    )
+    sampler_config = SamplerConfig(
+        sampler_type="interval",
+        padded_size=100,
+        sampler_args={"intervals_path": peaks_path},
+    )
+    dataset = CerberusDataset(genome_config, data_config, sampler_config)
+
+    assert len(dataset) == 2
+    assert dataset.paired_reverse_complement is not None
+    assert not any(
+        isinstance(t, ReverseComplement) for t in dataset.transforms.transforms
+    )
+
+    _, val_dataset, test_dataset = dataset.split_folds()
+    assert val_dataset.paired_reverse_complement is None
+    assert test_dataset.paired_reverse_complement is None
+
+
 def test_split_folds_deterministic_behavior(basic_files):
     """Test that split_folds returns deterministic datasets for val/test."""
     genome_path, peaks_path = basic_files

@@ -40,6 +40,7 @@ def test_dalmatian_output_detach():
         bias_log_counts=torch.randn(2, 1, requires_grad=True),
         signal_logits=torch.randn(2, 1, 100, requires_grad=True),
         signal_log_counts=torch.randn(2, 1, requires_grad=True),
+        regularization_loss=torch.randn(2, requires_grad=True),
     )
     det = out.detach()
     assert isinstance(det, FactorizedProfileCountOutput)
@@ -49,6 +50,8 @@ def test_dalmatian_output_detach():
     assert not det.bias_log_counts.requires_grad
     assert not det.signal_logits.requires_grad
     assert not det.signal_log_counts.requires_grad
+    assert det.regularization_loss is not None
+    assert not det.regularization_loss.requires_grad
 
 
 def test_dalmatian_output_unbatch():

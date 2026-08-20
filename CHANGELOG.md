@@ -8,6 +8,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Reusable multitask correlation metrics**:
+  `PerTaskPearsonCorrCoef` reports one region-wise Pearson correlation per
+  task, while `FlattenedPearsonCorrCoef` and
+  `FlattenedConcordanceCorrCoef` pool every region-task pair. All support
+  optional CREsted-style `log1p` preprocessing and stable streaming/DDP
+  accumulation. DeepPBMC uses the shared flattened implementations.
+- **`cerberus.models.DeepPBMC`**: PyTorch implementation of CREsted 1.4's
+  released DeepPBMC dilated CNN (512-filter kernel-5 GELU stem, eight
+  valid-padding residual convolutions with dilations 2–256, global average
+  pooling, softplus peak-regression head). Matches Keras initializers,
+  batch-norm settings, and convolution-only L2. Accompanied by
+  `DeepPBMCMetricCollection` and `PeakRegressionOutput`.
+- **`cerberus.loss.CosineMSELogLoss`**: CREsted's peak-regression objective —
+  batch-global log-space MSE plus dynamically weighted negative cosine
+  similarity. `max_weight` defaults to the released checkpoint value of 100,
+  and the model's L2 penalty is added through training-only
+  `PeakRegressionOutput.regularization_loss` metadata.
+- **`cerberus.models.bpnet.MultitaskBPNetCosineMSELogLoss`**: count-only
+  adapter that applies CREsted's exact dynamic cosine + log-MSE objective to
+  BPNet/ChromBPNet per-task mean-count predictions while ignoring profile
+  logits and preserving model-supplied accessibility L2.
+- **Direct softplus accessibility-count head for ChromBPNet**:
+  `accessibility_count_mode="softplus_mean"` converts each positive mean
+  prediction to the existing log-total output contract while leaving the
+  profile branch unchanged.
+- **Independent DeepPBMC-style ChromBPNet ablation controls**: `BPNet` now
+  supports separate stem/tower activation, optional BatchNorm, and separate
+  stem/residual dropout without changing default state-dict keys.
+  `ChromBPNet(accessibility_l2=...)` adds convolution-only accessibility L2
+  through keyword-only training metadata on `ProfileCountOutput`.
+- **Explicit paired-strand training presentation**:
+  `DataConfig.reverse_complement_mode="paired"` doubles only the training
+  presentation so each region contributes adjacent forward and
+  reverse-complement examples; validation/test sets remain unduplicated.
+- **Multitask trainer controls**: added a direct CREsted count-only loss mode,
+  accessibility architecture/count/L2 flags, gradient accumulation, and an
+  independently configurable validation batch size.
+
+### Fixed
+- **Training-only regularization metadata during inference aggregation**:
+  model and interval aggregation skip `regularization_loss`, so DeepPBMC and
+  accessibility-L2 ChromBPNet predictions merge without treating a scalar
+  weight penalty as genomic signal. Training and validation losses are
+  unchanged.
 - **`cerberus.models.bpnet.MultitaskBPNetCosineLoss`**: `MultitaskBPNetLoss`
   plus an independently weighted cosine distance between observed and
   predicted per-condition *linear* total-count vectors. Exposed by
