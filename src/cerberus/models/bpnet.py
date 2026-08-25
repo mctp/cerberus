@@ -610,6 +610,22 @@ class MultitaskBPNetLoss(MSEMultinomialLoss):
         )
 
 
+# ``exp`` overflows to ``inf`` above ~88 in float32. A count head that
+# overshoots that ceiling for a single step turns the linear-count inversion
+# below into ``inf``, the cosine term into NaN, and every Adam moment that
+# consumes the resulting gradient into NaN for the rest of training. Genuine
+# total counts are orders of magnitude below ``exp(30)``, so capping the
+# exponent is inert for any healthy model while removing the cliff: above the
+# cap the cosine term simply stops contributing gradient and the log-count MSE
+# term pulls the head back into range.
+MAX_COUNT_LOG_EXPONENT = 30.0
+
+
+def _linear_counts(log_counts: torch.Tensor, count_pseudocount: float) -> torch.Tensor:
+    """Invert the MSE-family log-count contract without overflowing float32."""
+    return torch.exp(log_counts.clamp(max=MAX_COUNT_LOG_EXPONENT)) - count_pseudocount
+
+
 class MultitaskBPNetCosineLoss(MultitaskBPNetLoss):
     """Multi-task BPNet loss with cross-condition count-direction supervision.
 
@@ -623,10 +639,11 @@ class MultitaskBPNetCosineLoss(MultitaskBPNetLoss):
     ``log(predicted_count + count_pseudocount)`` for this MSE-family loss, so
     the linear predictions are recovered directly as
     ``exp(log_counts) - count_pseudocount`` before computing cosine
-    similarity. Predictions are intentionally not clamped: this preserves
-    gradients if an early-training prediction implies a small negative count
-    after pseudocount inversion, matching CREsted's unconstrained regression
-    output.
+    similarity. Small negative counts after pseudocount inversion are
+    intentionally preserved, matching CREsted's unconstrained regression
+    output; only the exponent is capped at
+    :data:`MAX_COUNT_LOG_EXPONENT` so that an overshooting count head cannot
+    overflow float32 and poison training with NaN.
 
     Args:
         alpha: Weight for per-channel count MSE loss.
@@ -655,7 +672,7 @@ class MultitaskBPNetCosineLoss(MultitaskBPNetLoss):
 
         # MultitaskBPNetLoss pins log1p_targets=False, so targets are linear.
         target_counts = targets.float().sum(dim=-1)
-        predicted_counts = torch.exp(log_counts) - self.count_pseudocount
+        predicted_counts = _linear_counts(log_counts, self.count_pseudocount)
         similarity = F.cosine_similarity(predicted_counts, target_counts, dim=-1)
         components["cosine_loss"] = (1.0 - similarity).mean()
         return components
@@ -719,7 +736,9 @@ class MultitaskBPNetCosineMSELogLoss(nn.Module):
                 f"(B, C, L), got {tuple(targets.shape)}"
             )
 
-        predicted_total = torch.exp(outputs.log_counts.float()) - self.count_pseudocount
+        predicted_total = _linear_counts(
+            outputs.log_counts.float(), self.count_pseudocount
+        )
         peak_output = PeakRegressionOutput(
             predictions=predicted_total / targets.shape[-1],
             regularization_loss=outputs.regularization_loss,

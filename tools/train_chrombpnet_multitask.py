@@ -453,6 +453,15 @@ def get_args() -> argparse.Namespace:
     parser.add_argument("--scheduler-type", type=str, default="default")
     parser.add_argument("--warmup-epochs", type=int, default=0)
     parser.add_argument("--min-lr", type=float, default=1e-6)
+    parser.add_argument(
+        "--gradient-clip-val",
+        type=float,
+        default=None,
+        help=(
+            "Clip gradients to this maximum norm. Omit to leave gradients "
+            "unclipped, which is the default optimisation contract."
+        ),
+    )
 
     # --- Hardware ---
     parser.add_argument(
@@ -585,7 +594,7 @@ def main() -> None:
                 "min_lr": args.min_lr,
             },
             adam_eps=1e-7,
-            gradient_clip_val=None,
+            gradient_clip_val=args.gradient_clip_val,
         )
 
         if args.val_batch_size is not None and args.val_batch_size < 1:

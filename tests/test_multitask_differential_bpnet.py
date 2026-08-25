@@ -188,6 +188,25 @@ def test_multitask_cosine_loss_matches_linear_count_formula():
     torch.testing.assert_close(loss_fn(output, targets), expected_total)
 
 
+def test_multitask_cosine_loss_survives_count_head_overshoot():
+    """An overshooting count head must not overflow float32 into NaN."""
+    targets = torch.zeros(2, 3, 4)
+    targets[:, :, 0] = torch.tensor([[1.0, 2.0, 3.0], [4.0, 1.0, 2.0]])
+    # 120 is far past float32's exp ceiling of ~88 and is reachable within a
+    # handful of optimizer steps when the count head starts orders of magnitude
+    # below the target scale.
+    log_counts = torch.full((2, 3), 120.0, requires_grad=True)
+    output = ProfileCountOutput(logits=torch.zeros_like(targets), log_counts=log_counts)
+    loss_fn = MultitaskBPNetCosineLoss(
+        alpha=2.0, beta=0.5, cosine_weight=11.0, count_pseudocount=1.0
+    )
+
+    loss = loss_fn(output, targets)
+    assert torch.isfinite(loss)
+    loss.backward()
+    assert torch.isfinite(log_counts.grad).all()
+
+
 def test_multitask_cosine_weight_zero_is_standard_loss():
     targets = torch.rand(3, 2, 8)
     output = ProfileCountOutput(

@@ -7,7 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **`MultitaskBPNetCosineLoss` no longer overflows float32 into NaN**:
+  the loss recovers linear counts as `exp(log_counts) - pseudocount`, and
+  a count head that starts well below the target count scale can
+  overshoot past float32's `exp` ceiling of ~88 within a handful of
+  optimizer steps. The resulting `inf` became NaN, poisoned Adam's
+  moments, and left training permanently non-finite. The exponent is now
+  capped at `MAX_COUNT_LOG_EXPONENT = 30` (linear counts ~1e13) in both
+  `MultitaskBPNetCosineLoss` and `MultitaskBPNetCosineMSELogLoss`, which
+  is inert for any model whose counts are physically meaningful and turns
+  the overshoot into a transient excursion that the log-count MSE term
+  pulls back.
+
 ### Added
+- **`--gradient-clip-val` for `tools/train_chrombpnet_multitask.py`**:
+  exposes `TrainConfig.gradient_clip_val`, which the tool previously
+  hard-coded to `None`. Omitting the flag keeps gradients unclipped, so
+  every existing training contract is unchanged; supplying a norm gives
+  cosine-weighted count objectives a way to survive the large
+  first-step gradients that otherwise drive the accessibility tower to
+  non-finite weights.
 - **Reusable multitask correlation metrics**:
   `PerTaskPearsonCorrCoef` reports one region-wise Pearson correlation per
   task, while `FlattenedPearsonCorrCoef` and

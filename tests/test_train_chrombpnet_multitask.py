@@ -232,6 +232,23 @@ def test_accumulate_grad_batches_cli_default_and_override(monkeypatch):
     assert get_args().accumulate_grad_batches == 2
 
 
+def test_gradient_clip_val_cli_default_and_override(monkeypatch):
+    required = [
+        "train_chrombpnet_multitask.py",
+        "--targets-json",
+        "targets.json",
+        "--pretrained-bias",
+        "bias.pt",
+        "--output-dir",
+        "output",
+    ]
+    monkeypatch.setattr(sys, "argv", required)
+    assert get_args().gradient_clip_val is None
+
+    monkeypatch.setattr(sys, "argv", [*required, "--gradient-clip-val", "1.0"])
+    assert get_args().gradient_clip_val == 1.0
+
+
 def test_val_batch_size_cli_default_and_override(monkeypatch):
     required = [
         "train_chrombpnet_multitask.py",

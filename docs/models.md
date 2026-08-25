@@ -216,8 +216,10 @@ L = beta * profile_MNLL + alpha * log_count_MSE
 ```
 
 Predicted linear counts are recovered as
-`exp(log_counts) - count_pseudocount`; observed counts are summed over the
-profile length. The cosine component supervises the relative condition
+`exp(log_counts) - count_pseudocount`, with the exponent capped at
+`MAX_COUNT_LOG_EXPONENT = 30` so that a count head overshooting early in
+training cannot overflow float32 and turn the loss into NaN; observed counts
+are summed over the profile length. The cosine component supervises the relative condition
 direction without replacing absolute count calibration. It is invariant to a
 common scaling of every observed condition for a region.
 `cosine_weight=0` uses the original class and preserves the prior training

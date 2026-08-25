@@ -423,6 +423,12 @@ For quick training on custom data, use the model-specific scripts in the `tools/
     count vector. A value of zero preserves the original objective exactly;
     positive values select `MultitaskBPNetCosineLoss` and log
     `train_cosine_loss` / `val_cosine_loss`.
+    The cosine term reads linear counts back through `exp(log_counts)`,
+    whose exponent is capped at `MAX_COUNT_LOG_EXPONENT = 30` so that a
+    count head overshooting early in training cannot overflow float32 into
+    NaN. Pass `--gradient-clip-val VALUE` to additionally cap the gradient
+    norm; omitting it leaves gradients unclipped, which is the default
+    contract.
     To remove profile supervision and use CREsted's exact peak-regression
     objective on the model's mean-count predictions, pass
     `--loss crested-cosine-mse --crested-max-weight VALUE`. The default `100`
