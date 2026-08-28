@@ -231,6 +231,22 @@ count MSE can be hundreds of loss units while cosine distance is bounded,
 the coefficient should be calibrated from gradient magnitudes or a controlled
 validation pilot rather than assumed to be 1.
 
+`MultitaskBPNetDynamicCosineLoss` instead weights cosine distance by the
+current weighted count error. With `A = alpha * log_count_MSE` and
+`D = mean(1 - cosine)`, its objective is:
+
+```text
+L = beta * profile_MNLL + count_anchor_weight * A
+    + dynamic_cosine_scale * A * D
+```
+
+The trainer selects this loss with `--dynamic-cosine-scale VALUE`. The default
+`--count-anchor-weight 1` gives `P + A + VALUE*A*D`; setting the anchor to zero
+gives the DeepPBMC-style product `P + VALUE*A*D` while retaining independent
+profile supervision. The count-derived cosine coefficient is not detached, so
+the product differentiates through both count MSE and cosine distance.
+`--dynamic-cosine-scale` is mutually exclusive with `--cosine-weight`.
+
 CREsted 1.4's `CosineMSELogLoss` similarly combines log-scale MSE with
 cross-output cosine similarity. Its coefficient is dynamic—clipped between
 1 and the configured `max_weight` (100 in the released DeepPBMC checkpoint).

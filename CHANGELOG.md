@@ -21,6 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pulls back.
 
 ### Added
+- **Count-error-weighted cosine objectives for multitask BPNet/ChromBPNet**:
+  `MultitaskBPNetDynamicCosineLoss` exposes the coupled objective
+  `profile + count_anchor_weight * alpha * count_MSE + dynamic_cosine_scale *
+  alpha * count_MSE * (1 - cosine)`. The multitask ChromBPNet trainer selects
+  it with `--dynamic-cosine-scale` and `--count-anchor-weight`, supporting both
+  an independently anchored absolute-count objective and a profile-preserving
+  DeepPBMC-style product without changing the existing fixed-cosine default.
 - **`--gradient-clip-val` for `tools/train_chrombpnet_multitask.py`**:
   exposes `TrainConfig.gradient_clip_val`, which the tool previously
   hard-coded to `None`. Omitting the flag keeps gradients unclipped, so

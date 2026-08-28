@@ -10,6 +10,7 @@ from .bpnet import (
     MultitaskBPNet,
     MultitaskBPNetCosineLoss,
     MultitaskBPNetCosineMSELogLoss,
+    MultitaskBPNetDynamicCosineLoss,
     MultitaskBPNetJointDifferentialLoss,
     MultitaskBPNetLoss,
 )
@@ -31,6 +32,7 @@ __all__ = [
     "MultitaskBPNet",
     "MultitaskBPNetCosineLoss",
     "MultitaskBPNetCosineMSELogLoss",
+    "MultitaskBPNetDynamicCosineLoss",
     "MultitaskBPNetJointDifferentialLoss",
     "MultitaskBPNetLoss",
     "ChromBPNet",

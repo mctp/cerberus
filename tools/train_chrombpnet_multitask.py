@@ -79,6 +79,67 @@ def _parse_alpha(value: str) -> float | str:
         ) from exc
 
 
+def _validate_dynamic_cosine_args(args: argparse.Namespace) -> None:
+    """Validate count-error-weighted cosine objective options."""
+
+    if args.dynamic_cosine_scale < 0:
+        raise ValueError("--dynamic-cosine-scale must be non-negative")
+    if args.count_anchor_weight < 0:
+        raise ValueError("--count-anchor-weight must be non-negative")
+    if args.dynamic_cosine_scale == 0:
+        if args.count_anchor_weight != 1.0:
+            raise ValueError(
+                "--count-anchor-weight requires --dynamic-cosine-scale > 0"
+            )
+        return
+    if args.loss != "multinomial-mse":
+        raise ValueError(
+            "--dynamic-cosine-scale is supported only with --loss multinomial-mse"
+        )
+    if args.cosine_weight != 0:
+        raise ValueError(
+            "--dynamic-cosine-scale and --cosine-weight are mutually exclusive"
+        )
+
+
+def _resolve_multinomial_objective(
+    *,
+    alpha: float | str,
+    beta: float,
+    cosine_weight: float,
+    dynamic_cosine_scale: float = 0.0,
+    count_anchor_weight: float = 1.0,
+) -> tuple[str, dict[str, float | str], str]:
+    """Return loss class, arguments, and model name for multinomial training."""
+
+    if dynamic_cosine_scale > 0:
+        return (
+            "cerberus.models.bpnet.MultitaskBPNetDynamicCosineLoss",
+            {
+                "alpha": alpha,
+                "beta": beta,
+                "dynamic_cosine_scale": dynamic_cosine_scale,
+                "count_anchor_weight": count_anchor_weight,
+            },
+            "MultitaskChromBPNet_DynamicCosine",
+        )
+    if cosine_weight == 0:
+        return (
+            "cerberus.models.bpnet.MultitaskBPNetLoss",
+            {"alpha": alpha, "beta": beta},
+            "MultitaskChromBPNet",
+        )
+    return (
+        "cerberus.models.bpnet.MultitaskBPNetCosineLoss",
+        {
+            "alpha": alpha,
+            "beta": beta,
+            "cosine_weight": cosine_weight,
+        },
+        "MultitaskChromBPNet_Cosine",
+    )
+
+
 @contextmanager
 def _open_text(path: str | Path) -> Iterator[TextIO]:
     """Open ``.bed`` or ``.bed.gz`` transparently."""
@@ -444,6 +505,27 @@ def get_args() -> argparse.Namespace:
             "--loss multinomial-mse."
         ),
     )
+    parser.add_argument(
+        "--dynamic-cosine-scale",
+        type=float,
+        default=0.0,
+        help=(
+            "Multiplier on the coupled alpha*count_MSE*(1-cosine) term. "
+            "Zero disables dynamic cosine weighting. Positive values select "
+            "MultitaskBPNetDynamicCosineLoss and are mutually exclusive with "
+            "--cosine-weight."
+        ),
+    )
+    parser.add_argument(
+        "--count-anchor-weight",
+        type=float,
+        default=1.0,
+        help=(
+            "Multiplier on the independent alpha*count_MSE term when dynamic "
+            "cosine weighting is enabled. Use 1 for P+A+scale*A*D or 0 for "
+            "the DeepPBMC-style P+scale*A*D objective."
+        ),
+    )
 
     # --- Optimisation ---
     parser.add_argument("--learning-rate", type=float, default=1e-3)
@@ -483,6 +565,7 @@ def main() -> None:
     cerberus.setup_logging()
     logger.info("Starting multi-task ChromBPNet training tool...")
     args = get_args()
+    _validate_dynamic_cosine_args(args)
 
     targets_dict, json_peak_paths = _load_targets_json(args.targets_json)
     output_channels = list(targets_dict.keys())
@@ -672,18 +755,13 @@ def main() -> None:
             count_pseudocount_scaled = resolve_count_pseudocount_from_args(
                 args, bin_size=output_bin_size, target_scale=target_scale,
             )
-            if args.cosine_weight == 0:
-                loss_cls = "cerberus.models.bpnet.MultitaskBPNetLoss"
-                loss_args = {"alpha": args.alpha, "beta": args.beta}
-                model_name = "MultitaskChromBPNet"
-            else:
-                loss_cls = "cerberus.models.bpnet.MultitaskBPNetCosineLoss"
-                loss_args = {
-                    "alpha": args.alpha,
-                    "beta": args.beta,
-                    "cosine_weight": args.cosine_weight,
-                }
-                model_name = "MultitaskChromBPNet_Cosine"
+            loss_cls, loss_args, model_name = _resolve_multinomial_objective(
+                alpha=args.alpha,
+                beta=args.beta,
+                cosine_weight=args.cosine_weight,
+                dynamic_cosine_scale=args.dynamic_cosine_scale,
+                count_anchor_weight=args.count_anchor_weight,
+            )
             metrics_args = {}
 
         model_args = {

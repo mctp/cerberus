@@ -689,6 +689,80 @@ class MultitaskBPNetCosineLoss(MultitaskBPNetLoss):
         )
 
 
+class MultitaskBPNetDynamicCosineLoss(MultitaskBPNetCosineLoss):
+    """Profile/count loss with count-error-weighted cosine distance.
+
+    Let ``P`` be profile MNLL, ``C`` per-channel log-count MSE, and
+    ``D = 1 - cosine`` across the per-task linear-count vector. The objective
+    is
+
+    ``beta * P + count_anchor_weight * alpha * C``
+    ``+ dynamic_cosine_scale * alpha * C * D``.
+
+    ``count_anchor_weight=1`` and ``dynamic_cosine_scale=1`` retain the
+    absolute-count anchor and add the dynamic term (``P + A + A*D`` for
+    ``A=alpha*C``). Setting ``count_anchor_weight=0`` gives the
+    DeepPBMC-style product objective ``P + dynamic_cosine_scale*A*D`` while
+    keeping profile supervision outside the cosine gate.
+
+    Unlike :class:`MultitaskBPNetCosineLoss`, the cosine coefficient remains
+    in the autograd graph. Consequently the product contributes both
+    ``A * grad(D)`` and ``D * grad(A)``, matching the intended coupled
+    objective rather than treating the count loss as a detached scheduler.
+
+    Args:
+        alpha: Weight for per-channel count MSE loss.
+        beta: Weight for per-channel profile multinomial loss.
+        dynamic_cosine_scale: Multiplier on ``alpha * C * D``.
+        count_anchor_weight: Multiplier on the independent ``alpha * C`` term.
+    """
+
+    def __init__(
+        self,
+        alpha: float = 1.0,
+        beta: float = 1.0,
+        dynamic_cosine_scale: float = 1.0,
+        count_anchor_weight: float = 1.0,
+        **kwargs: object,
+    ) -> None:
+        if dynamic_cosine_scale < 0:
+            raise ValueError("dynamic_cosine_scale must be non-negative")
+        if count_anchor_weight < 0:
+            raise ValueError("count_anchor_weight must be non-negative")
+        super().__init__(
+            alpha=alpha,
+            beta=beta,
+            cosine_weight=0.0,
+            **kwargs,
+        )
+        self.dynamic_cosine_scale = float(dynamic_cosine_scale)
+        self.count_anchor_weight = float(count_anchor_weight)
+
+    def loss_components(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> dict[str, torch.Tensor]:
+        components = super().loss_components(outputs, targets, **kwargs)
+        weighted_count = self.count_weight * components["count_loss"]
+        dynamic_cosine_weight = self.dynamic_cosine_scale * weighted_count
+        components["weighted_count_loss"] = weighted_count
+        components["dynamic_cosine_weight"] = dynamic_cosine_weight
+        components["dynamic_cosine_loss"] = (
+            dynamic_cosine_weight * components["cosine_loss"]
+        )
+        return components
+
+    def forward(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> torch.Tensor:
+        components = self.loss_components(outputs, targets, **kwargs)
+        return add_regularization(
+            self.profile_weight * components["profile_loss"]
+            + self.count_anchor_weight * components["weighted_count_loss"]
+            + components["dynamic_cosine_loss"],
+            components,
+        )
+
+
 class MultitaskBPNetCosineMSELogLoss(nn.Module):
     """Apply CREsted's count-only peak-regression loss to BPNet count heads.
 

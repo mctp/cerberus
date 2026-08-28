@@ -19,6 +19,7 @@ from cerberus.models.bpnet import (
     MultitaskBPNet,
     MultitaskBPNetCosineLoss,
     MultitaskBPNetCosineMSELogLoss,
+    MultitaskBPNetDynamicCosineLoss,
     MultitaskBPNetJointDifferentialLoss,
     MultitaskBPNetLoss,
 )
@@ -204,7 +205,9 @@ def test_multitask_cosine_loss_survives_count_head_overshoot():
     loss = loss_fn(output, targets)
     assert torch.isfinite(loss)
     loss.backward()
-    assert torch.isfinite(log_counts.grad).all()
+    gradient = log_counts.grad
+    assert gradient is not None
+    assert torch.isfinite(gradient).all()
 
 
 def test_multitask_cosine_weight_zero_is_standard_loss():
@@ -221,6 +224,69 @@ def test_multitask_cosine_weight_zero_is_standard_loss():
         count_pseudocount=3.0,
     )
     torch.testing.assert_close(cosine(output, targets), standard(output, targets))
+
+
+@pytest.mark.parametrize(
+    ("count_anchor_weight", "dynamic_cosine_scale"),
+    [(1.0, 1.0), (0.0, 4.5)],
+)
+def test_multitask_dynamic_cosine_loss_matches_declared_objective(
+    count_anchor_weight: float,
+    dynamic_cosine_scale: float,
+):
+    targets = torch.zeros(2, 3, 4)
+    target_counts = torch.tensor([[1.0, 2.0, 3.0], [4.0, 1.0, 2.0]])
+    targets[:, :, 0] = target_counts
+    predicted_counts = torch.tensor(
+        [[3.0, 2.0, 1.0], [2.0, 1.0, 4.0]], requires_grad=True
+    )
+    output = ProfileCountOutput(
+        logits=torch.zeros_like(targets),
+        log_counts=torch.log(predicted_counts + 7.0),
+    )
+    alpha = 2.0
+    beta = 0.5
+    loss_fn = MultitaskBPNetDynamicCosineLoss(
+        alpha=alpha,
+        beta=beta,
+        dynamic_cosine_scale=dynamic_cosine_scale,
+        count_anchor_weight=count_anchor_weight,
+        count_pseudocount=7.0,
+    )
+
+    components = loss_fn.loss_components(output, targets)
+    weighted_count = alpha * components["count_loss"]
+    expected_dynamic_weight = dynamic_cosine_scale * weighted_count
+    expected_dynamic_loss = expected_dynamic_weight * components["cosine_loss"]
+    expected_total = (
+        beta * components["profile_loss"]
+        + count_anchor_weight * weighted_count
+        + expected_dynamic_loss
+    )
+
+    torch.testing.assert_close(components["weighted_count_loss"], weighted_count)
+    torch.testing.assert_close(
+        components["dynamic_cosine_weight"], expected_dynamic_weight
+    )
+    torch.testing.assert_close(components["dynamic_cosine_loss"], expected_dynamic_loss)
+    torch.testing.assert_close(loss_fn(output, targets), expected_total)
+    expected_total.backward()
+    assert predicted_counts.grad is not None
+    assert torch.isfinite(predicted_counts.grad).all()
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"dynamic_cosine_scale": -1.0}, "dynamic_cosine_scale"),
+        ({"count_anchor_weight": -1.0}, "count_anchor_weight"),
+    ],
+)
+def test_multitask_dynamic_cosine_loss_rejects_negative_weights(
+    kwargs: dict[str, float], message: str
+):
+    with pytest.raises(ValueError, match=message):
+        MultitaskBPNetDynamicCosineLoss(**kwargs)
 
 
 def test_multitask_cosine_component_is_scale_invariant_and_differentiable():

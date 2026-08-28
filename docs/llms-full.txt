@@ -505,6 +505,20 @@ For quick training on custom data, use the model-specific scripts in the `tools/
     count vector. A value of zero preserves the original objective exactly;
     positive values select `MultitaskBPNetCosineLoss` and log
     `train_cosine_loss` / `val_cosine_loss`.
+    To couple direction supervision to the current weighted count error, use
+    `--dynamic-cosine-scale VALUE`. With the default
+    `--count-anchor-weight 1`, this trains
+    `profile + alpha*count_MSE + VALUE*alpha*count_MSE*(1-cosine)`.
+    Set `--count-anchor-weight 0` for the DeepPBMC-style product
+    `profile + VALUE*alpha*count_MSE*(1-cosine)`. These dynamic options select
+    `MultitaskBPNetDynamicCosineLoss` and log the weighted count loss, dynamic
+    cosine coefficient, and weighted dynamic cosine term separately.
+    The cosine term reads linear counts back through `exp(log_counts)`,
+    whose exponent is capped at `MAX_COUNT_LOG_EXPONENT = 30` so that a
+    count head overshooting early in training cannot overflow float32 into
+    NaN. Pass `--gradient-clip-val VALUE` to additionally cap the gradient
+    norm; omitting it leaves gradients unclipped, which is the default
+    contract.
     To remove profile supervision and use CREsted's exact peak-regression
     objective on the model's mean-count predictions, pass
     `--loss crested-cosine-mse --crested-max-weight VALUE`. The default `100`
@@ -2889,8 +2903,10 @@ L = beta * profile_MNLL + alpha * log_count_MSE
 ```
 
 Predicted linear counts are recovered as
-`exp(log_counts) - count_pseudocount`; observed counts are summed over the
-profile length. The cosine component supervises the relative condition
+`exp(log_counts) - count_pseudocount`, with the exponent capped at
+`MAX_COUNT_LOG_EXPONENT = 30` so that a count head overshooting early in
+training cannot overflow float32 and turn the loss into NaN; observed counts
+are summed over the profile length. The cosine component supervises the relative condition
 direction without replacing absolute count calibration. It is invariant to a
 common scaling of every observed condition for a region.
 `cosine_weight=0` uses the original class and preserves the prior training
@@ -2901,6 +2917,22 @@ default `multinomial-mse` loss. Because profile MNLL and adaptive weighted
 count MSE can be hundreds of loss units while cosine distance is bounded,
 the coefficient should be calibrated from gradient magnitudes or a controlled
 validation pilot rather than assumed to be 1.
+
+`MultitaskBPNetDynamicCosineLoss` instead weights cosine distance by the
+current weighted count error. With `A = alpha * log_count_MSE` and
+`D = mean(1 - cosine)`, its objective is:
+
+```text
+L = beta * profile_MNLL + count_anchor_weight * A
+    + dynamic_cosine_scale * A * D
+```
+
+The trainer selects this loss with `--dynamic-cosine-scale VALUE`. The default
+`--count-anchor-weight 1` gives `P + A + VALUE*A*D`; setting the anchor to zero
+gives the DeepPBMC-style product `P + VALUE*A*D` while retaining independent
+profile supervision. The count-derived cosine coefficient is not detached, so
+the product differentiates through both count MSE and cosine distance.
+`--dynamic-cosine-scale` is mutually exclusive with `--cosine-weight`.
 
 CREsted 1.4's `CosineMSELogLoss` similarly combines log-scale MSE with
 cross-output cosine similarity. Its coefficient is dynamic—clipped between
@@ -15323,6 +15355,7 @@ from .bpnet import (
     MultitaskBPNet,
     MultitaskBPNetCosineLoss,
     MultitaskBPNetCosineMSELogLoss,
+    MultitaskBPNetDynamicCosineLoss,
     MultitaskBPNetJointDifferentialLoss,
     MultitaskBPNetLoss,
 )
@@ -15344,6 +15377,7 @@ __all__ = [
     "MultitaskBPNet",
     "MultitaskBPNetCosineLoss",
     "MultitaskBPNetCosineMSELogLoss",
+    "MultitaskBPNetDynamicCosineLoss",
     "MultitaskBPNetJointDifferentialLoss",
     "MultitaskBPNetLoss",
     "ChromBPNet",
@@ -16178,6 +16212,22 @@ class MultitaskBPNetLoss(MSEMultinomialLoss):
         )
 
 
+# ``exp`` overflows to ``inf`` above ~88 in float32. A count head that
+# overshoots that ceiling for a single step turns the linear-count inversion
+# below into ``inf``, the cosine term into NaN, and every Adam moment that
+# consumes the resulting gradient into NaN for the rest of training. Genuine
+# total counts are orders of magnitude below ``exp(30)``, so capping the
+# exponent is inert for any healthy model while removing the cliff: above the
+# cap the cosine term simply stops contributing gradient and the log-count MSE
+# term pulls the head back into range.
+MAX_COUNT_LOG_EXPONENT = 30.0
+
+
+def _linear_counts(log_counts: torch.Tensor, count_pseudocount: float) -> torch.Tensor:
+    """Invert the MSE-family log-count contract without overflowing float32."""
+    return torch.exp(log_counts.clamp(max=MAX_COUNT_LOG_EXPONENT)) - count_pseudocount
+
+
 class MultitaskBPNetCosineLoss(MultitaskBPNetLoss):
     """Multi-task BPNet loss with cross-condition count-direction supervision.
 
@@ -16191,10 +16241,11 @@ class MultitaskBPNetCosineLoss(MultitaskBPNetLoss):
     ``log(predicted_count + count_pseudocount)`` for this MSE-family loss, so
     the linear predictions are recovered directly as
     ``exp(log_counts) - count_pseudocount`` before computing cosine
-    similarity. Predictions are intentionally not clamped: this preserves
-    gradients if an early-training prediction implies a small negative count
-    after pseudocount inversion, matching CREsted's unconstrained regression
-    output.
+    similarity. Small negative counts after pseudocount inversion are
+    intentionally preserved, matching CREsted's unconstrained regression
+    output; only the exponent is capped at
+    :data:`MAX_COUNT_LOG_EXPONENT` so that an overshooting count head cannot
+    overflow float32 and poison training with NaN.
 
     Args:
         alpha: Weight for per-channel count MSE loss.
@@ -16223,7 +16274,7 @@ class MultitaskBPNetCosineLoss(MultitaskBPNetLoss):
 
         # MultitaskBPNetLoss pins log1p_targets=False, so targets are linear.
         target_counts = targets.float().sum(dim=-1)
-        predicted_counts = torch.exp(log_counts) - self.count_pseudocount
+        predicted_counts = _linear_counts(log_counts, self.count_pseudocount)
         similarity = F.cosine_similarity(predicted_counts, target_counts, dim=-1)
         components["cosine_loss"] = (1.0 - similarity).mean()
         return components
@@ -16236,6 +16287,80 @@ class MultitaskBPNetCosineLoss(MultitaskBPNetLoss):
             self.profile_weight * components["profile_loss"]
             + self.count_weight * components["count_loss"]
             + self.cosine_weight * components["cosine_loss"],
+            components,
+        )
+
+
+class MultitaskBPNetDynamicCosineLoss(MultitaskBPNetCosineLoss):
+    """Profile/count loss with count-error-weighted cosine distance.
+
+    Let ``P`` be profile MNLL, ``C`` per-channel log-count MSE, and
+    ``D = 1 - cosine`` across the per-task linear-count vector. The objective
+    is
+
+    ``beta * P + count_anchor_weight * alpha * C``
+    ``+ dynamic_cosine_scale * alpha * C * D``.
+
+    ``count_anchor_weight=1`` and ``dynamic_cosine_scale=1`` retain the
+    absolute-count anchor and add the dynamic term (``P + A + A*D`` for
+    ``A=alpha*C``). Setting ``count_anchor_weight=0`` gives the
+    DeepPBMC-style product objective ``P + dynamic_cosine_scale*A*D`` while
+    keeping profile supervision outside the cosine gate.
+
+    Unlike :class:`MultitaskBPNetCosineLoss`, the cosine coefficient remains
+    in the autograd graph. Consequently the product contributes both
+    ``A * grad(D)`` and ``D * grad(A)``, matching the intended coupled
+    objective rather than treating the count loss as a detached scheduler.
+
+    Args:
+        alpha: Weight for per-channel count MSE loss.
+        beta: Weight for per-channel profile multinomial loss.
+        dynamic_cosine_scale: Multiplier on ``alpha * C * D``.
+        count_anchor_weight: Multiplier on the independent ``alpha * C`` term.
+    """
+
+    def __init__(
+        self,
+        alpha: float = 1.0,
+        beta: float = 1.0,
+        dynamic_cosine_scale: float = 1.0,
+        count_anchor_weight: float = 1.0,
+        **kwargs: object,
+    ) -> None:
+        if dynamic_cosine_scale < 0:
+            raise ValueError("dynamic_cosine_scale must be non-negative")
+        if count_anchor_weight < 0:
+            raise ValueError("count_anchor_weight must be non-negative")
+        super().__init__(
+            alpha=alpha,
+            beta=beta,
+            cosine_weight=0.0,
+            **kwargs,
+        )
+        self.dynamic_cosine_scale = float(dynamic_cosine_scale)
+        self.count_anchor_weight = float(count_anchor_weight)
+
+    def loss_components(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> dict[str, torch.Tensor]:
+        components = super().loss_components(outputs, targets, **kwargs)
+        weighted_count = self.count_weight * components["count_loss"]
+        dynamic_cosine_weight = self.dynamic_cosine_scale * weighted_count
+        components["weighted_count_loss"] = weighted_count
+        components["dynamic_cosine_weight"] = dynamic_cosine_weight
+        components["dynamic_cosine_loss"] = (
+            dynamic_cosine_weight * components["cosine_loss"]
+        )
+        return components
+
+    def forward(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> torch.Tensor:
+        components = self.loss_components(outputs, targets, **kwargs)
+        return add_regularization(
+            self.profile_weight * components["profile_loss"]
+            + self.count_anchor_weight * components["weighted_count_loss"]
+            + components["dynamic_cosine_loss"],
             components,
         )
 
@@ -16287,7 +16412,9 @@ class MultitaskBPNetCosineMSELogLoss(nn.Module):
                 f"(B, C, L), got {tuple(targets.shape)}"
             )
 
-        predicted_total = torch.exp(outputs.log_counts.float()) - self.count_pseudocount
+        predicted_total = _linear_counts(
+            outputs.log_counts.float(), self.count_pseudocount
+        )
         peak_output = PeakRegressionOutput(
             predictions=predicted_total / targets.shape[-1],
             regularization_loss=outputs.regularization_loss,

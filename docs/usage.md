@@ -423,6 +423,14 @@ For quick training on custom data, use the model-specific scripts in the `tools/
     count vector. A value of zero preserves the original objective exactly;
     positive values select `MultitaskBPNetCosineLoss` and log
     `train_cosine_loss` / `val_cosine_loss`.
+    To couple direction supervision to the current weighted count error, use
+    `--dynamic-cosine-scale VALUE`. With the default
+    `--count-anchor-weight 1`, this trains
+    `profile + alpha*count_MSE + VALUE*alpha*count_MSE*(1-cosine)`.
+    Set `--count-anchor-weight 0` for the DeepPBMC-style product
+    `profile + VALUE*alpha*count_MSE*(1-cosine)`. These dynamic options select
+    `MultitaskBPNetDynamicCosineLoss` and log the weighted count loss, dynamic
+    cosine coefficient, and weighted dynamic cosine term separately.
     The cosine term reads linear counts back through `exp(log_counts)`,
     whose exponent is capped at `MAX_COUNT_LOG_EXPONENT = 30` so that a
     count head overshooting early in training cannot overflow float32 into

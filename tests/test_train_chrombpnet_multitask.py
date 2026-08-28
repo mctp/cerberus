@@ -11,6 +11,7 @@ so it has no argv-construction surface to guard.
 
 from __future__ import annotations
 
+import argparse
 import gzip
 import json
 import sys
@@ -30,7 +31,9 @@ from tools.train_chrombpnet_multitask import (  # noqa: E402
     _export_accessibility_checkpoints,
     _load_targets_json,
     _merge_peaks,
+    _resolve_multinomial_objective,
     _sanitize_channel_name,
+    _validate_dynamic_cosine_args,
     get_args,
 )
 
@@ -123,6 +126,93 @@ def test_cosine_weight_cli_default_and_override(monkeypatch):
 
     monkeypatch.setattr(sys, "argv", [*required, "--cosine-weight", "300"])
     assert get_args().cosine_weight == 300.0
+
+
+def test_dynamic_cosine_cli_defaults_and_overrides(monkeypatch):
+    required = [
+        "train_chrombpnet_multitask.py",
+        "--targets-json",
+        "targets.json",
+        "--pretrained-bias",
+        "bias.pt",
+        "--output-dir",
+        "output",
+    ]
+    monkeypatch.setattr(sys, "argv", required)
+    args = get_args()
+    assert args.dynamic_cosine_scale == 0.0
+    assert args.count_anchor_weight == 1.0
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            *required,
+            "--dynamic-cosine-scale",
+            "4.5",
+            "--count-anchor-weight",
+            "0",
+        ],
+    )
+    args = get_args()
+    assert args.dynamic_cosine_scale == pytest.approx(4.5)
+    assert args.count_anchor_weight == 0.0
+    _validate_dynamic_cosine_args(args)
+
+
+def test_dynamic_cosine_selects_loss_and_serializable_args():
+    observed = _resolve_multinomial_objective(
+        alpha="adaptive",
+        beta=1.0,
+        cosine_weight=0.0,
+        dynamic_cosine_scale=4.5,
+        count_anchor_weight=0.0,
+    )
+
+    assert observed == (
+        "cerberus.models.bpnet.MultitaskBPNetDynamicCosineLoss",
+        {
+            "alpha": "adaptive",
+            "beta": 1.0,
+            "dynamic_cosine_scale": 4.5,
+            "count_anchor_weight": 0.0,
+        },
+        "MultitaskChromBPNet_DynamicCosine",
+    )
+
+
+@pytest.mark.parametrize(
+    ("updates", "message"),
+    [
+        ({"dynamic_cosine_scale": -0.1}, "non-negative"),
+        ({"count_anchor_weight": -0.1}, "non-negative"),
+        (
+            {"dynamic_cosine_scale": 0.0, "count_anchor_weight": 0.0},
+            "requires --dynamic-cosine-scale",
+        ),
+        (
+            {"dynamic_cosine_scale": 1.0, "loss": "bpaitac-pnll"},
+            "only with --loss multinomial-mse",
+        ),
+        (
+            {"dynamic_cosine_scale": 1.0, "cosine_weight": 300.0},
+            "mutually exclusive",
+        ),
+    ],
+)
+def test_dynamic_cosine_cli_validation(
+    updates: dict[str, object], message: str
+) -> None:
+    values: dict[str, object] = {
+        "dynamic_cosine_scale": 0.0,
+        "count_anchor_weight": 1.0,
+        "loss": "multinomial-mse",
+        "cosine_weight": 0.0,
+    }
+    values.update(updates)
+
+    with pytest.raises(ValueError, match=message):
+        _validate_dynamic_cosine_args(argparse.Namespace(**values))
 
 
 def test_accessibility_count_mode_cli_default_and_override(monkeypatch):
