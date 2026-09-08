@@ -151,6 +151,9 @@ class ProfileCountOutput(ProfileLogits):
 
     The profile shape and total count are predicted independently:
     predicted_counts = softmax(logits) * exp(log_counts).
+
+    Differential losses, metrics and attribution targets derive contrasts
+    from ``log_counts`` without adding fields to the model output.
     """
 
     log_counts: torch.Tensor  # (Batch, Channels)

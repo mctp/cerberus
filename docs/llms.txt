@@ -195,10 +195,12 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 - **`class DifferentialLogCountsMeanSquaredError(MeanSquaredError)`** — Mean Squared Error on differential log-count targets.
 - **`class DifferentialLogCountsRootMeanSquaredError(DifferentialLogCountsMeanSquaredError)`** — Root Mean Squared Error on differential log-count targets.
 - **`class DifferentialLogCountsPearsonCorrCoef(Metric)`** — Pearson Correlation on differential log-count targets.
+- **`class OneVsRestLogCountsMetrics(WrapperMetric)`** — Atomic OVR evaluation: one input transform and three tensor metrics.
 - **`class DefaultMetricCollection(MetricCollection)`** — Default MetricCollection used for training/validation.
 
 ### `cerberus.layers`
 
+- **`one_vs_rest_contrast()`** — Subtract the mean of the other tasks along the final dimension.
 - **`class GRN1d(nn.Module)`** — ConvNeXt v2 GRN (Global Response Normalization) layer, adapted for 1d.
 - **`class ConvNeXtV2Block(nn.Module)`** — ConvNeXt V2 Block adapted for 1D genomic data.
 - **`class PGCBlock(nn.Module)`** — Projected Gated Convolution Block.
@@ -247,6 +249,7 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 - **`class BPNetMetricCollection(MetricCollection)`** — MetricCollection for BPNet models.
 - **`class DifferentialBPNetMetricCollection(MetricCollection)`** — MetricCollection for log-fold-change supervision (``DifferentialCountLoss``).
 - **`class JointBPNetMetricCollection(MetricCollection)`** — Absolute profile/count metrics plus differential log-count metrics.
+- **`class OneVsRestBPNetMetricCollection(MetricCollection)`** — Compose absolute BPNet metrics with an atomic OVR evaluation metric.
 
 ### `cerberus.models.deeppbmc`
 

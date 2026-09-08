@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pulls back.
 
 ### Added
+- **Independent OVR evaluation and attribution**: add a stateless differentiable
+  contrast transform, an atomic OVR MSE/MAE/macro-Pearson metric and its BPNet
+  collection, plus an OVR attribution target. Evaluation is independent of
+  training loss and supports nested collections, clone and reset. Pearson
+  uses shared streaming statistics; metric states remain isolated.
 - **Count-error-weighted cosine objectives for multitask BPNet/ChromBPNet**:
   `MultitaskBPNetDynamicCosineLoss` exposes the coupled objective
   `profile + count_anchor_weight * alpha * count_MSE + dynamic_cosine_scale *

@@ -850,14 +850,20 @@ Common interpretation target modes (`--target-mode`):
 | `profile_window_sum` | Attribution to summed profile logits in `[start:end)` (`--window-start`, `--window-end`) |
 | `pred_count_bin` | Attribution to one predicted count bin (softmax(logits) × exp(log_counts)) |
 | `pred_count_window_sum` | Attribution to summed predicted counts in a window |
+| `one_vs_rest_log_counts` | Attribution to one task's log count minus the mean of all other task log counts |
 
-`tools/export_tfmodisco_inputs.py` drives the first five (single-channel) modes. The two delta modes — `delta_log_counts` and `delta_profile_window_sum` — are produced by `tools/train_multitask_differential_bpnet.py --interpret` for multi-condition models; see [Scalar attribution targets](#scalar-attribution-targets) below for direct library-level use.
+`tools/export_tfmodisco_inputs.py` drives the six single-channel modes,
+including `one_vs_rest_log_counts`. The two delta modes — `delta_log_counts`
+and `delta_profile_window_sum` — are also accepted directly and are produced
+by `tools/train_multitask_differential_bpnet.py --interpret` for
+multi-condition models; see [Scalar attribution targets](#scalar-attribution-targets)
+below for direct library-level use.
 
 ### Scalar attribution targets
 
 All cerberus attribution paths (Captum IG / DeepLIFTSHAP, exact ISM, Taylor-ISM, TPCAV) require a scalar-output `nn.Module` to differentiate. `cerberus.attribution.AttributionTarget` is the wrapper that reduces a cerberus model's multi-channel / multi-bin output to one scalar per batch element.
 
-One class, seven reductions. `channels` is an `int` for the five single-channel reductions and a `(cond_a_idx, cond_b_idx)` pair for the two delta reductions; arity is validated at construction time.
+One class, eight reductions. `channels` is an `int` for the six single-channel reductions and a `(cond_a_idx, cond_b_idx)` pair for the two delta reductions; arity is validated at construction time.
 
 | Reduction | `channels` | Extra fields | Output |
 |---|---|---|---|
@@ -866,6 +872,7 @@ One class, seven reductions. `channels` is an `int` for the five single-channel 
 | `profile_window_sum` | `int` | `window_start` / `window_end` *(default full)* | `logits[:, channels, start:end].sum(-1)` |
 | `pred_count_bin` | `int` | `bin_index` | softmax(logits) × exp(log_counts), one bin |
 | `pred_count_window_sum` | `int` | `window_start` / `window_end` | softmax(logits) × exp(log_counts), summed over window |
+| `one_vs_rest_log_counts` | `int` | — | `log_counts[:, channels]` minus the mean over every other channel |
 | `delta_log_counts` | `(int, int)` | — | `log_counts[:, b] − log_counts[:, a]` |
 | `delta_profile_window_sum` | `(int, int)` | `window_start` / `window_end` | `(logits[:, b] − logits[:, a])[:, start:end].sum(-1)` |
 
@@ -874,6 +881,13 @@ from cerberus.attribution import AttributionTarget
 
 # Single-channel: total log-counts of channel 0 (the default BPNet target).
 target = AttributionTarget(model=model, reduction="log_counts", channels=0)
+
+# Method 1: channel 0 versus the mean of every other log-count head.
+ovr_target = AttributionTarget(
+    model=multitask_model,
+    reduction="one_vs_rest_log_counts",
+    channels=0,
+)
 
 # Delta: log_counts_B − log_counts_A of a MultitaskBPNet.
 delta_target = AttributionTarget(
@@ -2501,6 +2515,10 @@ python tools/export_tfmodisco_inputs.py \
 
 New flags introduced for multi-condition / ChromBPNet workflows:
 
+- `--target-mode one_vs_rest_log_counts` with `--target-channel` attributes
+  that cell type's predicted log count minus the mean predicted log count of
+  every other task. This is computed from ordinary count outputs and can
+  interpret any compatible multitask model, regardless of its training loss.
 - `--target-mode delta_log_counts` or `--target-mode delta_profile_window_sum` with `--target-cond-a` / `--target-cond-b` compute the per-region differential target (condition B minus condition A) for multi-task models trained with `DifferentialCountLoss`.
 - `--chrombpnet-accessibility-only` (default: auto-detect) routes attribution through the `chrombpnet_wo_bias` branch on ChromBPNet / MultitaskChromBPNet checkpoints so motif discovery excludes the frozen Tn5-bias contribution.
 - `--intervals-as-simple-sampler` (with `--intervals-path`) swaps the training sampler for a plain IntervalSampler over the supplied BED — useful for interpretation on a pre-materialised positive-split BED without reconstructing peak/background samplers.
@@ -3067,6 +3085,80 @@ For differential *attribution* on the fine-tuned model, pair it with `Attributio
 - **`JointBPNetMetricCollection`** (`cerberus.models.JointBPNetMetricCollection`) — reports the absolute `BPNetMetricCollection` metrics together with the three differential metrics from `DifferentialBPNetMetricCollection`.
 
 The end-to-end trainer is `tools/train_chrombpnet_multitask_differential_parallel.py` (the from-scratch counterpart to the phase-2-only `train_chrombpnet_multitask_differential.py`).
+
+### Independent one-versus-rest evaluation and attribution
+
+`cerberus.one_vs_rest_contrast(values)` subtracts the mean of the other tasks
+along the final dimension. It preserves floating-point dtype, device and
+gradients without parameters or checkpoint state. Evaluation and attribution
+derive contrasts from ordinary log-count outputs independently of training.
+
+```python
+from cerberus.models import OneVsRestBPNetMetricCollection
+
+metrics = OneVsRestBPNetMetricCollection(
+    num_tasks=7,
+    count_pseudocount=1.0,
+    log_counts_include_pseudocount=True,
+    log1p_targets=False,
+)
+metrics.update(predictions, observed_profiles)
+values = metrics.compute()
+```
+
+Set these conventions to match the actual predictions and targets: the input
+above is `log(total + 1)` and the targets are linear per-base profiles. Do not
+infer them from the loss name. The training module still injects its known
+pseudocount convention when constructing training-time metrics.
+
+The collection contains an atomic `OneVsRestLogCountsMetrics` metric. It
+converts OVR inputs once per update (or batch-level call), then uses standard
+tensor MSE/MAE and the shared streaming per-task Pearson metric.
+Pearson is the `nanmean` across tasks, not a flattened correlation; undefined
+task correlations are omitted, and an entirely undefined set returns `NaN`.
+Its constant/near-zero variance handling now follows `PerTaskPearsonCorrCoef`
+(TorchMetrics), replacing the prototype's absolute denominator cutoff of
+`1e-8`. Very small nonconstant contrasts can therefore yield different results
+from the prototype. OVR Pearson keeps only per-task statistics, not all region
+predictions. Automatic metric state grouping is disabled: identical first-batch
+values do not make absolute-profile and contrast metrics interchangeable.
+
+The former uncommitted individual OVR MSE, MAE and Pearson wrappers have been
+removed. Use this collection for combined absolute/contrast evaluation, or
+use the atomic metric directly when only OVR evaluation is needed:
+
+```python
+from cerberus import OneVsRestLogCountsMetrics
+from cerberus.models import OneVsRestBPNetMetricCollection
+from torchmetrics import MetricCollection
+
+ovr = OneVsRestLogCountsMetrics(num_tasks=7, count_pseudocount=1.0)
+ovr_values = ovr(predictions, observed_profiles)
+
+# Nesting does not discard the OVR input transformation.
+combined = MetricCollection([OneVsRestBPNetMetricCollection(num_tasks=7)])
+combined.update(predictions, observed_profiles)
+values = combined.compute()
+```
+
+`compute()` and batch-level calls retain the three OVR result names. For
+direct metric access, `combined["ovr_log_counts"]` is the atomic metric, and
+its `.metrics` collection contains the three tensor metrics. Those inner
+metrics accept normalized contrast tensors, not model-output objects.
+The atomic wrapper delegates caching, accumulation and synchronization to
+TorchMetrics child metrics, so computing between updates, reset and clone
+retain their normal behavior. Alternatively, apply `one_vs_rest_contrast`
+to normalized tensors and use ordinary tensor metrics directly.
+
+The metric collection retains the standard absolute BPNet metrics and adds
+`mse_ovr_log_counts`, `mae_ovr_log_counts`, and
+`pearson_ovr_log_counts`; Pearson is computed per OVR coordinate across
+regions and then macro-averaged across tasks.
+
+For target-free interpretation of task `c`, use
+`AttributionTarget(model, reduction="one_vs_rest_log_counts", channels=c)`.
+The existing TF-MoDISco exporter exposes the same reduction through
+`--target-mode one_vs_rest_log_counts --target-channel c`.
 
 ### References
 - bpAI-TAC: Chandra et al. (2025). *Refining sequence-to-activity models by increasing model resolution.* bioRxiv 2025.01.24.634804.
@@ -4134,11 +4226,11 @@ from .config import (
 )
 from .datamodule import CerberusDataModule
 from .dataset import CerberusDataset
-from .freeze import FreezeReport, apply_freeze, maybe_promote_ddp_strategy
 from .download import (
     download_dataset,
     download_human_reference,
 )
+from .freeze import FreezeReport, apply_freeze, maybe_promote_ddp_strategy
 from .genome import (
     create_genome_config,
     create_human_genome_config,
@@ -4146,17 +4238,21 @@ from .genome import (
     fold_bed_path,
 )
 from .interval import Interval, load_intervals_bed, write_intervals_bed
-from .variants import Variant, compute_variant_effects, generate_variants, load_variants, load_vcf, variant_to_ref_alt
-from .predict_variants import VariantResult, score_variants, score_variants_from_ensemble
-from .utils import get_precision_kwargs, parse_use_folds, resolve_device
+from .layers import one_vs_rest_contrast
 from .logging import setup_logging
 from .metrics import (
     FlattenedConcordanceCorrCoef,
     FlattenedPearsonCorrCoef,
+    OneVsRestLogCountsMetrics,
     PerTaskPearsonCorrCoef,
 )
 from .module import CerberusModule, instantiate, instantiate_model
 from .output import reduce_peak_regression_tensors
+from .predict_variants import (
+    VariantResult,
+    score_variants,
+    score_variants_from_ensemble,
+)
 from .pseudocount import (
     resolve_noise_floor_pseudocount,
     resolve_read_coverage_pseudocount,
@@ -4167,6 +4263,15 @@ from .train import (
     resolve_adaptive_loss_args,
     train_multi,
     train_single,
+)
+from .utils import get_precision_kwargs, parse_use_folds, resolve_device
+from .variants import (
+    Variant,
+    compute_variant_effects,
+    generate_variants,
+    load_variants,
+    load_vcf,
+    variant_to_ref_alt,
 )
 
 __all__ = [
@@ -4183,6 +4288,8 @@ __all__ = [
     "PerTaskPearsonCorrCoef",
     "FlattenedPearsonCorrCoef",
     "FlattenedConcordanceCorrCoef",
+    "one_vs_rest_contrast",
+    "OneVsRestLogCountsMetrics",
     # Config
     "GenomeConfig",
     "DataConfig",
@@ -11021,6 +11128,9 @@ class ProfileCountOutput(ProfileLogits):
 
     The profile shape and total count are predicted independently:
     predicted_counts = softmax(logits) * exp(log_counts).
+
+    Differential losses, metrics and attribution targets derive contrasts
+    from ``log_counts`` without adding fields to the model output.
     """
 
     log_counts: torch.Tensor  # (Batch, Channels)
@@ -12669,7 +12779,9 @@ import torch
 import torch.nn.functional as F
 from torchmetrics import MeanAbsoluteError, MeanSquaredError, Metric, MetricCollection
 from torchmetrics.regression import ConcordanceCorrCoef, PearsonCorrCoef
+from torchmetrics.wrappers.abstract import WrapperMetric
 
+from cerberus.layers import one_vs_rest_contrast
 from cerberus.output import ProfileCountOutput, ProfileLogits, ProfileLogRates
 from cerberus.pseudocount import _log_count_plus_pseudocount
 
@@ -12890,6 +13002,52 @@ def _extract_differential_log_count_pairs(
         log_counts[:, b], delta_count_pseudocount
     ) - _log_count_plus_pseudocount(log_counts[:, a], delta_count_pseudocount)  # (B,)
     return pred_delta.flatten(), target_delta.flatten()
+
+
+def _extract_one_vs_rest_log_count_pairs(
+    preds: ProfileCountOutput,
+    target: torch.Tensor,
+    *,
+    num_tasks: int,
+    count_pseudocount: float,
+    log1p_targets: bool = False,
+    log_counts_include_pseudocount: bool = True,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Derive matching ``(batch, task)`` OVR offset-log-count tensors."""
+    if not isinstance(preds, ProfileCountOutput):
+        raise TypeError(
+            "One-vs-rest log-count metrics require ProfileCountOutput, "
+            f"got {type(preds).__name__}"
+        )
+    pred_log_counts = preds.log_counts.float()
+    if pred_log_counts.ndim != 2 or pred_log_counts.shape[1] != num_tasks:
+        raise ValueError(
+            "One-vs-rest log-count metrics require predictions shaped "
+            f"(B, {num_tasks}), got {tuple(pred_log_counts.shape)}"
+        )
+    if not log_counts_include_pseudocount:
+        pred_log_counts = _log_count_plus_pseudocount(
+            pred_log_counts, count_pseudocount
+        )
+
+    target = target.float()
+    if log1p_targets:
+        target = torch.expm1(target)
+    if target.ndim != 3 or target.shape[1] != num_tasks:
+        raise ValueError(
+            "One-vs-rest log-count metrics require targets shaped "
+            f"(B, {num_tasks}, L), got {tuple(target.shape)}"
+        )
+    target_log_counts = torch.log(target.sum(dim=-1) + count_pseudocount)
+
+    target_contrasts = one_vs_rest_contrast(target_log_counts)
+    pred_contrasts = one_vs_rest_contrast(pred_log_counts)
+    if pred_contrasts.shape != target_contrasts.shape:
+        raise ValueError(
+            "Predicted contrasts must match the target contrast shape; "
+            f"got {tuple(pred_contrasts.shape)} and {tuple(target_contrasts.shape)}"
+        )
+    return pred_contrasts, target_contrasts
 
 
 class ProfilePearsonCorrCoef(Metric):
@@ -13398,6 +13556,76 @@ class DifferentialLogCountsPearsonCorrCoef(Metric):
         return (cov / denom).float()
 
 
+class _MacroPerTaskPearsonCorrCoef(PerTaskPearsonCorrCoef):
+    """Macro-average shared streaming Pearson, ignoring undefined task columns.
+
+    Uses the shared metric's constant/near-zero variance policy, with state
+    proportional to task count rather than the number of observed regions.
+    """
+
+    def compute(self) -> torch.Tensor:
+        return torch.nanmean(super().compute())
+
+
+class OneVsRestLogCountsMetrics(WrapperMetric):
+    """Atomic OVR evaluation: one input transform and three tensor metrics.
+
+    Returns MSE, MAE and macro per-task Pearson in a dictionary. Unlike a
+    collection-level input adapter, this Metric stays intact when nested in
+    another MetricCollection. Child metrics own accumulation, compute caches
+    and distributed synchronization; WrapperMetric delegates that lifecycle.
+    """
+
+    def __init__(
+        self,
+        num_tasks: int,
+        *,
+        count_pseudocount: float = 1.0,
+        log1p_targets: bool = False,
+        log_counts_include_pseudocount: bool = True,
+    ) -> None:
+        super().__init__()
+        self.metrics = MetricCollection(
+            {
+                "mse_ovr_log_counts": MeanSquaredError(),
+                "mae_ovr_log_counts": MeanAbsoluteError(),
+                "pearson_ovr_log_counts": _MacroPerTaskPearsonCorrCoef(num_tasks),
+            },
+            compute_groups=False,
+        )
+        self.num_tasks = num_tasks
+        self.count_pseudocount = count_pseudocount
+        self.log1p_targets = log1p_targets
+        self.log_counts_include_pseudocount = log_counts_include_pseudocount
+
+    def _ovr_inputs(
+        self, outputs: ProfileCountOutput, targets: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        return _extract_one_vs_rest_log_count_pairs(
+            outputs,
+            targets,
+            num_tasks=self.num_tasks,
+            count_pseudocount=self.count_pseudocount,
+            log1p_targets=self.log1p_targets,
+            log_counts_include_pseudocount=self.log_counts_include_pseudocount,
+        )
+
+    def update(self, outputs: ProfileCountOutput, targets: torch.Tensor) -> None:
+        self.metrics.update(*self._ovr_inputs(outputs, targets))
+
+    def compute(self) -> dict[str, torch.Tensor]:
+        return self.metrics.compute()
+
+    def forward(
+        self, outputs: ProfileCountOutput, targets: torch.Tensor
+    ) -> dict[str, torch.Tensor]:
+        return self.metrics(*self._ovr_inputs(outputs, targets))
+
+    def reset(self) -> None:
+        self.metrics.reset()
+        super().reset()
+
+
 class DefaultMetricCollection(MetricCollection):
     """
     Default MetricCollection used for training/validation.
@@ -13434,6 +13662,19 @@ class DefaultMetricCollection(MetricCollection):
 import torch
 import torch.nn as nn
 from torch.nn.utils.parametrizations import weight_norm as _apply_weight_norm
+
+
+def one_vs_rest_contrast(values: torch.Tensor) -> torch.Tensor:
+    """Subtract the mean of the other tasks along the final dimension.
+
+    This differentiable transform preserves floating-point dtype, shape and
+    device and has no parameters or checkpoint state. Callers define the input's
+    count/log convention; the transform neither normalizes nor detaches it.
+    """
+    if values.ndim == 0 or values.shape[-1] < 2:
+        raise ValueError("one_vs_rest_contrast requires at least two tasks")
+    other_mean = (values.sum(dim=-1, keepdim=True) - values) / (values.shape[-1] - 1)
+    return values - other_mean
 
 
 class GRN1d(nn.Module):
@@ -15358,6 +15599,7 @@ from .bpnet import (
     MultitaskBPNetDynamicCosineLoss,
     MultitaskBPNetJointDifferentialLoss,
     MultitaskBPNetLoss,
+    OneVsRestBPNetMetricCollection,
 )
 from .chrombpnet import ChromBPNet, MultitaskChromBPNet
 from .dalmatian import Dalmatian
@@ -15380,6 +15622,7 @@ __all__ = [
     "MultitaskBPNetDynamicCosineLoss",
     "MultitaskBPNetJointDifferentialLoss",
     "MultitaskBPNetLoss",
+    "OneVsRestBPNetMetricCollection",
     "ChromBPNet",
     "MultitaskChromBPNet",
     "Dalmatian",
@@ -15626,6 +15869,7 @@ from cerberus.metrics import (
     DifferentialLogCountsRootMeanSquaredError,
     LogCountsMeanSquaredError,
     LogCountsPearsonCorrCoef,
+    OneVsRestLogCountsMetrics,
 )
 from cerberus.output import PeakRegressionOutput, ProfileCountOutput
 
@@ -16599,6 +16843,41 @@ class JointBPNetMetricCollection(MetricCollection):
                     delta_count_pseudocount=delta_count_pseudocount,
                 ),
             ]
+        )
+
+
+class OneVsRestBPNetMetricCollection(MetricCollection):
+    """Compose absolute BPNet metrics with an atomic OVR evaluation metric.
+
+    OVR transformation remains inside OneVsRestLogCountsMetrics even when
+    this collection is flattened by another MetricCollection. Computed result
+    keys remain mse_ovr_log_counts, mae_ovr_log_counts and pearson_ovr_log_counts.
+    """
+
+    def __init__(
+        self,
+        num_tasks: int,
+        *,
+        log1p_targets: bool = False,
+        count_pseudocount: float = 1.0,
+        log_counts_include_pseudocount: bool = True,
+    ) -> None:
+        absolute = BPNetMetricCollection(
+            log1p_targets=log1p_targets,
+            count_pseudocount=count_pseudocount,
+            log_counts_include_pseudocount=log_counts_include_pseudocount,
+        )
+        super().__init__(
+            {
+                **dict(absolute.items()),
+                "ovr_log_counts": OneVsRestLogCountsMetrics(
+                    num_tasks=num_tasks,
+                    log1p_targets=log1p_targets,
+                    count_pseudocount=count_pseudocount,
+                    log_counts_include_pseudocount=log_counts_include_pseudocount,
+                ),
+            },
+            compute_groups=False,
         )
 
 ## src/cerberus/models/deeppbmc.py

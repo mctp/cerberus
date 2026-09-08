@@ -13,6 +13,7 @@ from .bpnet import (
     MultitaskBPNetDynamicCosineLoss,
     MultitaskBPNetJointDifferentialLoss,
     MultitaskBPNetLoss,
+    OneVsRestBPNetMetricCollection,
 )
 from .chrombpnet import ChromBPNet, MultitaskChromBPNet
 from .dalmatian import Dalmatian
@@ -35,6 +36,7 @@ __all__ = [
     "MultitaskBPNetDynamicCosineLoss",
     "MultitaskBPNetJointDifferentialLoss",
     "MultitaskBPNetLoss",
+    "OneVsRestBPNetMetricCollection",
     "ChromBPNet",
     "MultitaskChromBPNet",
     "Dalmatian",

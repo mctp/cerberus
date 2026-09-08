@@ -768,14 +768,20 @@ Common interpretation target modes (`--target-mode`):
 | `profile_window_sum` | Attribution to summed profile logits in `[start:end)` (`--window-start`, `--window-end`) |
 | `pred_count_bin` | Attribution to one predicted count bin (softmax(logits) × exp(log_counts)) |
 | `pred_count_window_sum` | Attribution to summed predicted counts in a window |
+| `one_vs_rest_log_counts` | Attribution to one task's log count minus the mean of all other task log counts |
 
-`tools/export_tfmodisco_inputs.py` drives the first five (single-channel) modes. The two delta modes — `delta_log_counts` and `delta_profile_window_sum` — are produced by `tools/train_multitask_differential_bpnet.py --interpret` for multi-condition models; see [Scalar attribution targets](#scalar-attribution-targets) below for direct library-level use.
+`tools/export_tfmodisco_inputs.py` drives the six single-channel modes,
+including `one_vs_rest_log_counts`. The two delta modes — `delta_log_counts`
+and `delta_profile_window_sum` — are also accepted directly and are produced
+by `tools/train_multitask_differential_bpnet.py --interpret` for
+multi-condition models; see [Scalar attribution targets](#scalar-attribution-targets)
+below for direct library-level use.
 
 ### Scalar attribution targets
 
 All cerberus attribution paths (Captum IG / DeepLIFTSHAP, exact ISM, Taylor-ISM, TPCAV) require a scalar-output `nn.Module` to differentiate. `cerberus.attribution.AttributionTarget` is the wrapper that reduces a cerberus model's multi-channel / multi-bin output to one scalar per batch element.
 
-One class, seven reductions. `channels` is an `int` for the five single-channel reductions and a `(cond_a_idx, cond_b_idx)` pair for the two delta reductions; arity is validated at construction time.
+One class, eight reductions. `channels` is an `int` for the six single-channel reductions and a `(cond_a_idx, cond_b_idx)` pair for the two delta reductions; arity is validated at construction time.
 
 | Reduction | `channels` | Extra fields | Output |
 |---|---|---|---|
@@ -784,6 +790,7 @@ One class, seven reductions. `channels` is an `int` for the five single-channel 
 | `profile_window_sum` | `int` | `window_start` / `window_end` *(default full)* | `logits[:, channels, start:end].sum(-1)` |
 | `pred_count_bin` | `int` | `bin_index` | softmax(logits) × exp(log_counts), one bin |
 | `pred_count_window_sum` | `int` | `window_start` / `window_end` | softmax(logits) × exp(log_counts), summed over window |
+| `one_vs_rest_log_counts` | `int` | — | `log_counts[:, channels]` minus the mean over every other channel |
 | `delta_log_counts` | `(int, int)` | — | `log_counts[:, b] − log_counts[:, a]` |
 | `delta_profile_window_sum` | `(int, int)` | `window_start` / `window_end` | `(logits[:, b] − logits[:, a])[:, start:end].sum(-1)` |
 
@@ -792,6 +799,13 @@ from cerberus.attribution import AttributionTarget
 
 # Single-channel: total log-counts of channel 0 (the default BPNet target).
 target = AttributionTarget(model=model, reduction="log_counts", channels=0)
+
+# Method 1: channel 0 versus the mean of every other log-count head.
+ovr_target = AttributionTarget(
+    model=multitask_model,
+    reduction="one_vs_rest_log_counts",
+    channels=0,
+)
 
 # Delta: log_counts_B − log_counts_A of a MultitaskBPNet.
 delta_target = AttributionTarget(

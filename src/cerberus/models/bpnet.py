@@ -24,6 +24,7 @@ from cerberus.metrics import (
     DifferentialLogCountsRootMeanSquaredError,
     LogCountsMeanSquaredError,
     LogCountsPearsonCorrCoef,
+    OneVsRestLogCountsMetrics,
 )
 from cerberus.output import PeakRegressionOutput, ProfileCountOutput
 
@@ -997,4 +998,39 @@ class JointBPNetMetricCollection(MetricCollection):
                     delta_count_pseudocount=delta_count_pseudocount,
                 ),
             ]
+        )
+
+
+class OneVsRestBPNetMetricCollection(MetricCollection):
+    """Compose absolute BPNet metrics with an atomic OVR evaluation metric.
+
+    OVR transformation remains inside OneVsRestLogCountsMetrics even when
+    this collection is flattened by another MetricCollection. Computed result
+    keys remain mse_ovr_log_counts, mae_ovr_log_counts and pearson_ovr_log_counts.
+    """
+
+    def __init__(
+        self,
+        num_tasks: int,
+        *,
+        log1p_targets: bool = False,
+        count_pseudocount: float = 1.0,
+        log_counts_include_pseudocount: bool = True,
+    ) -> None:
+        absolute = BPNetMetricCollection(
+            log1p_targets=log1p_targets,
+            count_pseudocount=count_pseudocount,
+            log_counts_include_pseudocount=log_counts_include_pseudocount,
+        )
+        super().__init__(
+            {
+                **dict(absolute.items()),
+                "ovr_log_counts": OneVsRestLogCountsMetrics(
+                    num_tasks=num_tasks,
+                    log1p_targets=log1p_targets,
+                    count_pseudocount=count_pseudocount,
+                    log_counts_include_pseudocount=log_counts_include_pseudocount,
+                ),
+            },
+            compute_groups=False,
         )

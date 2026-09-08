@@ -27,7 +27,9 @@ class _WeightedScalarTarget(torch.nn.Module):
 
     def __init__(self) -> None:
         super().__init__()
-        self.register_buffer("weights", torch.tensor([1.0, 2.0, 3.0, 4.0]).view(1, 4, 1))
+        self.register_buffer(
+            "weights", torch.tensor([1.0, 2.0, 3.0, 4.0]).view(1, 4, 1)
+        )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return (x[:, :4, :] * self.weights).sum(dim=(1, 2))
@@ -46,9 +48,10 @@ def test_attribution_target_invalid_reduction_raises() -> None:
 def test_target_reductions_constant() -> None:
     assert "log_counts" in TARGET_REDUCTIONS
     assert "profile_bin" in TARGET_REDUCTIONS
+    assert "one_vs_rest_log_counts" in TARGET_REDUCTIONS
     assert "delta_log_counts" in TARGET_REDUCTIONS
     assert "delta_profile_window_sum" in TARGET_REDUCTIONS
-    assert len(TARGET_REDUCTIONS) == 7
+    assert len(TARGET_REDUCTIONS) == 8
 
 
 def test_n_nucleotides_constant() -> None:
@@ -564,7 +567,9 @@ def test_taylor_ism_default_output_matches_ism_shape_and_format() -> None:
     # Ref channel at each position must equal -mean_j raw_delta_j (both funcs).
     for pos in range(4):
         ref = int(inputs[0, :N_NUCLEOTIDES, pos].argmax().item())
-        assert taylor[0, ref, pos].item() == pytest.approx(ism[0, ref, pos].item(), abs=1e-6)
+        assert taylor[0, ref, pos].item() == pytest.approx(
+            ism[0, ref, pos].item(), abs=1e-6
+        )
 
 
 def test_mean_center_attributions() -> None:
@@ -604,6 +609,64 @@ def test_attribution_target_delta_reductions_in_target_reductions() -> None:
     assert {"delta_log_counts", "delta_profile_window_sum"}.issubset(TARGET_REDUCTIONS)
 
 
+def test_attribution_target_one_vs_rest_log_counts() -> None:
+    class ThreeConditionModel(torch.nn.Module):
+        def forward(self, x: torch.Tensor) -> SimpleNamespace:
+            log_counts = x[:, :3, :].sum(dim=-1)
+            return SimpleNamespace(logits=x[:, :3, :], log_counts=log_counts)
+
+    target = AttributionTarget(
+        model=ThreeConditionModel(),
+        reduction="one_vs_rest_log_counts",
+        channels=0,
+    )
+    x = torch.zeros(2, 4, 5)
+    x[:, 0, :] = 6.0 / 5.0
+    x[:, 1, :] = 2.0 / 5.0
+    x[:, 2, :] = 4.0 / 5.0
+    x.requires_grad_()
+
+    result = target(x)
+    torch.testing.assert_close(result, torch.full((2,), 3.0))
+    result.sum().backward()
+    assert x.grad is not None
+    assert torch.all(x.grad[:, :3, :] != 0)
+
+
+def test_attribution_target_ovr_has_exact_input_gradient() -> None:
+    class PlainModel(torch.nn.Module):
+        def forward(self, x: torch.Tensor) -> SimpleNamespace:
+            return SimpleNamespace(logits=x[:, :3, :], log_counts=x[:, :3, :].sum(-1))
+
+    target = AttributionTarget(
+        PlainModel(), reduction="one_vs_rest_log_counts", channels=1
+    )
+    x = torch.randn(2, 4, 5, requires_grad=True)
+    result = target(x)
+    expected = x[:, 1, :].sum(-1) - (x[:, 0, :].sum(-1) + x[:, 2, :].sum(-1)) / 2
+    torch.testing.assert_close(result, expected)
+    gradient = torch.autograd.grad(result.sum(), x)[0]
+    for channel, value in enumerate([-0.5, 1.0, -0.5, 0.0]):
+        torch.testing.assert_close(
+            gradient[:, channel, :], torch.full_like(x[:, channel, :], value)
+        )
+
+
+def test_attribution_target_one_vs_rest_requires_multiple_outputs() -> None:
+    class OneConditionModel(torch.nn.Module):
+        def forward(self, x: torch.Tensor) -> SimpleNamespace:
+            log_counts = x[:, :1, :].sum(dim=-1)
+            return SimpleNamespace(logits=x[:, :1, :], log_counts=log_counts)
+
+    target = AttributionTarget(
+        model=OneConditionModel(),
+        reduction="one_vs_rest_log_counts",
+        channels=0,
+    )
+    with pytest.raises(ValueError, match="at least two"):
+        target(torch.zeros(1, 4, 5))
+
+
 def test_attribution_target_delta_requires_tuple_channels() -> None:
     """Arity guard: delta reduction with ``channels: int`` must raise."""
     model = _MultiConditionModel()
@@ -621,9 +684,7 @@ def test_attribution_target_single_rejects_tuple_channels() -> None:
 def test_attribution_target_delta_same_idx_raises() -> None:
     model = _MultiConditionModel()
     with pytest.raises(ValueError, match="must differ"):
-        AttributionTarget(
-            model=model, reduction="delta_log_counts", channels=(1, 1)
-        )
+        AttributionTarget(model=model, reduction="delta_log_counts", channels=(1, 1))
 
 
 def test_attribution_target_delta_log_counts() -> None:
@@ -766,8 +827,8 @@ def test_attribution_target_delta_sign_flips_under_channel_swap() -> None:
     """
     model = _MultiConditionModel()
     x = torch.zeros(1, 4, 5)
-    x[:, 0, :2] = 1.0   # ch0 sum = 2
-    x[:, 1, :] = 1.0    # ch1 sum = 5
+    x[:, 0, :2] = 1.0  # ch0 sum = 2
+    x[:, 1, :] = 1.0  # ch1 sum = 5
     forward = AttributionTarget(
         model=model, reduction="delta_log_counts", channels=(0, 1)
     )(x)
@@ -818,10 +879,11 @@ def test_attribution_target_single_channel_model_log_counts() -> None:
     the single scalar head (special-case branch in ``forward``). Regression
     guard for TPCAV, which builds targets off single-task BPNet outputs.
     """
+
     class _SingleTaskModel(torch.nn.Module):
         def forward(self, x: torch.Tensor) -> SimpleNamespace:
-            logits = x[:, :1, :]                      # (B, 1, L)
-            log_counts = logits.sum(dim=-1)           # (B, 1)
+            logits = x[:, :1, :]  # (B, 1, L)
+            log_counts = logits.sum(dim=-1)  # (B, 1)
             return SimpleNamespace(logits=logits, log_counts=log_counts)
 
     model = _SingleTaskModel()

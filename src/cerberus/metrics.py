@@ -4,7 +4,9 @@ import torch
 import torch.nn.functional as F
 from torchmetrics import MeanAbsoluteError, MeanSquaredError, Metric, MetricCollection
 from torchmetrics.regression import ConcordanceCorrCoef, PearsonCorrCoef
+from torchmetrics.wrappers.abstract import WrapperMetric
 
+from cerberus.layers import one_vs_rest_contrast
 from cerberus.output import ProfileCountOutput, ProfileLogits, ProfileLogRates
 from cerberus.pseudocount import _log_count_plus_pseudocount
 
@@ -225,6 +227,52 @@ def _extract_differential_log_count_pairs(
         log_counts[:, b], delta_count_pseudocount
     ) - _log_count_plus_pseudocount(log_counts[:, a], delta_count_pseudocount)  # (B,)
     return pred_delta.flatten(), target_delta.flatten()
+
+
+def _extract_one_vs_rest_log_count_pairs(
+    preds: ProfileCountOutput,
+    target: torch.Tensor,
+    *,
+    num_tasks: int,
+    count_pseudocount: float,
+    log1p_targets: bool = False,
+    log_counts_include_pseudocount: bool = True,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Derive matching ``(batch, task)`` OVR offset-log-count tensors."""
+    if not isinstance(preds, ProfileCountOutput):
+        raise TypeError(
+            "One-vs-rest log-count metrics require ProfileCountOutput, "
+            f"got {type(preds).__name__}"
+        )
+    pred_log_counts = preds.log_counts.float()
+    if pred_log_counts.ndim != 2 or pred_log_counts.shape[1] != num_tasks:
+        raise ValueError(
+            "One-vs-rest log-count metrics require predictions shaped "
+            f"(B, {num_tasks}), got {tuple(pred_log_counts.shape)}"
+        )
+    if not log_counts_include_pseudocount:
+        pred_log_counts = _log_count_plus_pseudocount(
+            pred_log_counts, count_pseudocount
+        )
+
+    target = target.float()
+    if log1p_targets:
+        target = torch.expm1(target)
+    if target.ndim != 3 or target.shape[1] != num_tasks:
+        raise ValueError(
+            "One-vs-rest log-count metrics require targets shaped "
+            f"(B, {num_tasks}, L), got {tuple(target.shape)}"
+        )
+    target_log_counts = torch.log(target.sum(dim=-1) + count_pseudocount)
+
+    target_contrasts = one_vs_rest_contrast(target_log_counts)
+    pred_contrasts = one_vs_rest_contrast(pred_log_counts)
+    if pred_contrasts.shape != target_contrasts.shape:
+        raise ValueError(
+            "Predicted contrasts must match the target contrast shape; "
+            f"got {tuple(pred_contrasts.shape)} and {tuple(target_contrasts.shape)}"
+        )
+    return pred_contrasts, target_contrasts
 
 
 class ProfilePearsonCorrCoef(Metric):
@@ -731,6 +779,76 @@ class DifferentialLogCountsPearsonCorrCoef(Metric):
         if denom < 1e-8:
             return torch.tensor(float("nan"), device=all_preds.device)
         return (cov / denom).float()
+
+
+class _MacroPerTaskPearsonCorrCoef(PerTaskPearsonCorrCoef):
+    """Macro-average shared streaming Pearson, ignoring undefined task columns.
+
+    Uses the shared metric's constant/near-zero variance policy, with state
+    proportional to task count rather than the number of observed regions.
+    """
+
+    def compute(self) -> torch.Tensor:
+        return torch.nanmean(super().compute())
+
+
+class OneVsRestLogCountsMetrics(WrapperMetric):
+    """Atomic OVR evaluation: one input transform and three tensor metrics.
+
+    Returns MSE, MAE and macro per-task Pearson in a dictionary. Unlike a
+    collection-level input adapter, this Metric stays intact when nested in
+    another MetricCollection. Child metrics own accumulation, compute caches
+    and distributed synchronization; WrapperMetric delegates that lifecycle.
+    """
+
+    def __init__(
+        self,
+        num_tasks: int,
+        *,
+        count_pseudocount: float = 1.0,
+        log1p_targets: bool = False,
+        log_counts_include_pseudocount: bool = True,
+    ) -> None:
+        super().__init__()
+        self.metrics = MetricCollection(
+            {
+                "mse_ovr_log_counts": MeanSquaredError(),
+                "mae_ovr_log_counts": MeanAbsoluteError(),
+                "pearson_ovr_log_counts": _MacroPerTaskPearsonCorrCoef(num_tasks),
+            },
+            compute_groups=False,
+        )
+        self.num_tasks = num_tasks
+        self.count_pseudocount = count_pseudocount
+        self.log1p_targets = log1p_targets
+        self.log_counts_include_pseudocount = log_counts_include_pseudocount
+
+    def _ovr_inputs(
+        self, outputs: ProfileCountOutput, targets: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        return _extract_one_vs_rest_log_count_pairs(
+            outputs,
+            targets,
+            num_tasks=self.num_tasks,
+            count_pseudocount=self.count_pseudocount,
+            log1p_targets=self.log1p_targets,
+            log_counts_include_pseudocount=self.log_counts_include_pseudocount,
+        )
+
+    def update(self, outputs: ProfileCountOutput, targets: torch.Tensor) -> None:
+        self.metrics.update(*self._ovr_inputs(outputs, targets))
+
+    def compute(self) -> dict[str, torch.Tensor]:
+        return self.metrics.compute()
+
+    def forward(
+        self, outputs: ProfileCountOutput, targets: torch.Tensor
+    ) -> dict[str, torch.Tensor]:
+        return self.metrics(*self._ovr_inputs(outputs, targets))
+
+    def reset(self) -> None:
+        self.metrics.reset()
+        super().reset()
 
 
 class DefaultMetricCollection(MetricCollection):

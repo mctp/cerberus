@@ -381,6 +381,80 @@ For differential *attribution* on the fine-tuned model, pair it with `Attributio
 
 The end-to-end trainer is `tools/train_chrombpnet_multitask_differential_parallel.py` (the from-scratch counterpart to the phase-2-only `train_chrombpnet_multitask_differential.py`).
 
+### Independent one-versus-rest evaluation and attribution
+
+`cerberus.one_vs_rest_contrast(values)` subtracts the mean of the other tasks
+along the final dimension. It preserves floating-point dtype, device and
+gradients without parameters or checkpoint state. Evaluation and attribution
+derive contrasts from ordinary log-count outputs independently of training.
+
+```python
+from cerberus.models import OneVsRestBPNetMetricCollection
+
+metrics = OneVsRestBPNetMetricCollection(
+    num_tasks=7,
+    count_pseudocount=1.0,
+    log_counts_include_pseudocount=True,
+    log1p_targets=False,
+)
+metrics.update(predictions, observed_profiles)
+values = metrics.compute()
+```
+
+Set these conventions to match the actual predictions and targets: the input
+above is `log(total + 1)` and the targets are linear per-base profiles. Do not
+infer them from the loss name. The training module still injects its known
+pseudocount convention when constructing training-time metrics.
+
+The collection contains an atomic `OneVsRestLogCountsMetrics` metric. It
+converts OVR inputs once per update (or batch-level call), then uses standard
+tensor MSE/MAE and the shared streaming per-task Pearson metric.
+Pearson is the `nanmean` across tasks, not a flattened correlation; undefined
+task correlations are omitted, and an entirely undefined set returns `NaN`.
+Its constant/near-zero variance handling now follows `PerTaskPearsonCorrCoef`
+(TorchMetrics), replacing the prototype's absolute denominator cutoff of
+`1e-8`. Very small nonconstant contrasts can therefore yield different results
+from the prototype. OVR Pearson keeps only per-task statistics, not all region
+predictions. Automatic metric state grouping is disabled: identical first-batch
+values do not make absolute-profile and contrast metrics interchangeable.
+
+The former uncommitted individual OVR MSE, MAE and Pearson wrappers have been
+removed. Use this collection for combined absolute/contrast evaluation, or
+use the atomic metric directly when only OVR evaluation is needed:
+
+```python
+from cerberus import OneVsRestLogCountsMetrics
+from cerberus.models import OneVsRestBPNetMetricCollection
+from torchmetrics import MetricCollection
+
+ovr = OneVsRestLogCountsMetrics(num_tasks=7, count_pseudocount=1.0)
+ovr_values = ovr(predictions, observed_profiles)
+
+# Nesting does not discard the OVR input transformation.
+combined = MetricCollection([OneVsRestBPNetMetricCollection(num_tasks=7)])
+combined.update(predictions, observed_profiles)
+values = combined.compute()
+```
+
+`compute()` and batch-level calls retain the three OVR result names. For
+direct metric access, `combined["ovr_log_counts"]` is the atomic metric, and
+its `.metrics` collection contains the three tensor metrics. Those inner
+metrics accept normalized contrast tensors, not model-output objects.
+The atomic wrapper delegates caching, accumulation and synchronization to
+TorchMetrics child metrics, so computing between updates, reset and clone
+retain their normal behavior. Alternatively, apply `one_vs_rest_contrast`
+to normalized tensors and use ordinary tensor metrics directly.
+
+The metric collection retains the standard absolute BPNet metrics and adds
+`mse_ovr_log_counts`, `mae_ovr_log_counts`, and
+`pearson_ovr_log_counts`; Pearson is computed per OVR coordinate across
+regions and then macro-averaged across tasks.
+
+For target-free interpretation of task `c`, use
+`AttributionTarget(model, reduction="one_vs_rest_log_counts", channels=c)`.
+The existing TF-MoDISco exporter exposes the same reduction through
+`--target-mode one_vs_rest_log_counts --target-channel c`.
+
 ### References
 - bpAI-TAC: Chandra et al. (2025). *Refining sequence-to-activity models by increasing model resolution.* bioRxiv 2025.01.24.634804.
 - Naqvi et al. (2025). *Transfer learning reveals sequence determinants of the quantitative response to transcription factor dosage.* Cell Genomics. PMC11160683.

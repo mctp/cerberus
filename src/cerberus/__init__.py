@@ -18,11 +18,11 @@ from .config import (
 )
 from .datamodule import CerberusDataModule
 from .dataset import CerberusDataset
-from .freeze import FreezeReport, apply_freeze, maybe_promote_ddp_strategy
 from .download import (
     download_dataset,
     download_human_reference,
 )
+from .freeze import FreezeReport, apply_freeze, maybe_promote_ddp_strategy
 from .genome import (
     create_genome_config,
     create_human_genome_config,
@@ -30,17 +30,21 @@ from .genome import (
     fold_bed_path,
 )
 from .interval import Interval, load_intervals_bed, write_intervals_bed
-from .variants import Variant, compute_variant_effects, generate_variants, load_variants, load_vcf, variant_to_ref_alt
-from .predict_variants import VariantResult, score_variants, score_variants_from_ensemble
-from .utils import get_precision_kwargs, parse_use_folds, resolve_device
+from .layers import one_vs_rest_contrast
 from .logging import setup_logging
 from .metrics import (
     FlattenedConcordanceCorrCoef,
     FlattenedPearsonCorrCoef,
+    OneVsRestLogCountsMetrics,
     PerTaskPearsonCorrCoef,
 )
 from .module import CerberusModule, instantiate, instantiate_model
 from .output import reduce_peak_regression_tensors
+from .predict_variants import (
+    VariantResult,
+    score_variants,
+    score_variants_from_ensemble,
+)
 from .pseudocount import (
     resolve_noise_floor_pseudocount,
     resolve_read_coverage_pseudocount,
@@ -51,6 +55,15 @@ from .train import (
     resolve_adaptive_loss_args,
     train_multi,
     train_single,
+)
+from .utils import get_precision_kwargs, parse_use_folds, resolve_device
+from .variants import (
+    Variant,
+    compute_variant_effects,
+    generate_variants,
+    load_variants,
+    load_vcf,
+    variant_to_ref_alt,
 )
 
 __all__ = [
@@ -67,6 +80,8 @@ __all__ = [
     "PerTaskPearsonCorrCoef",
     "FlattenedPearsonCorrCoef",
     "FlattenedConcordanceCorrCoef",
+    "one_vs_rest_contrast",
+    "OneVsRestLogCountsMetrics",
     # Config
     "GenomeConfig",
     "DataConfig",

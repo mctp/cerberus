@@ -315,6 +315,10 @@ python tools/export_tfmodisco_inputs.py \
 
 New flags introduced for multi-condition / ChromBPNet workflows:
 
+- `--target-mode one_vs_rest_log_counts` with `--target-channel` attributes
+  that cell type's predicted log count minus the mean predicted log count of
+  every other task. This is computed from ordinary count outputs and can
+  interpret any compatible multitask model, regardless of its training loss.
 - `--target-mode delta_log_counts` or `--target-mode delta_profile_window_sum` with `--target-cond-a` / `--target-cond-b` compute the per-region differential target (condition B minus condition A) for multi-task models trained with `DifferentialCountLoss`.
 - `--chrombpnet-accessibility-only` (default: auto-detect) routes attribution through the `chrombpnet_wo_bias` branch on ChromBPNet / MultitaskChromBPNet checkpoints so motif discovery excludes the frozen Tn5-bias contribution.
 - `--intervals-as-simple-sampler` (with `--intervals-path`) swaps the training sampler for a plain IntervalSampler over the supplied BED — useful for interpretation on a pre-materialised positive-split BED without reconstructing peak/background samplers.

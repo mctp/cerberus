@@ -3,6 +3,19 @@ import torch.nn as nn
 from torch.nn.utils.parametrizations import weight_norm as _apply_weight_norm
 
 
+def one_vs_rest_contrast(values: torch.Tensor) -> torch.Tensor:
+    """Subtract the mean of the other tasks along the final dimension.
+
+    This differentiable transform preserves floating-point dtype, shape and
+    device and has no parameters or checkpoint state. Callers define the input's
+    count/log convention; the transform neither normalizes nor detaches it.
+    """
+    if values.ndim == 0 or values.shape[-1] < 2:
+        raise ValueError("one_vs_rest_contrast requires at least two tasks")
+    other_mean = (values.sum(dim=-1, keepdim=True) - values) / (values.shape[-1] - 1)
+    return values - other_mean
+
+
 class GRN1d(nn.Module):
     """
     ConvNeXt v2 GRN (Global Response Normalization) layer, adapted for 1d.

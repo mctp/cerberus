@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 import torch
 
+from cerberus.layers import one_vs_rest_contrast
 
 N_NUCLEOTIDES = 4
 """Number of DNA nucleotide channels (A, C, G, T) assumed by all attribution
@@ -22,6 +23,7 @@ TARGET_REDUCTIONS = {
     "profile_window_sum",
     "pred_count_bin",
     "pred_count_window_sum",
+    "one_vs_rest_log_counts",
     "delta_log_counts",
     "delta_profile_window_sum",
 }
@@ -68,6 +70,10 @@ class AttributionTarget(torch.nn.Module):
         (DeepLIFT / DeepLIFTSHAP) where ``attr(f_B) - attr(f_A)`` does not
         equal ``attr(f_B - f_A)``.
 
+    ``"one_vs_rest_log_counts"``
+        Computes ``log_counts[:, channels]`` minus the mean of every other
+        channel, independently of the training objective or model architecture.
+
     ``"delta_profile_window_sum"``
         ``(logits[:, channels[1]] - logits[:, channels[0]])[:, start:end].sum(-1)``.
         Attributes features that change the binding-footprint shape.
@@ -92,7 +98,9 @@ class AttributionTarget(torch.nn.Module):
             if not (
                 isinstance(channels, tuple)
                 and len(channels) == 2
-                and all(isinstance(c, int) and not isinstance(c, bool) for c in channels)
+                and all(
+                    isinstance(c, int) and not isinstance(c, bool) for c in channels
+                )
             ):
                 raise TypeError(
                     f"Reduction {reduction!r} requires channels=(cond_a_idx, "
@@ -138,7 +146,9 @@ class AttributionTarget(torch.nn.Module):
         start = 0 if self.window_start is None else self.window_start
         end = length if self.window_end is None else self.window_end
         if not (0 <= start < end <= length):
-            raise ValueError(f"Invalid window [{start}, {end}) for output length {length}.")
+            raise ValueError(
+                f"Invalid window [{start}, {end}) for output length {length}."
+            )
         return start, end
 
     def _resolve_bin(self, length: int) -> int:
@@ -196,6 +206,15 @@ class AttributionTarget(torch.nn.Module):
         if self.reduction == "delta_log_counts":
             a, b = self._check_delta_channels(log_counts.shape[-1])
             return log_counts[:, b] - log_counts[:, a]
+
+        if self.reduction == "one_vs_rest_log_counts":
+            num_channels = log_counts.shape[-1]
+            if num_channels < 2:
+                raise ValueError(
+                    "one_vs_rest_log_counts requires at least two output channels"
+                )
+            channel = self._check_single_channel(num_channels)
+            return one_vs_rest_contrast(log_counts)[:, channel]
 
         if self.reduction == "delta_profile_window_sum":
             a, b = self._check_delta_channels(logits.shape[1])
