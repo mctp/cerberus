@@ -1,3 +1,4 @@
+import os
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -135,7 +136,12 @@ def test_model_ensemble_prefers_fold_specific_hparams(tmp_path):
         hparams_dir = tmp_path / f"fold_{i}" / "lightning_logs" / "version_0"
         hparams_dir.mkdir(parents=True)
         # Minimal hparams.yaml with a marker we can read back
-        (hparams_dir / "hparams.yaml").write_text(f"fold_marker: {i}\n")
+        hparams_path = hparams_dir / "hparams.yaml"
+        hparams_path.write_text(f"fold_marker: {i}\n")
+        # NFS can assign identical mtimes to files created in a tight loop.
+        # Give the fixture an explicit ordering instead of relying on timing.
+        timestamp_ns = 1_700_000_000_000_000_000 + i * 1_000_000_000
+        os.utime(hparams_path, ns=(timestamp_ns, timestamp_ns))
 
     # Newest-mtime file at the root would be fold_2's (created last above).
     # If ModelEnsemble collapses to fold=1, it should still prefer fold_1's.
