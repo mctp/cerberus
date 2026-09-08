@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pulls back.
 
 ### Added
+- **OVR/KL training CLI**: expose OVR Huber and softmax-KL parameters, resolve
+  loss and metric configuration independently of model architecture, and
+  centralize objective conflicts and parameter validation for fixed cosine,
+  dynamic cosine, OVR and KL training modes.
 - **Softmax-KL supervision**: add `MultitaskBPNetSoftmaxKLLoss` for soft
   condition-composition targets derived from pseudocount-adjusted counts.
   Support relative KL weights, shared temperature and temperature-squared

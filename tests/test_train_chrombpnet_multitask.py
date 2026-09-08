@@ -33,9 +33,40 @@ from tools.train_chrombpnet_multitask import (  # noqa: E402
     _merge_peaks,
     _resolve_multinomial_objective,
     _sanitize_channel_name,
-    _validate_dynamic_cosine_args,
+    _validate_multinomial_objective_args,
     get_args,
 )
+
+
+def _objective_args(**updates: object) -> argparse.Namespace:
+    values: dict[str, object] = dict(
+        loss="multinomial-mse",
+        cosine_weight=0.0,
+        dynamic_cosine_scale=0.0,
+        count_anchor_weight=1.0,
+        one_vs_rest_differential=False,
+        differential_weight=0.0,
+        differential_huber_delta=1.0,
+        softmax_kl_weight=0.0,
+        softmax_temperature=1.0,
+    )
+    values.update(updates)
+    return argparse.Namespace(**values)
+
+
+@pytest.mark.parametrize(
+    ("updates", "message"),
+    [
+        ({"cosine_weight": -1.0}, "non-negative"),
+        (
+            {"cosine_weight": 1.0, "loss": "poisson-multinomial"},
+            "only with --loss multinomial-mse",
+        ),
+    ],
+)
+def test_fixed_cosine_validation_is_centralized(updates, message):
+    with pytest.raises(ValueError, match=message):
+        _validate_multinomial_objective_args(_objective_args(**updates))
 
 
 # ---------------------------------------------------------------------------
@@ -47,10 +78,14 @@ def test_load_targets_json_sanitises_and_sorts(tmp_path: Path):
     """Spec keys sort + whitespace is replaced by underscores; peak paths
     follow the same order as the (sorted) target keys."""
     spec_path = tmp_path / "targets.json"
-    spec_path.write_text(json.dumps({
-        "task two": {"bigwig": "two.bw", "peaks": "two.bed"},
-        "task one": {"bigwig": "one.bw", "peaks": "one.bed"},
-    }))
+    spec_path.write_text(
+        json.dumps(
+            {
+                "task two": {"bigwig": "two.bw", "peaks": "two.bed"},
+                "task one": {"bigwig": "one.bw", "peaks": "one.bed"},
+            }
+        )
+    )
 
     targets, peaks = _load_targets_json(spec_path)
 
@@ -88,20 +123,28 @@ def test_load_targets_json_rejects_duplicate_sanitised_names(tmp_path: Path):
     ``"task one"`` and ``"task_one"``) raise rather than silently
     overwriting each other."""
     spec_path = tmp_path / "targets.json"
-    spec_path.write_text(json.dumps({
-        "task one": {"bigwig": "a.bw"},
-        "task_one": {"bigwig": "b.bw"},
-    }))
+    spec_path.write_text(
+        json.dumps(
+            {
+                "task one": {"bigwig": "a.bw"},
+                "task_one": {"bigwig": "b.bw"},
+            }
+        )
+    )
     with pytest.raises(ValueError, match="Duplicate sanitised channel name"):
         _load_targets_json(spec_path)
 
 
 def test_load_targets_json_rejects_entry_without_bigwig(tmp_path: Path):
     spec_path = tmp_path / "targets.json"
-    spec_path.write_text(json.dumps({
-        "a": {"bigwig": "a.bw"},
-        "b": {"peaks": "b.bed"},  # missing 'bigwig' key
-    }))
+    spec_path.write_text(
+        json.dumps(
+            {
+                "a": {"bigwig": "a.bw"},
+                "b": {"peaks": "b.bed"},  # missing 'bigwig' key
+            }
+        )
+    )
     with pytest.raises(ValueError, match="'bigwig' key"):
         _load_targets_json(spec_path)
 
@@ -157,7 +200,7 @@ def test_dynamic_cosine_cli_defaults_and_overrides(monkeypatch):
     args = get_args()
     assert args.dynamic_cosine_scale == pytest.approx(4.5)
     assert args.count_anchor_weight == 0.0
-    _validate_dynamic_cosine_args(args)
+    _validate_multinomial_objective_args(args)
 
 
 def test_dynamic_cosine_selects_loss_and_serializable_args():
@@ -165,6 +208,10 @@ def test_dynamic_cosine_selects_loss_and_serializable_args():
         alpha="adaptive",
         beta=1.0,
         cosine_weight=0.0,
+        one_vs_rest_differential=False,
+        differential_weight=0.0,
+        differential_huber_delta=1.0,
+        num_tasks=7,
         dynamic_cosine_scale=4.5,
         count_anchor_weight=0.0,
     )
@@ -177,6 +224,8 @@ def test_dynamic_cosine_selects_loss_and_serializable_args():
             "dynamic_cosine_scale": 4.5,
             "count_anchor_weight": 0.0,
         },
+        "cerberus.models.bpnet.BPNetMetricCollection",
+        {},
         "MultitaskChromBPNet_DynamicCosine",
     )
 
@@ -198,6 +247,14 @@ def test_dynamic_cosine_selects_loss_and_serializable_args():
             {"dynamic_cosine_scale": 1.0, "cosine_weight": 300.0},
             "mutually exclusive",
         ),
+        (
+            {"dynamic_cosine_scale": 1.0, "one_vs_rest_differential": True},
+            "mutually exclusive",
+        ),
+        (
+            {"dynamic_cosine_scale": 1.0, "softmax_kl_weight": 0.1},
+            "mutually exclusive",
+        ),
     ],
 )
 def test_dynamic_cosine_cli_validation(
@@ -206,13 +263,235 @@ def test_dynamic_cosine_cli_validation(
     values: dict[str, object] = {
         "dynamic_cosine_scale": 0.0,
         "count_anchor_weight": 1.0,
+        "one_vs_rest_differential": False,
+        "softmax_kl_weight": 0.0,
         "loss": "multinomial-mse",
         "cosine_weight": 0.0,
     }
     values.update(updates)
 
     with pytest.raises(ValueError, match=message):
-        _validate_dynamic_cosine_args(argparse.Namespace(**values))
+        _validate_multinomial_objective_args(_objective_args(**values))
+
+
+def test_one_vs_rest_cli_defaults_and_overrides(monkeypatch):
+    required = [
+        "train_chrombpnet_multitask.py",
+        "--targets-json",
+        "targets.json",
+        "--pretrained-bias",
+        "bias.pt",
+        "--output-dir",
+        "output",
+    ]
+    monkeypatch.setattr(sys, "argv", required)
+    args = get_args()
+    assert args.one_vs_rest_differential is False
+    assert args.differential_weight == 0.0
+    assert args.differential_huber_delta == 1.0
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            *required,
+            "--one-vs-rest-differential",
+            "--differential-weight",
+            "0.3",
+            "--differential-huber-delta",
+            "0.75",
+        ],
+    )
+    args = get_args()
+    assert args.one_vs_rest_differential is True
+    assert args.differential_weight == pytest.approx(0.3)
+    assert args.differential_huber_delta == pytest.approx(0.75)
+    _validate_multinomial_objective_args(args)
+
+
+def test_one_vs_rest_selects_loss_metrics_and_serializable_args():
+    observed = _resolve_multinomial_objective(
+        alpha="adaptive",
+        beta=1.0,
+        cosine_weight=0.0,
+        one_vs_rest_differential=True,
+        differential_weight=0.1,
+        differential_huber_delta=1.0,
+        num_tasks=7,
+    )
+
+    assert observed == (
+        "cerberus.models.bpnet.MultitaskBPNetOneVsRestLoss",
+        {
+            "alpha": "adaptive",
+            "beta": 1.0,
+            "num_tasks": 7,
+            "differential_weight": 0.1,
+            "huber_delta": 1.0,
+        },
+        "cerberus.models.bpnet.OneVsRestBPNetMetricCollection",
+        {"num_tasks": 7},
+        "MultitaskChromBPNet_OneVsRest",
+    )
+
+
+def test_disabled_one_vs_rest_preserves_standard_objective_config():
+    observed = _resolve_multinomial_objective(
+        alpha="adaptive",
+        beta=1.0,
+        cosine_weight=0.0,
+        one_vs_rest_differential=False,
+        differential_weight=0.0,
+        differential_huber_delta=1.0,
+        num_tasks=7,
+    )
+
+    assert observed == (
+        "cerberus.models.bpnet.MultitaskBPNetLoss",
+        {"alpha": "adaptive", "beta": 1.0},
+        "cerberus.models.bpnet.BPNetMetricCollection",
+        {},
+        "MultitaskChromBPNet",
+    )
+
+
+@pytest.mark.parametrize(
+    ("updates", "message"),
+    [
+        ({"differential_weight": -0.1}, "non-negative"),
+        ({"differential_huber_delta": 0.0}, "must be positive"),
+        (
+            {"one_vs_rest_differential": False, "differential_weight": 0.1},
+            "requires --one-vs-rest-differential",
+        ),
+        (
+            {"one_vs_rest_differential": True, "loss": "bpaitac-pnll"},
+            "only with --loss multinomial-mse",
+        ),
+        (
+            {"one_vs_rest_differential": True, "cosine_weight": 1.0},
+            "mutually exclusive",
+        ),
+        (
+            {"one_vs_rest_differential": True, "softmax_kl_weight": 0.1},
+            "mutually exclusive",
+        ),
+    ],
+)
+def test_one_vs_rest_cli_validation(updates: dict[str, object], message: str) -> None:
+    values: dict[str, object] = {
+        "differential_weight": 0.0,
+        "differential_huber_delta": 1.0,
+        "one_vs_rest_differential": False,
+        "softmax_kl_weight": 0.0,
+        "loss": "multinomial-mse",
+        "cosine_weight": 0.0,
+    }
+    values.update(updates)
+
+    with pytest.raises(ValueError, match=message):
+        _validate_multinomial_objective_args(_objective_args(**values))
+
+
+def test_softmax_kl_cli_defaults_and_overrides(monkeypatch):
+    required = [
+        "train_chrombpnet_multitask.py",
+        "--targets-json",
+        "targets.json",
+        "--pretrained-bias",
+        "bias.pt",
+        "--output-dir",
+        "output",
+    ]
+    monkeypatch.setattr(sys, "argv", required)
+    args = get_args()
+    assert args.softmax_kl_weight == 0.0
+    assert args.softmax_temperature == 1.0
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            *required,
+            "--softmax-kl-weight",
+            "0.3",
+            "--softmax-temperature",
+            "0.5",
+        ],
+    )
+    args = get_args()
+    assert args.softmax_kl_weight == pytest.approx(0.3)
+    assert args.softmax_temperature == pytest.approx(0.5)
+    _validate_multinomial_objective_args(args)
+
+
+def test_softmax_kl_selects_loss_and_serializable_args():
+    observed = _resolve_multinomial_objective(
+        alpha="adaptive",
+        beta=1.0,
+        cosine_weight=0.0,
+        one_vs_rest_differential=False,
+        differential_weight=0.0,
+        differential_huber_delta=1.0,
+        num_tasks=7,
+        softmax_kl_weight=0.3,
+        softmax_temperature=0.5,
+    )
+
+    assert observed == (
+        "cerberus.models.bpnet.MultitaskBPNetSoftmaxKLLoss",
+        {
+            "alpha": "adaptive",
+            "beta": 1.0,
+            "classification_weight": 0.3,
+            "temperature": 0.5,
+        },
+        "cerberus.models.bpnet.BPNetMetricCollection",
+        {},
+        "MultitaskChromBPNet_SoftmaxKL",
+    )
+
+
+@pytest.mark.parametrize(
+    ("updates", "message"),
+    [
+        ({"softmax_kl_weight": -0.1}, "non-negative"),
+        ({"softmax_temperature": 0.0}, "must be positive"),
+        (
+            {"softmax_kl_weight": 0.0, "softmax_temperature": 2.0},
+            "requires --softmax-kl-weight",
+        ),
+        (
+            {"softmax_kl_weight": 0.1, "loss": "bpaitac-pnll"},
+            "only with --loss multinomial-mse",
+        ),
+        (
+            {"softmax_kl_weight": 0.1, "cosine_weight": 1.0},
+            "mutually exclusive",
+        ),
+        (
+            {"softmax_kl_weight": 0.1, "dynamic_cosine_scale": 1.0},
+            "mutually exclusive",
+        ),
+        (
+            {"softmax_kl_weight": 0.1, "one_vs_rest_differential": True},
+            "mutually exclusive",
+        ),
+    ],
+)
+def test_softmax_kl_cli_validation(updates: dict[str, object], message: str) -> None:
+    values: dict[str, object] = {
+        "softmax_kl_weight": 0.0,
+        "softmax_temperature": 1.0,
+        "dynamic_cosine_scale": 0.0,
+        "one_vs_rest_differential": False,
+        "loss": "multinomial-mse",
+        "cosine_weight": 0.0,
+    }
+    values.update(updates)
+
+    with pytest.raises(ValueError, match=message):
+        _validate_multinomial_objective_args(_objective_args(**values))
 
 
 def test_accessibility_count_mode_cli_default_and_override(monkeypatch):

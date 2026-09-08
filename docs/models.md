@@ -245,7 +245,8 @@ The trainer selects this loss with `--dynamic-cosine-scale VALUE`. The default
 gives the DeepPBMC-style product `P + VALUE*A*D` while retaining independent
 profile supervision. The count-derived cosine coefficient is not detached, so
 the product differentiates through both count MSE and cosine distance.
-`--dynamic-cosine-scale` is mutually exclusive with `--cosine-weight`.
+`--dynamic-cosine-scale` is mutually exclusive with `--cosine-weight` and the
+one-versus-rest differential objective.
 
 CREsted 1.4's `CosineMSELogLoss` similarly combines log-scale MSE with
 cross-output cosine similarity. Its coefficient is dynamic—clipped between
@@ -410,8 +411,22 @@ the unchanged absolute count MSE continues to determine the common count
 scale. `classification_weight` is relative to `alpha`; setting it to zero is
 exactly equivalent to `MultitaskBPNetLoss`.
 
-The raw and temperature-scaled components are exposed as `softmax_kl_loss`
-and `temperature_scaled_softmax_kl_loss`.
+The multitask ChromBPNet trainer selects this loss with:
+
+```bash
+python tools/train_chrombpnet_multitask.py \
+    --targets-json targets.json \
+    --pretrained-bias bias.pt \
+    --peaks consensus_peaks.bed \
+    --softmax-kl-weight 0.1 \
+    --softmax-temperature 1 \
+    --output-dir models/softmax_kl
+```
+
+The softmax-KL objective is supported with `--loss multinomial-mse` and is
+mutually exclusive with fixed/dynamic cosine and one-versus-rest Huber
+objectives. Its raw and temperature-scaled components are logged as
+`softmax_kl_loss` and `temperature_scaled_softmax_kl_loss`.
 
 ### N-task one-versus-rest differential objective
 

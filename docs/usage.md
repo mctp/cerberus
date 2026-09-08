@@ -437,6 +437,20 @@ For quick training on custom data, use the model-specific scripts in the `tools/
     NaN. Pass `--gradient-clip-val VALUE` to additionally cap the gradient
     norm; omitting it leaves gradients unclipped, which is the default
     contract.
+    For Method 1, pass `--one-vs-rest-differential` together with a relative
+    `--differential-weight` (and optionally
+    `--differential-huber-delta`). This preserves the absolute objective,
+    computes OVR contrasts within the loss, and leaves the model output and
+    `model.pt` schema unchanged. OVR evaluation and attribution do not require
+    this training option.
+    To train a soft condition-classification target instead, pass
+    `--softmax-kl-weight VALUE` and optionally
+    `--softmax-temperature TEMPERATURE`. This keeps the same absolute
+    profile/count objective and applies KL divergence between softmax-normalized
+    observed and predicted log-counts across tasks. Temperature one learns the
+    pseudocount-adjusted condition proportions directly. The KL weight is
+    relative to `alpha`, and this objective is mutually exclusive with cosine
+    and one-versus-rest auxiliary losses.
     To remove profile supervision and use CREsted's exact peak-regression
     objective on the model's mean-count predictions, pass
     `--loss crested-cosine-mse --crested-max-weight VALUE`. The default `100`

@@ -43,6 +43,13 @@ from typing import TextIO
 
 import torch
 
+# Sibling-tool import: works as a script (sys.path[0] == tools/) and from
+# pytest after the test shim adds tools/ to sys.path.
+from _pseudocount_cli import (  # noqa: E402  -- intentional after std imports
+    add_pseudocount_cli_args,
+    resolve_count_pseudocount_from_args,
+)
+
 import cerberus
 from cerberus.config import (
     DataConfig,
@@ -58,13 +65,6 @@ from cerberus.pretrained import extract_prefix
 from cerberus.train import train_multi, train_single
 from cerberus.utils import get_precision_kwargs
 
-# Sibling-tool import: works as a script (sys.path[0] == tools/) and from
-# pytest after the test shim adds tools/ to sys.path.
-from _pseudocount_cli import (  # noqa: E402  -- intentional after std imports
-    add_pseudocount_cli_args,
-    resolve_count_pseudocount_from_args,
-)
-
 logger = logging.getLogger(__name__)
 
 
@@ -79,27 +79,52 @@ def _parse_alpha(value: str) -> float | str:
         ) from exc
 
 
-def _validate_dynamic_cosine_args(args: argparse.Namespace) -> None:
-    """Validate count-error-weighted cosine objective options."""
+def _validate_multinomial_objective_args(args: argparse.Namespace) -> None:
+    """Validate objective parameters and mutually exclusive selections once."""
+    if args.cosine_weight < 0:
+        raise ValueError("--cosine-weight must be non-negative")
+    if args.differential_weight < 0:
+        raise ValueError("--differential-weight must be non-negative")
+    if args.differential_huber_delta <= 0:
+        raise ValueError("--differential-huber-delta must be positive")
+    if not args.one_vs_rest_differential:
+        if args.differential_weight != 0:
+            raise ValueError(
+                "--differential-weight requires --one-vs-rest-differential"
+            )
+        if args.differential_huber_delta != 1.0:
+            raise ValueError(
+                "--differential-huber-delta requires --one-vs-rest-differential"
+            )
 
     if args.dynamic_cosine_scale < 0:
         raise ValueError("--dynamic-cosine-scale must be non-negative")
     if args.count_anchor_weight < 0:
         raise ValueError("--count-anchor-weight must be non-negative")
-    if args.dynamic_cosine_scale == 0:
-        if args.count_anchor_weight != 1.0:
-            raise ValueError(
-                "--count-anchor-weight requires --dynamic-cosine-scale > 0"
-            )
-        return
-    if args.loss != "multinomial-mse":
-        raise ValueError(
-            "--dynamic-cosine-scale is supported only with --loss multinomial-mse"
+    if args.dynamic_cosine_scale == 0 and args.count_anchor_weight != 1.0:
+        raise ValueError("--count-anchor-weight requires --dynamic-cosine-scale > 0")
+
+    if args.softmax_kl_weight < 0:
+        raise ValueError("--softmax-kl-weight must be non-negative")
+    if args.softmax_temperature <= 0:
+        raise ValueError("--softmax-temperature must be positive")
+    if args.softmax_kl_weight == 0 and args.softmax_temperature != 1.0:
+        raise ValueError("--softmax-temperature requires --softmax-kl-weight > 0")
+
+    active = [
+        name
+        for name, enabled in (
+            ("--cosine-weight", args.cosine_weight != 0),
+            ("--dynamic-cosine-scale", args.dynamic_cosine_scale > 0),
+            ("--one-vs-rest-differential", args.one_vs_rest_differential),
+            ("--softmax-kl-weight", args.softmax_kl_weight > 0),
         )
-    if args.cosine_weight != 0:
-        raise ValueError(
-            "--dynamic-cosine-scale and --cosine-weight are mutually exclusive"
-        )
+        if enabled
+    ]
+    if len(active) > 1:
+        raise ValueError(f"{', '.join(active)} are mutually exclusive")
+    if active and args.loss != "multinomial-mse":
+        raise ValueError(f"{active[0]} is supported only with --loss multinomial-mse")
 
 
 def _resolve_multinomial_objective(
@@ -107,11 +132,46 @@ def _resolve_multinomial_objective(
     alpha: float | str,
     beta: float,
     cosine_weight: float,
+    one_vs_rest_differential: bool,
+    differential_weight: float,
+    differential_huber_delta: float,
+    num_tasks: int,
     dynamic_cosine_scale: float = 0.0,
     count_anchor_weight: float = 1.0,
-) -> tuple[str, dict[str, float | str], str]:
-    """Return loss class, arguments, and model name for multinomial training."""
+    softmax_kl_weight: float = 0.0,
+    softmax_temperature: float = 1.0,
+) -> tuple[str, dict[str, float | int | str], str, dict[str, int], str]:
+    """Return loss, metrics, and model metadata for multinomial training."""
 
+    metrics_cls = "cerberus.models.bpnet.BPNetMetricCollection"
+    metrics_args: dict[str, int] = {}
+    if softmax_kl_weight > 0:
+        return (
+            "cerberus.models.bpnet.MultitaskBPNetSoftmaxKLLoss",
+            {
+                "alpha": alpha,
+                "beta": beta,
+                "classification_weight": softmax_kl_weight,
+                "temperature": softmax_temperature,
+            },
+            metrics_cls,
+            metrics_args,
+            "MultitaskChromBPNet_SoftmaxKL",
+        )
+    if one_vs_rest_differential:
+        return (
+            "cerberus.models.bpnet.MultitaskBPNetOneVsRestLoss",
+            {
+                "alpha": alpha,
+                "beta": beta,
+                "num_tasks": num_tasks,
+                "differential_weight": differential_weight,
+                "huber_delta": differential_huber_delta,
+            },
+            "cerberus.models.bpnet.OneVsRestBPNetMetricCollection",
+            {"num_tasks": num_tasks},
+            "MultitaskChromBPNet_OneVsRest",
+        )
     if dynamic_cosine_scale > 0:
         return (
             "cerberus.models.bpnet.MultitaskBPNetDynamicCosineLoss",
@@ -121,12 +181,16 @@ def _resolve_multinomial_objective(
                 "dynamic_cosine_scale": dynamic_cosine_scale,
                 "count_anchor_weight": count_anchor_weight,
             },
+            metrics_cls,
+            metrics_args,
             "MultitaskChromBPNet_DynamicCosine",
         )
     if cosine_weight == 0:
         return (
             "cerberus.models.bpnet.MultitaskBPNetLoss",
             {"alpha": alpha, "beta": beta},
+            metrics_cls,
+            metrics_args,
             "MultitaskChromBPNet",
         )
     return (
@@ -136,6 +200,8 @@ def _resolve_multinomial_objective(
             "beta": beta,
             "cosine_weight": cosine_weight,
         },
+        metrics_cls,
+        metrics_args,
         "MultitaskChromBPNet_Cosine",
     )
 
@@ -258,11 +324,15 @@ def get_args() -> argparse.Namespace:
 
     # --- Input data ---
     parser.add_argument(
-        "--targets-json", type=str, required=True,
+        "--targets-json",
+        type=str,
+        required=True,
         help='JSON mapping task names to {"bigwig": ..., "peaks": ...} entries.',
     )
     parser.add_argument(
-        "--peaks", type=str, default=None,
+        "--peaks",
+        type=str,
+        default=None,
         help="Merged peak BED/narrowPeak for stage-2 sampling. If omitted, "
         "per-task peaks from --targets-json are concatenated.",
     )
@@ -338,31 +408,42 @@ def get_args() -> argparse.Namespace:
 
     # --- Pretrained bias / accessibility branches ---
     parser.add_argument(
-        "--pretrained-bias", type=str, required=True,
+        "--pretrained-bias",
+        type=str,
+        required=True,
         help="Path to the stage-1 single-channel ChromBPNet bias BPNet checkpoint "
         "(e.g. produced by tools/train_chrombpnet_bias.py).",
     )
     parser.add_argument(
-        "--pretrained-bias-source", type=str, default=None,
+        "--pretrained-bias-source",
+        type=str,
+        default=None,
         help="Optional prefix to extract from the bias checkpoint "
         "(e.g. 'bias_model' when loading from a full ChromBPNet checkpoint).",
     )
     parser.add_argument(
-        "--pretrained-accessibility", type=str, default=None,
+        "--pretrained-accessibility",
+        type=str,
+        default=None,
         help="Optional checkpoint to warm-start the multi-task accessibility branch.",
     )
     parser.add_argument(
-        "--pretrained-accessibility-source", type=str, default=None,
+        "--pretrained-accessibility-source",
+        type=str,
+        default=None,
         help="Optional prefix to extract from the accessibility checkpoint.",
     )
     parser.add_argument(
-        "--no-freeze-bias", action="store_true",
+        "--no-freeze-bias",
+        action="store_true",
         help="Allow the loaded shared bias branch to keep training. Default behaviour "
         "adds FreezeSpec(pattern='bias_model', eval_mode=True) to ModelConfig.freeze "
         "so the bias broadcast contributes a fixed Tn5-bias baseline.",
     )
     parser.add_argument(
-        "--bias-logcount-offset", type=float, default=0.0,
+        "--bias-logcount-offset",
+        type=float,
+        default=0.0,
         help="Initial scalar offset applied to the bias log-count head before "
         "logaddexp combination. Use estimate_bias_logcount_offset() to calibrate "
         "from data, or pass an explicit value.",
@@ -526,6 +607,55 @@ def get_args() -> argparse.Namespace:
             "the DeepPBMC-style P+scale*A*D objective."
         ),
     )
+    parser.add_argument(
+        "--one-vs-rest-differential",
+        action="store_true",
+        help=(
+            "Enable Method 1: fixed one-versus-rest log-count contrasts with "
+            "an auxiliary Huber loss. The absolute profile/count objective is "
+            "retained."
+        ),
+    )
+    parser.add_argument(
+        "--differential-weight",
+        type=float,
+        default=0.0,
+        help=(
+            "Method-1 Huber weight as a ratio to the resolved absolute count "
+            "coefficient alpha. The effective coefficient is alpha times this "
+            "value. Requires --one-vs-rest-differential."
+        ),
+    )
+    parser.add_argument(
+        "--differential-huber-delta",
+        type=float,
+        default=1.0,
+        help=(
+            "Huber transition point in OVR log-count units. Requires "
+            "--one-vs-rest-differential."
+        ),
+    )
+    parser.add_argument(
+        "--softmax-kl-weight",
+        type=float,
+        default=0.0,
+        help=(
+            "Weight on soft-target KL between observed and predicted condition "
+            "distributions, relative to the resolved count coefficient alpha. "
+            "Zero disables the objective. Only supported with --loss "
+            "multinomial-mse and mutually exclusive with cosine and OVR losses."
+        ),
+    )
+    parser.add_argument(
+        "--softmax-temperature",
+        type=float,
+        default=1.0,
+        help=(
+            "Positive temperature shared by target and predicted task softmaxes "
+            "under --softmax-kl-weight. The KL term is multiplied by temperature "
+            "squared to approximately preserve its gradient scale."
+        ),
+    )
 
     # --- Optimisation ---
     parser.add_argument("--learning-rate", type=float, default=1e-3)
@@ -547,12 +677,16 @@ def get_args() -> argparse.Namespace:
 
     # --- Hardware ---
     parser.add_argument(
-        "--accelerator", type=str, default="auto",
+        "--accelerator",
+        type=str,
+        default="auto",
         choices=["auto", "gpu", "cpu", "mps"],
     )
     parser.add_argument("--devices", type=str, default="auto")
     parser.add_argument(
-        "--precision", type=str, default="full",
+        "--precision",
+        type=str,
+        default="full",
         choices=["bf16", "mps", "full"],
         help="Default 'full' (fp32) for ChromBPNet: the bias-count "
         "profile_and_counts path is sensitive to bf16 underflow.",
@@ -565,13 +699,14 @@ def main() -> None:
     cerberus.setup_logging()
     logger.info("Starting multi-task ChromBPNet training tool...")
     args = get_args()
-    _validate_dynamic_cosine_args(args)
+    _validate_multinomial_objective_args(args)
 
     targets_dict, json_peak_paths = _load_targets_json(args.targets_json)
     output_channels = list(targets_dict.keys())
     logger.info(
         "Multi-task ChromBPNet targets (%d): %s",
-        len(output_channels), output_channels,
+        len(output_channels),
+        output_channels,
     )
 
     tmpdir_obj: tempfile.TemporaryDirectory[str] | None = None
@@ -581,7 +716,9 @@ def main() -> None:
         tmpdir_obj = tempfile.TemporaryDirectory()
         peaks_path = _merge_peaks(json_peak_paths, tmpdir_obj.name)
         logger.info(
-            "Merged %d per-task peak files into %s", len(json_peak_paths), peaks_path,
+            "Merged %d per-task peak files into %s",
+            len(json_peak_paths),
+            peaks_path,
         )
     else:
         raise SystemExit(
@@ -684,8 +821,6 @@ def main() -> None:
             raise ValueError("--val-batch-size must be >= 1")
         if args.accumulate_grad_batches < 1:
             raise ValueError("--accumulate-grad-batches must be >= 1")
-        if args.cosine_weight < 0:
-            raise ValueError("--cosine-weight must be non-negative")
         for name, value in (
             ("--accessibility-stem-dropout", args.accessibility_stem_dropout),
             ("--accessibility-dropout", args.accessibility_dropout),
@@ -694,11 +829,6 @@ def main() -> None:
                 raise ValueError(f"{name} must satisfy 0 <= value < 1")
         if args.accessibility_l2 < 0:
             raise ValueError("--accessibility-l2 must be >= 0")
-        if args.cosine_weight and args.loss != "multinomial-mse":
-            raise ValueError(
-                "--cosine-weight is currently supported only with "
-                "--loss multinomial-mse"
-            )
 
         metrics_cls = "cerberus.models.bpnet.BPNetMetricCollection"
         if args.loss == "crested-cosine-mse":
@@ -753,16 +883,29 @@ def main() -> None:
             )
         else:
             count_pseudocount_scaled = resolve_count_pseudocount_from_args(
-                args, bin_size=output_bin_size, target_scale=target_scale,
+                args,
+                bin_size=output_bin_size,
+                target_scale=target_scale,
             )
-            loss_cls, loss_args, model_name = _resolve_multinomial_objective(
+            (
+                loss_cls,
+                loss_args,
+                metrics_cls,
+                metrics_args,
+                model_name,
+            ) = _resolve_multinomial_objective(
                 alpha=args.alpha,
                 beta=args.beta,
                 cosine_weight=args.cosine_weight,
+                one_vs_rest_differential=args.one_vs_rest_differential,
+                differential_weight=args.differential_weight,
+                differential_huber_delta=args.differential_huber_delta,
+                num_tasks=len(output_channels),
                 dynamic_cosine_scale=args.dynamic_cosine_scale,
                 count_anchor_weight=args.count_anchor_weight,
+                softmax_kl_weight=args.softmax_kl_weight,
+                softmax_temperature=args.softmax_temperature,
             )
-            metrics_args = {}
 
         model_args = {
             "input_channels": ["A", "C", "G", "T"],
