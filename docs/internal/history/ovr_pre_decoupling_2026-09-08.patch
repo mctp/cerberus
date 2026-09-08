@@ -1,0 +1,2425 @@
+diff --git a/src/cerberus/__init__.py b/src/cerberus/__init__.py
+index 9d4e853..1922467 100644
+--- a/src/cerberus/__init__.py
++++ b/src/cerberus/__init__.py
+@@ -18,11 +18,11 @@ from .config import (
+ )
+ from .datamodule import CerberusDataModule
+ from .dataset import CerberusDataset
+-from .freeze import FreezeReport, apply_freeze, maybe_promote_ddp_strategy
+ from .download import (
+     download_dataset,
+     download_human_reference,
+ )
++from .freeze import FreezeReport, apply_freeze, maybe_promote_ddp_strategy
+ from .genome import (
+     create_genome_config,
+     create_human_genome_config,
+@@ -30,9 +30,7 @@ from .genome import (
+     fold_bed_path,
+ )
+ from .interval import Interval, load_intervals_bed, write_intervals_bed
+-from .variants import Variant, compute_variant_effects, generate_variants, load_variants, load_vcf, variant_to_ref_alt
+-from .predict_variants import VariantResult, score_variants, score_variants_from_ensemble
+-from .utils import get_precision_kwargs, parse_use_folds, resolve_device
++from .layers import FixedOneVsRestContrast
+ from .logging import setup_logging
+ from .metrics import (
+     FlattenedConcordanceCorrCoef,
+@@ -41,6 +39,11 @@ from .metrics import (
+ )
+ from .module import CerberusModule, instantiate, instantiate_model
+ from .output import reduce_peak_regression_tensors
++from .predict_variants import (
++    VariantResult,
++    score_variants,
++    score_variants_from_ensemble,
++)
+ from .pseudocount import (
+     resolve_noise_floor_pseudocount,
+     resolve_read_coverage_pseudocount,
+@@ -52,6 +55,15 @@ from .train import (
+     train_multi,
+     train_single,
+ )
++from .utils import get_precision_kwargs, parse_use_folds, resolve_device
++from .variants import (
++    Variant,
++    compute_variant_effects,
++    generate_variants,
++    load_variants,
++    load_vcf,
++    variant_to_ref_alt,
++)
+ 
+ __all__ = [
+     # Core
+@@ -67,6 +79,7 @@ __all__ = [
+     "PerTaskPearsonCorrCoef",
+     "FlattenedPearsonCorrCoef",
+     "FlattenedConcordanceCorrCoef",
++    "FixedOneVsRestContrast",
+     # Config
+     "GenomeConfig",
+     "DataConfig",
+diff --git a/src/cerberus/attribution.py b/src/cerberus/attribution.py
+index 146dee2..61372c9 100644
+--- a/src/cerberus/attribution.py
++++ b/src/cerberus/attribution.py
+@@ -5,7 +5,6 @@ from __future__ import annotations
+ import numpy as np
+ import torch
+ 
+-
+ N_NUCLEOTIDES = 4
+ """Number of DNA nucleotide channels (A, C, G, T) assumed by all attribution
+ methods. Inputs must have their first ``N_NUCLEOTIDES`` channels one-hot encode
+@@ -22,6 +21,7 @@ TARGET_REDUCTIONS = {
+     "profile_window_sum",
+     "pred_count_bin",
+     "pred_count_window_sum",
++    "one_vs_rest_log_counts",
+     "delta_log_counts",
+     "delta_profile_window_sum",
+ }
+@@ -68,6 +68,11 @@ class AttributionTarget(torch.nn.Module):
+         (DeepLIFT / DeepLIFTSHAP) where ``attr(f_B) - attr(f_A)`` does not
+         equal ``attr(f_B - f_A)``.
+ 
++    ``"one_vs_rest_log_counts"``
++        Selects ``one_vs_rest_log_counts[:, channels]`` when the model exposes
++        that Method-1 forward tensor; legacy/custom outputs fall back to
++        ``log_counts[:, channels]`` minus the mean of every other channel.
++
+     ``"delta_profile_window_sum"``
+         ``(logits[:, channels[1]] - logits[:, channels[0]])[:, start:end].sum(-1)``.
+         Attributes features that change the binding-footprint shape.
+@@ -92,7 +97,9 @@ class AttributionTarget(torch.nn.Module):
+             if not (
+                 isinstance(channels, tuple)
+                 and len(channels) == 2
+-                and all(isinstance(c, int) and not isinstance(c, bool) for c in channels)
++                and all(
++                    isinstance(c, int) and not isinstance(c, bool) for c in channels
++                )
+             ):
+                 raise TypeError(
+                     f"Reduction {reduction!r} requires channels=(cond_a_idx, "
+@@ -138,7 +145,9 @@ class AttributionTarget(torch.nn.Module):
+         start = 0 if self.window_start is None else self.window_start
+         end = length if self.window_end is None else self.window_end
+         if not (0 <= start < end <= length):
+-            raise ValueError(f"Invalid window [{start}, {end}) for output length {length}.")
++            raise ValueError(
++                f"Invalid window [{start}, {end}) for output length {length}."
++            )
+         return start, end
+ 
+     def _resolve_bin(self, length: int) -> int:
+@@ -197,6 +206,32 @@ class AttributionTarget(torch.nn.Module):
+             a, b = self._check_delta_channels(log_counts.shape[-1])
+             return log_counts[:, b] - log_counts[:, a]
+ 
++        if self.reduction == "one_vs_rest_log_counts":
++            num_channels = log_counts.shape[-1]
++            if num_channels < 2:
++                raise ValueError(
++                    "one_vs_rest_log_counts requires at least two output channels"
++                )
++            channel = self._check_single_channel(num_channels)
++            exposed_contrasts = getattr(out, "one_vs_rest_log_counts", None)
++            if exposed_contrasts is not None:
++                if not isinstance(exposed_contrasts, torch.Tensor):
++                    raise TypeError(
++                        "Exposed one_vs_rest_log_counts must be a Tensor, got "
++                        f"{type(exposed_contrasts).__name__}"
++                    )
++                if exposed_contrasts.shape != log_counts.shape:
++                    raise ValueError(
++                        "Exposed one_vs_rest_log_counts must match log_counts "
++                        f"shape; got {tuple(exposed_contrasts.shape)} and "
++                        f"{tuple(log_counts.shape)}"
++                    )
++                return exposed_contrasts[:, channel]
++            other_mean = (log_counts.sum(dim=-1) - log_counts[:, channel]) / (
++                num_channels - 1
++            )
++            return log_counts[:, channel] - other_mean
++
+         if self.reduction == "delta_profile_window_sum":
+             a, b = self._check_delta_channels(logits.shape[1])
+             start, end = self._resolve_window(logits.shape[-1])
+diff --git a/src/cerberus/layers.py b/src/cerberus/layers.py
+index f29c095..15736e9 100644
+--- a/src/cerberus/layers.py
++++ b/src/cerberus/layers.py
+@@ -3,6 +3,44 @@ import torch.nn as nn
+ from torch.nn.utils.parametrizations import weight_norm as _apply_weight_norm
+ 
+ 
++class FixedOneVsRestContrast(nn.Module):
++    """Apply fixed one-versus-rest contrasts along the final dimension.
++
++    For ``C`` tasks, row ``c`` of :attr:`matrix` contains ``1`` at task
++    ``c`` and ``-1 / (C - 1)`` everywhere else.  The matrix is a registered
++    buffer: it moves with the module and round-trips through checkpoints, but
++    has no trainable parameters.
++    """
++
++    matrix: torch.Tensor
++
++    def __init__(self, num_tasks: int) -> None:
++        super().__init__()
++        if (
++            not isinstance(num_tasks, int)
++            or isinstance(num_tasks, bool)
++            or num_tasks < 2
++        ):
++            raise ValueError("num_tasks must be an integer of at least 2")
++        self.num_tasks = num_tasks
++        matrix = torch.full(
++            (num_tasks, num_tasks),
++            -1.0 / (num_tasks - 1),
++            dtype=torch.float32,
++        )
++        matrix.fill_diagonal_(1.0)
++        self.register_buffer("matrix", matrix)
++
++    def forward(self, values: torch.Tensor) -> torch.Tensor:
++        if values.ndim == 0 or values.shape[-1] != self.num_tasks:
++            raise ValueError(
++                "FixedOneVsRestContrast expected final dimension "
++                f"{self.num_tasks}, got shape {tuple(values.shape)}"
++            )
++        matrix = self.matrix.to(device=values.device, dtype=values.dtype)
++        return values @ matrix.transpose(0, 1)
++
++
+ class GRN1d(nn.Module):
+     """
+     ConvNeXt v2 GRN (Global Response Normalization) layer, adapted for 1d.
+diff --git a/src/cerberus/metrics.py b/src/cerberus/metrics.py
+index 5f69381..7815995 100644
+--- a/src/cerberus/metrics.py
++++ b/src/cerberus/metrics.py
+@@ -227,6 +227,59 @@ def _extract_differential_log_count_pairs(
+     return pred_delta.flatten(), target_delta.flatten()
+ 
+ 
++def _extract_one_vs_rest_log_count_pairs(
++    preds: ProfileCountOutput,
++    target: torch.Tensor,
++    *,
++    num_tasks: int,
++    count_pseudocount: float,
++    log1p_targets: bool = False,
++    log_counts_include_pseudocount: bool = True,
++) -> tuple[torch.Tensor, torch.Tensor]:
++    """Derive matching ``(batch, task)`` OVR offset-log-count tensors."""
++    if not isinstance(preds, ProfileCountOutput):
++        raise TypeError(
++            "One-vs-rest log-count metrics require ProfileCountOutput, "
++            f"got {type(preds).__name__}"
++        )
++    pred_log_counts = preds.log_counts.float()
++    if pred_log_counts.ndim != 2 or pred_log_counts.shape[1] != num_tasks:
++        raise ValueError(
++            "One-vs-rest log-count metrics require predictions shaped "
++            f"(B, {num_tasks}), got {tuple(pred_log_counts.shape)}"
++        )
++    if not log_counts_include_pseudocount:
++        pred_log_counts = _log_count_plus_pseudocount(
++            pred_log_counts, count_pseudocount
++        )
++
++    target = target.float()
++    if log1p_targets:
++        target = torch.expm1(target)
++    if target.ndim != 3 or target.shape[1] != num_tasks:
++        raise ValueError(
++            "One-vs-rest log-count metrics require targets shaped "
++            f"(B, {num_tasks}, L), got {tuple(target.shape)}"
++        )
++    target_log_counts = torch.log(target.sum(dim=-1) + count_pseudocount)
++
++    def one_vs_rest(values: torch.Tensor) -> torch.Tensor:
++        other_mean = (values.sum(dim=-1, keepdim=True) - values) / (num_tasks - 1)
++        return values - other_mean
++
++    target_contrasts = one_vs_rest(target_log_counts)
++    if preds.one_vs_rest_log_counts is None or not log_counts_include_pseudocount:
++        pred_contrasts = one_vs_rest(pred_log_counts)
++    else:
++        pred_contrasts = preds.one_vs_rest_log_counts.float()
++    if pred_contrasts.shape != target_contrasts.shape:
++        raise ValueError(
++            "one_vs_rest_log_counts must match the target contrast shape; "
++            f"got {tuple(pred_contrasts.shape)} and {tuple(target_contrasts.shape)}"
++        )
++    return pred_contrasts, target_contrasts
++
++
+ class ProfilePearsonCorrCoef(Metric):
+     """
+     Pearson Correlation Coefficient for profile probabilities.
+@@ -733,6 +786,134 @@ class DifferentialLogCountsPearsonCorrCoef(Metric):
+         return (cov / denom).float()
+ 
+ 
++class OneVsRestLogCountsMeanSquaredError(MeanSquaredError):
++    """Mean squared error over all one-versus-rest log-count coordinates."""
++
++    def __init__(
++        self,
++        num_tasks: int,
++        *,
++        count_pseudocount: float = 1.0,
++        log1p_targets: bool = False,
++        log_counts_include_pseudocount: bool = True,
++        **kwargs: Any,
++    ) -> None:
++        super().__init__(**kwargs)
++        if num_tasks < 2:
++            raise ValueError("num_tasks must be at least 2")
++        self.num_tasks = num_tasks
++        self.count_pseudocount = count_pseudocount
++        self.log1p_targets = log1p_targets
++        self.log_counts_include_pseudocount = log_counts_include_pseudocount
++
++    def update(self, preds: ProfileCountOutput, target: torch.Tensor) -> None:  # type: ignore[override]
++        pred_contrasts, target_contrasts = _extract_one_vs_rest_log_count_pairs(
++            preds,
++            target,
++            num_tasks=self.num_tasks,
++            count_pseudocount=self.count_pseudocount,
++            log1p_targets=self.log1p_targets,
++            log_counts_include_pseudocount=self.log_counts_include_pseudocount,
++        )
++        super().update(pred_contrasts, target_contrasts)
++
++
++class OneVsRestLogCountsMeanAbsoluteError(MeanAbsoluteError):
++    """Mean absolute error over all one-versus-rest log-count coordinates."""
++
++    def __init__(
++        self,
++        num_tasks: int,
++        *,
++        count_pseudocount: float = 1.0,
++        log1p_targets: bool = False,
++        log_counts_include_pseudocount: bool = True,
++        **kwargs: Any,
++    ) -> None:
++        super().__init__(**kwargs)
++        if num_tasks < 2:
++            raise ValueError("num_tasks must be at least 2")
++        self.num_tasks = num_tasks
++        self.count_pseudocount = count_pseudocount
++        self.log1p_targets = log1p_targets
++        self.log_counts_include_pseudocount = log_counts_include_pseudocount
++
++    def update(self, preds: ProfileCountOutput, target: torch.Tensor) -> None:  # type: ignore[override]
++        pred_contrasts, target_contrasts = _extract_one_vs_rest_log_count_pairs(
++            preds,
++            target,
++            num_tasks=self.num_tasks,
++            count_pseudocount=self.count_pseudocount,
++            log1p_targets=self.log1p_targets,
++            log_counts_include_pseudocount=self.log_counts_include_pseudocount,
++        )
++        super().update(pred_contrasts, target_contrasts)
++
++
++class OneVsRestLogCountsPearsonCorrCoef(Metric):
++    """Macro Pearson correlation across one-versus-rest task coordinates."""
++
++    full_state_update: bool | None = False
++    preds_list: list[torch.Tensor]
++    targets_list: list[torch.Tensor]
++
++    def __init__(
++        self,
++        num_tasks: int,
++        *,
++        count_pseudocount: float = 1.0,
++        log1p_targets: bool = False,
++        log_counts_include_pseudocount: bool = True,
++        **kwargs: Any,
++    ) -> None:
++        super().__init__(**kwargs)
++        if num_tasks < 2:
++            raise ValueError("num_tasks must be at least 2")
++        self.num_tasks = num_tasks
++        self.count_pseudocount = count_pseudocount
++        self.log1p_targets = log1p_targets
++        self.log_counts_include_pseudocount = log_counts_include_pseudocount
++        self.add_state("preds_list", default=[], dist_reduce_fx="cat")
++        self.add_state("targets_list", default=[], dist_reduce_fx="cat")
++
++    def update(self, preds: ProfileCountOutput, target: torch.Tensor) -> None:  # type: ignore[override]
++        pred_contrasts, target_contrasts = _extract_one_vs_rest_log_count_pairs(
++            preds,
++            target,
++            num_tasks=self.num_tasks,
++            count_pseudocount=self.count_pseudocount,
++            log1p_targets=self.log1p_targets,
++            log_counts_include_pseudocount=self.log_counts_include_pseudocount,
++        )
++        self.preds_list.append(pred_contrasts.detach())
++        self.targets_list.append(target_contrasts.detach())
++
++    def compute(self) -> torch.Tensor:
++        if isinstance(self.preds_list, torch.Tensor):
++            all_preds = cast(torch.Tensor, self.preds_list)
++            all_targets = cast(torch.Tensor, self.targets_list)
++        elif len(self.preds_list) == 0:
++            return torch.tensor(float("nan"), device=self.device)
++        else:
++            all_preds = torch.cat(self.preds_list)
++            all_targets = torch.cat(self.targets_list)
++        if all_preds.shape[0] < 2:
++            return torch.tensor(float("nan"), device=all_preds.device)
++
++        preds_c = all_preds - all_preds.mean(dim=0, keepdim=True)
++        targets_c = all_targets - all_targets.mean(dim=0, keepdim=True)
++        covariance = (preds_c * targets_c).sum(dim=0)
++        denominator = (
++            preds_c.square().sum(dim=0).sqrt() * targets_c.square().sum(dim=0).sqrt()
++        )
++        correlations = torch.where(
++            denominator > 1e-8,
++            covariance / denominator,
++            torch.full_like(denominator, float("nan")),
++        )
++        return torch.nanmean(correlations).float()
++
++
+ class DefaultMetricCollection(MetricCollection):
+     """
+     Default MetricCollection used for training/validation.
+diff --git a/src/cerberus/models/__init__.py b/src/cerberus/models/__init__.py
+index 638f710..a6aafff 100644
+--- a/src/cerberus/models/__init__.py
++++ b/src/cerberus/models/__init__.py
+@@ -13,6 +13,9 @@ from .bpnet import (
+     MultitaskBPNetDynamicCosineLoss,
+     MultitaskBPNetJointDifferentialLoss,
+     MultitaskBPNetLoss,
++    MultitaskBPNetOneVsRestLoss,
++    MultitaskBPNetSoftmaxKLLoss,
++    OneVsRestBPNetMetricCollection,
+ )
+ from .chrombpnet import ChromBPNet, MultitaskChromBPNet
+ from .dalmatian import Dalmatian
+@@ -35,6 +38,9 @@ __all__ = [
+     "MultitaskBPNetDynamicCosineLoss",
+     "MultitaskBPNetJointDifferentialLoss",
+     "MultitaskBPNetLoss",
++    "MultitaskBPNetOneVsRestLoss",
++    "MultitaskBPNetSoftmaxKLLoss",
++    "OneVsRestBPNetMetricCollection",
+     "ChromBPNet",
+     "MultitaskChromBPNet",
+     "Dalmatian",
+diff --git a/src/cerberus/models/bpnet.py b/src/cerberus/models/bpnet.py
+index d455285..aa9a036 100644
+--- a/src/cerberus/models/bpnet.py
++++ b/src/cerberus/models/bpnet.py
+@@ -15,7 +15,7 @@ from cerberus.loss import (
+ )
+ 
+ logger = logging.getLogger(__name__)
+-from cerberus.layers import DilatedResidualBlock
++from cerberus.layers import DilatedResidualBlock, FixedOneVsRestContrast
+ from cerberus.metrics import (
+     CountProfileMeanSquaredError,
+     CountProfilePearsonCorrCoef,
+@@ -24,6 +24,9 @@ from cerberus.metrics import (
+     DifferentialLogCountsRootMeanSquaredError,
+     LogCountsMeanSquaredError,
+     LogCountsPearsonCorrCoef,
++    OneVsRestLogCountsMeanAbsoluteError,
++    OneVsRestLogCountsMeanSquaredError,
++    OneVsRestLogCountsPearsonCorrCoef,
+ )
+ from cerberus.output import PeakRegressionOutput, ProfileCountOutput
+ 
+@@ -510,6 +513,9 @@ class MultitaskBPNet(BPNet):
+         weight_norm: Apply weight normalisation. Default: ``False``.
+         residual_architecture: Residual block formulation. Default:
+             ``"residual_pre-activation_conv"``.
++        emit_one_vs_rest_log_counts: If ``True``, attach target-free OVR
++            contrasts to each :class:`ProfileCountOutput` and persist the
++            fixed matrix in the model state. Default: ``False``.
+ 
+     References:
+         - bpAI-TAC: Chandra et al. (2025). *Refining sequence-to-activity
+@@ -534,6 +540,7 @@ class MultitaskBPNet(BPNet):
+         activation: str = "relu",
+         weight_norm: bool = False,
+         residual_architecture: str = "residual_pre-activation_conv",
++        emit_one_vs_rest_log_counts: bool = False,
+     ):
+         if len(output_channels) < 2:
+             raise ValueError(
+@@ -557,12 +564,25 @@ class MultitaskBPNet(BPNet):
+             weight_norm=weight_norm,
+             residual_architecture=residual_architecture,
+         )
++        self.one_vs_rest_contrast = (
++            FixedOneVsRestContrast(len(output_channels))
++            if emit_one_vs_rest_log_counts
++            else None
++        )
+         logger.info(
+-            "MultitaskBPNet initialized: n_conditions=%d, conditions=%s",
++            "MultitaskBPNet initialized: n_conditions=%d, conditions=%s, "
++            "emit_one_vs_rest_log_counts=%s",
+             len(output_channels),
+             output_channels,
++            emit_one_vs_rest_log_counts,
+         )
+ 
++    def forward(self, x: torch.Tensor) -> ProfileCountOutput:
++        output = super().forward(x)
++        if self.one_vs_rest_contrast is not None:
++            output.one_vs_rest_log_counts = self.one_vs_rest_contrast(output.log_counts)
++        return output
++
+ 
+ class MultitaskBPNetLoss(MSEMultinomialLoss):
+     """Multi-task BPNet loss: per-channel profile + count for :class:`MultitaskBPNet`.
+@@ -891,6 +911,191 @@ class MultitaskBPNetJointDifferentialLoss(MultitaskBPNetLoss):
+         )
+ 
+ 
++class MultitaskBPNetOneVsRestLoss(MultitaskBPNetLoss):
++    """Absolute multi-task BPNet objective plus OVR differential Huber loss.
++
++    The differential coefficient is a ratio to the absolute count coefficient,
++    so the complete objective is
++
++    ``beta * profile + alpha * (count + differential_weight * differential)``.
++
++    Both predicted and observed contrasts operate directly in the absolute
++    loss's ``log(count + count_pseudocount)`` space. When the model exposes
++    ``ProfileCountOutput.one_vs_rest_log_counts``, that forward-graph tensor is
++    supervised directly; existing/custom outputs fall back to applying the
++    loss-owned fixed contrast. The fixed layer has no learned parameters and
++    averages all ``num_tasks`` redundant OVR coordinates through
++    :func:`torch.nn.functional.huber_loss`'s mean reduction.
++    """
++
++    def __init__(
++        self,
++        alpha: float = 1.0,
++        beta: float = 1.0,
++        *,
++        num_tasks: int,
++        differential_weight: float = 0.0,
++        huber_delta: float = 1.0,
++        count_pseudocount: float = 1.0,
++        **kwargs: object,
++    ) -> None:
++        if differential_weight < 0:
++            raise ValueError("differential_weight must be non-negative")
++        if huber_delta <= 0:
++            raise ValueError("huber_delta must be positive")
++        super().__init__(
++            alpha=alpha,
++            beta=beta,
++            count_pseudocount=count_pseudocount,
++            **kwargs,
++        )
++        self.num_tasks = num_tasks
++        self.differential_weight = float(differential_weight)
++        self.huber_delta = float(huber_delta)
++        self.contrast = FixedOneVsRestContrast(num_tasks)
++
++    def loss_components(
++        self, outputs: object, targets: torch.Tensor, **kwargs: object
++    ) -> dict[str, torch.Tensor]:
++        components = super().loss_components(outputs, targets, **kwargs)
++        profile_count_output = cast(ProfileCountOutput, outputs)
++        if profile_count_output.one_vs_rest_log_counts is None:
++            # Backward-compatible path for existing/custom multi-task models
++            # that have not opted into exposing Method-1 forward outputs.
++            predicted_contrasts = self.contrast(profile_count_output.log_counts.float())
++        else:
++            predicted_contrasts = profile_count_output.one_vs_rest_log_counts.float()
++        target_log_counts = torch.log(
++            targets.float().sum(dim=-1) + self.count_pseudocount
++        )
++        target_contrasts = self.contrast(target_log_counts)
++        if predicted_contrasts.shape != target_contrasts.shape:
++            raise ValueError(
++                "one_vs_rest_log_counts must match the target contrast shape; "
++                f"got {tuple(predicted_contrasts.shape)} and "
++                f"{tuple(target_contrasts.shape)}"
++            )
++        components["differential_loss"] = F.huber_loss(
++            predicted_contrasts,
++            target_contrasts,
++            delta=self.huber_delta,
++            reduction="mean",
++        )
++        return components
++
++    def forward(
++        self, outputs: object, targets: torch.Tensor, **kwargs: object
++    ) -> torch.Tensor:
++        components = self.loss_components(outputs, targets, **kwargs)
++        return add_regularization(
++            self.profile_weight * components["profile_loss"]
++            + self.count_weight
++            * (
++                components["count_loss"]
++                + self.differential_weight * components["differential_loss"]
++            ),
++            components,
++        )
++
++
++class MultitaskBPNetSoftmaxKLLoss(MultitaskBPNetLoss):
++    """Absolute multi-task BPNet objective plus compositional softmax KL.
++
++    The existing per-task log-count outputs act directly as condition-class
++    logits; no independent classification head is learned. Observed target
++    totals are transformed through the same ``log(count + pseudocount)``
++    contract and both vectors are converted to probability distributions over
++    tasks with a shared temperature. The auxiliary objective is therefore
++    invariant to a common log-count offset while retaining the complete soft
++    condition composition instead of reducing it to a hard winning task.
++
++    The complete objective is
++
++    ``beta * profile + alpha * (count + classification_weight * T^2 * KL)``.
++
++    Multiplication by ``T^2`` approximately compensates for the gradient
++    shrinkage caused by temperature-softening both distributions. It is
++    exactly neutral at the default ``temperature=1``.
++
++    Args:
++        alpha: Weight for per-channel absolute count MSE.
++        beta: Weight for per-channel profile multinomial loss.
++        classification_weight: Softmax-KL weight relative to ``alpha``.
++        temperature: Positive softmax temperature shared by predictions and
++            targets. Values below one sharpen the winning task; values above
++            one soften the composition.
++        count_pseudocount: Pseudocount in the absolute log-count contract.
++    """
++
++    def __init__(
++        self,
++        alpha: float = 1.0,
++        beta: float = 1.0,
++        *,
++        classification_weight: float = 0.0,
++        temperature: float = 1.0,
++        count_pseudocount: float = 1.0,
++        **kwargs: object,
++    ) -> None:
++        if classification_weight < 0:
++            raise ValueError("classification_weight must be non-negative")
++        if temperature <= 0:
++            raise ValueError("temperature must be positive")
++        super().__init__(
++            alpha=alpha,
++            beta=beta,
++            count_pseudocount=count_pseudocount,
++            **kwargs,
++        )
++        self.classification_weight = float(classification_weight)
++        self.temperature = float(temperature)
++
++    def loss_components(
++        self, outputs: object, targets: torch.Tensor, **kwargs: object
++    ) -> dict[str, torch.Tensor]:
++        components = super().loss_components(outputs, targets, **kwargs)
++        log_counts = cast(ProfileCountOutput, outputs).log_counts.float()
++        target_log_counts = torch.log(
++            targets.float().sum(dim=-1) + self.count_pseudocount
++        )
++        target_probabilities = F.softmax(
++            target_log_counts / self.temperature,
++            dim=-1,
++        )
++        predicted_log_probabilities = F.log_softmax(
++            log_counts / self.temperature,
++            dim=-1,
++        )
++        components["softmax_kl_loss"] = (
++            F.kl_div(
++                predicted_log_probabilities,
++                target_probabilities,
++                reduction="none",
++            )
++            .sum(dim=-1)
++            .mean()
++        )
++        components["temperature_scaled_softmax_kl_loss"] = (
++            self.temperature**2 * components["softmax_kl_loss"]
++        )
++        return components
++
++    def forward(
++        self, outputs: object, targets: torch.Tensor, **kwargs: object
++    ) -> torch.Tensor:
++        components = self.loss_components(outputs, targets, **kwargs)
++        return add_regularization(
++            self.profile_weight * components["profile_loss"]
++            + self.count_weight
++            * (
++                components["count_loss"]
++                + self.classification_weight
++                * components["temperature_scaled_softmax_kl_loss"]
++            ),
++            components,
++        )
++
++
+ class BPNetMetricCollection(MetricCollection):
+     """
+     MetricCollection for BPNet models.
+@@ -998,3 +1203,44 @@ class JointBPNetMetricCollection(MetricCollection):
+                 ),
+             ]
+         )
++
++
++class OneVsRestBPNetMetricCollection(MetricCollection):
++    """Absolute BPNet metrics plus macro N-task OVR log-count metrics."""
++
++    def __init__(
++        self,
++        num_tasks: int,
++        *,
++        log1p_targets: bool = False,
++        count_pseudocount: float = 1.0,
++        log_counts_include_pseudocount: bool = True,
++    ) -> None:
++        ovr_args = {
++            "num_tasks": num_tasks,
++            "log1p_targets": log1p_targets,
++            "count_pseudocount": count_pseudocount,
++            "log_counts_include_pseudocount": log_counts_include_pseudocount,
++        }
++        super().__init__(
++            [
++                BPNetMetricCollection(
++                    log1p_targets=log1p_targets,
++                    count_pseudocount=count_pseudocount,
++                    log_counts_include_pseudocount=log_counts_include_pseudocount,
++                ),
++                MetricCollection(
++                    {
++                        "mse_ovr_log_counts": OneVsRestLogCountsMeanSquaredError(
++                            **ovr_args
++                        ),
++                        "mae_ovr_log_counts": OneVsRestLogCountsMeanAbsoluteError(
++                            **ovr_args
++                        ),
++                        "pearson_ovr_log_counts": OneVsRestLogCountsPearsonCorrCoef(
++                            **ovr_args
++                        ),
++                    }
++                ),
++            ]
++        )
+diff --git a/src/cerberus/models/chrombpnet.py b/src/cerberus/models/chrombpnet.py
+index e5263f3..af6d503 100644
+--- a/src/cerberus/models/chrombpnet.py
++++ b/src/cerberus/models/chrombpnet.py
+@@ -15,7 +15,7 @@ import torch
+ import torch.nn as nn
+ import torch.nn.functional as F
+ 
+-from cerberus.layers import DilatedResidualBlock
++from cerberus.layers import DilatedResidualBlock, FixedOneVsRestContrast
+ from cerberus.models.bpnet import BPNet
+ from cerberus.output import ProfileCountOutput
+ 
+@@ -370,6 +370,9 @@ class MultitaskChromBPNet(ChromBPNet):
+             :class:`ChromBPNet`.
+         output_channels (list[str]): Task names; must contain at least
+             two entries.
++        emit_one_vs_rest_log_counts: If ``True``, expose Method-1 OVR
++            log-count contrasts in the forward output and persist the fixed
++            contrast matrix in the wrapper state. Default: ``False``.
+ 
+     Raises:
+         ValueError: If fewer than two output channels are supplied.
+@@ -389,6 +392,7 @@ class MultitaskChromBPNet(ChromBPNet):
+         accessibility_count_mode: str = "log_counts",
+         count_pseudocount: float = 1.0,
+         accessibility_l2: float = 0.0,
++        emit_one_vs_rest_log_counts: bool = False,
+     ):
+         if output_channels is None or len(output_channels) < 2:
+             raise ValueError(
+@@ -438,6 +442,17 @@ class MultitaskChromBPNet(ChromBPNet):
+             accessibility_l2=accessibility_l2,
+             shared_bias=True,
+         )
++        self.one_vs_rest_contrast = (
++            FixedOneVsRestContrast(len(output_channels))
++            if emit_one_vs_rest_log_counts
++            else None
++        )
++
++    def forward(self, x: torch.Tensor) -> ProfileCountOutput:
++        output = super().forward(x)
++        if self.one_vs_rest_contrast is not None:
++            output.one_vs_rest_log_counts = self.one_vs_rest_contrast(output.log_counts)
++        return output
+ 
+ 
+ @torch.no_grad()
+diff --git a/src/cerberus/output.py b/src/cerberus/output.py
+index ff876bc..5afe4ed 100644
+--- a/src/cerberus/output.py
++++ b/src/cerberus/output.py
+@@ -151,9 +151,16 @@ class ProfileCountOutput(ProfileLogits):
+ 
+     The profile shape and total count are predicted independently:
+     predicted_counts = softmax(logits) * exp(log_counts).
++
++    ``one_vs_rest_log_counts`` is populated only by models configured to emit
++    Method-1 outputs.  It is a target-free deterministic transform of
++    ``log_counts`` with the same ``(Batch, Channels)`` shape.
+     """
+ 
+     log_counts: torch.Tensor  # (Batch, Channels)
++    one_vs_rest_log_counts: torch.Tensor | None = dataclasses.field(
++        default=None, kw_only=True
++    )  # (Batch, Channels)
+     regularization_loss: torch.Tensor | None = dataclasses.field(
+         default=None,
+         kw_only=True,
+@@ -164,6 +171,11 @@ class ProfileCountOutput(ProfileLogits):
+         return ProfileCountOutput(
+             logits=self.logits.detach(),
+             log_counts=self.log_counts.detach(),
++            one_vs_rest_log_counts=(
++                None
++                if self.one_vs_rest_log_counts is None
++                else self.one_vs_rest_log_counts.detach()
++            ),
+             regularization_loss=(
+                 None
+                 if self.regularization_loss is None
+@@ -191,6 +203,11 @@ class FactorizedProfileCountOutput(ProfileCountOutput):
+         return FactorizedProfileCountOutput(
+             logits=self.logits.detach(),
+             log_counts=self.log_counts.detach(),
++            one_vs_rest_log_counts=(
++                None
++                if self.one_vs_rest_log_counts is None
++                else self.one_vs_rest_log_counts.detach()
++            ),
+             bias_logits=self.bias_logits.detach(),
+             bias_log_counts=self.bias_log_counts.detach(),
+             signal_logits=self.signal_logits.detach(),
+diff --git a/tests/test_attribution.py b/tests/test_attribution.py
+index 54adf25..11e936f 100644
+--- a/tests/test_attribution.py
++++ b/tests/test_attribution.py
+@@ -27,7 +27,9 @@ class _WeightedScalarTarget(torch.nn.Module):
+ 
+     def __init__(self) -> None:
+         super().__init__()
+-        self.register_buffer("weights", torch.tensor([1.0, 2.0, 3.0, 4.0]).view(1, 4, 1))
++        self.register_buffer(
++            "weights", torch.tensor([1.0, 2.0, 3.0, 4.0]).view(1, 4, 1)
++        )
+ 
+     def forward(self, x: torch.Tensor) -> torch.Tensor:
+         return (x[:, :4, :] * self.weights).sum(dim=(1, 2))
+@@ -46,9 +48,10 @@ def test_attribution_target_invalid_reduction_raises() -> None:
+ def test_target_reductions_constant() -> None:
+     assert "log_counts" in TARGET_REDUCTIONS
+     assert "profile_bin" in TARGET_REDUCTIONS
++    assert "one_vs_rest_log_counts" in TARGET_REDUCTIONS
+     assert "delta_log_counts" in TARGET_REDUCTIONS
+     assert "delta_profile_window_sum" in TARGET_REDUCTIONS
+-    assert len(TARGET_REDUCTIONS) == 7
++    assert len(TARGET_REDUCTIONS) == 8
+ 
+ 
+ def test_n_nucleotides_constant() -> None:
+@@ -564,7 +567,9 @@ def test_taylor_ism_default_output_matches_ism_shape_and_format() -> None:
+     # Ref channel at each position must equal -mean_j raw_delta_j (both funcs).
+     for pos in range(4):
+         ref = int(inputs[0, :N_NUCLEOTIDES, pos].argmax().item())
+-        assert taylor[0, ref, pos].item() == pytest.approx(ism[0, ref, pos].item(), abs=1e-6)
++        assert taylor[0, ref, pos].item() == pytest.approx(
++            ism[0, ref, pos].item(), abs=1e-6
++        )
+ 
+ 
+ def test_mean_center_attributions() -> None:
+@@ -604,6 +609,87 @@ def test_attribution_target_delta_reductions_in_target_reductions() -> None:
+     assert {"delta_log_counts", "delta_profile_window_sum"}.issubset(TARGET_REDUCTIONS)
+ 
+ 
++def test_attribution_target_one_vs_rest_log_counts() -> None:
++    class ThreeConditionModel(torch.nn.Module):
++        def forward(self, x: torch.Tensor) -> SimpleNamespace:
++            log_counts = x[:, :3, :].sum(dim=-1)
++            return SimpleNamespace(logits=x[:, :3, :], log_counts=log_counts)
++
++    target = AttributionTarget(
++        model=ThreeConditionModel(),
++        reduction="one_vs_rest_log_counts",
++        channels=0,
++    )
++    x = torch.zeros(2, 4, 5)
++    x[:, 0, :] = 6.0 / 5.0
++    x[:, 1, :] = 2.0 / 5.0
++    x[:, 2, :] = 4.0 / 5.0
++    x.requires_grad_()
++
++    result = target(x)
++    torch.testing.assert_close(result, torch.full((2,), 3.0))
++    result.sum().backward()
++    assert x.grad is not None
++    assert torch.all(x.grad[:, :3, :] != 0)
++
++
++def test_attribution_target_prefers_exposed_one_vs_rest_output() -> None:
++    class ExposedContrastModel(torch.nn.Module):
++        def forward(self, x: torch.Tensor) -> SimpleNamespace:
++            log_counts = x[:, :3, :].sum(dim=-1)
++            exposed = 7.0 * log_counts
++            return SimpleNamespace(
++                logits=x[:, :3, :],
++                log_counts=log_counts,
++                one_vs_rest_log_counts=exposed,
++            )
++
++    target = AttributionTarget(
++        model=ExposedContrastModel(),
++        reduction="one_vs_rest_log_counts",
++        channels=1,
++    )
++    x = torch.arange(60, dtype=torch.float32).reshape(1, 4, 15)
++
++    observed = target(x)
++
++    torch.testing.assert_close(observed, 7.0 * x[:, 1, :].sum(dim=-1))
++
++
++def test_attribution_target_rejects_malformed_exposed_one_vs_rest_output() -> None:
++    class MalformedContrastModel(torch.nn.Module):
++        def forward(self, x: torch.Tensor) -> SimpleNamespace:
++            log_counts = x[:, :3, :].sum(dim=-1)
++            return SimpleNamespace(
++                logits=x[:, :3, :],
++                log_counts=log_counts,
++                one_vs_rest_log_counts=log_counts[:, :2],
++            )
++
++    target = AttributionTarget(
++        model=MalformedContrastModel(),
++        reduction="one_vs_rest_log_counts",
++        channels=0,
++    )
++    with pytest.raises(ValueError, match="must match log_counts shape"):
++        target(torch.zeros(1, 4, 5))
++
++
++def test_attribution_target_one_vs_rest_requires_multiple_outputs() -> None:
++    class OneConditionModel(torch.nn.Module):
++        def forward(self, x: torch.Tensor) -> SimpleNamespace:
++            log_counts = x[:, :1, :].sum(dim=-1)
++            return SimpleNamespace(logits=x[:, :1, :], log_counts=log_counts)
++
++    target = AttributionTarget(
++        model=OneConditionModel(),
++        reduction="one_vs_rest_log_counts",
++        channels=0,
++    )
++    with pytest.raises(ValueError, match="at least two"):
++        target(torch.zeros(1, 4, 5))
++
++
+ def test_attribution_target_delta_requires_tuple_channels() -> None:
+     """Arity guard: delta reduction with ``channels: int`` must raise."""
+     model = _MultiConditionModel()
+@@ -621,9 +707,7 @@ def test_attribution_target_single_rejects_tuple_channels() -> None:
+ def test_attribution_target_delta_same_idx_raises() -> None:
+     model = _MultiConditionModel()
+     with pytest.raises(ValueError, match="must differ"):
+-        AttributionTarget(
+-            model=model, reduction="delta_log_counts", channels=(1, 1)
+-        )
++        AttributionTarget(model=model, reduction="delta_log_counts", channels=(1, 1))
+ 
+ 
+ def test_attribution_target_delta_log_counts() -> None:
+@@ -766,8 +850,8 @@ def test_attribution_target_delta_sign_flips_under_channel_swap() -> None:
+     """
+     model = _MultiConditionModel()
+     x = torch.zeros(1, 4, 5)
+-    x[:, 0, :2] = 1.0   # ch0 sum = 2
+-    x[:, 1, :] = 1.0    # ch1 sum = 5
++    x[:, 0, :2] = 1.0  # ch0 sum = 2
++    x[:, 1, :] = 1.0  # ch1 sum = 5
+     forward = AttributionTarget(
+         model=model, reduction="delta_log_counts", channels=(0, 1)
+     )(x)
+@@ -818,10 +902,11 @@ def test_attribution_target_single_channel_model_log_counts() -> None:
+     the single scalar head (special-case branch in ``forward``). Regression
+     guard for TPCAV, which builds targets off single-task BPNet outputs.
+     """
++
+     class _SingleTaskModel(torch.nn.Module):
+         def forward(self, x: torch.Tensor) -> SimpleNamespace:
+-            logits = x[:, :1, :]                      # (B, 1, L)
+-            log_counts = logits.sum(dim=-1)           # (B, 1)
++            logits = x[:, :1, :]  # (B, 1, L)
++            log_counts = logits.sum(dim=-1)  # (B, 1)
+             return SimpleNamespace(logits=logits, log_counts=log_counts)
+ 
+     model = _SingleTaskModel()
+diff --git a/tests/test_dalmatian.py b/tests/test_dalmatian.py
+index 346c7a4..8f6efcc 100644
+--- a/tests/test_dalmatian.py
++++ b/tests/test_dalmatian.py
+@@ -40,6 +40,7 @@ def test_dalmatian_output_detach():
+         bias_log_counts=torch.randn(2, 1, requires_grad=True),
+         signal_logits=torch.randn(2, 1, 100, requires_grad=True),
+         signal_log_counts=torch.randn(2, 1, requires_grad=True),
++        one_vs_rest_log_counts=torch.randn(2, 1, requires_grad=True),
+         regularization_loss=torch.randn(2, requires_grad=True),
+     )
+     det = out.detach()
+@@ -50,6 +51,8 @@ def test_dalmatian_output_detach():
+     assert not det.bias_log_counts.requires_grad
+     assert not det.signal_logits.requires_grad
+     assert not det.signal_log_counts.requires_grad
++    assert det.one_vs_rest_log_counts is not None
++    assert not det.one_vs_rest_log_counts.requires_grad
+     assert det.regularization_loss is not None
+     assert not det.regularization_loss.requires_grad
+ 
+diff --git a/tests/test_model_ensemble_fold_resolution.py b/tests/test_model_ensemble_fold_resolution.py
+index 70205fa..e156f61 100644
+--- a/tests/test_model_ensemble_fold_resolution.py
++++ b/tests/test_model_ensemble_fold_resolution.py
+@@ -1,3 +1,4 @@
++import os
+ from unittest.mock import MagicMock, patch
+ 
+ import pytest
+@@ -135,7 +136,12 @@ def test_model_ensemble_prefers_fold_specific_hparams(tmp_path):
+         hparams_dir = tmp_path / f"fold_{i}" / "lightning_logs" / "version_0"
+         hparams_dir.mkdir(parents=True)
+         # Minimal hparams.yaml with a marker we can read back
+-        (hparams_dir / "hparams.yaml").write_text(f"fold_marker: {i}\n")
++        hparams_path = hparams_dir / "hparams.yaml"
++        hparams_path.write_text(f"fold_marker: {i}\n")
++        # NFS can assign identical mtimes to files created in a tight loop.
++        # Give the fixture an explicit ordering instead of relying on timing.
++        timestamp_ns = 1_700_000_000_000_000_000 + i * 1_000_000_000
++        os.utime(hparams_path, ns=(timestamp_ns, timestamp_ns))
+ 
+     # Newest-mtime file at the root would be fold_2's (created last above).
+     # If ModelEnsemble collapses to fold=1, it should still prefer fold_1's.
+diff --git a/tests/test_output_coverage.py b/tests/test_output_coverage.py
+index f05b5c7..11f8b00 100644
+--- a/tests/test_output_coverage.py
++++ b/tests/test_output_coverage.py
+@@ -135,11 +135,13 @@ class TestAggregateModels:
+             ProfileCountOutput(
+                 logits=torch.tensor([[[1.0, 3.0]]]),
+                 log_counts=torch.tensor([[2.0]]),
++                one_vs_rest_log_counts=torch.tensor([[4.0]]),
+                 regularization_loss=torch.tensor([0.1]),
+             ),
+             ProfileCountOutput(
+                 logits=torch.tensor([[[3.0, 5.0]]]),
+                 log_counts=torch.tensor([[6.0]]),
++                one_vs_rest_log_counts=torch.tensor([[8.0]]),
+                 regularization_loss=torch.tensor([0.3]),
+             ),
+         ]
+@@ -149,6 +151,11 @@ class TestAggregateModels:
+         assert isinstance(result, ProfileCountOutput)
+         torch.testing.assert_close(result.logits, torch.tensor([[[2.0, 4.0]]]))
+         torch.testing.assert_close(result.log_counts, torch.tensor([[4.0]]))
++        assert result.one_vs_rest_log_counts is not None
++        torch.testing.assert_close(
++            result.one_vs_rest_log_counts,
++            torch.tensor([[6.0]]),
++        )
+         assert result.regularization_loss is None
+ 
+     def test_invalid_method_raises(self):
+@@ -408,15 +415,19 @@ class TestDetach:
+     def test_profile_count_output_detach(self):
+         logits = torch.randn(2, 1, 10, requires_grad=True)
+         log_counts = torch.randn(2, 1, requires_grad=True)
++        one_vs_rest = torch.randn(2, 1, requires_grad=True)
+         regularization = torch.randn(2, requires_grad=True)
+         out = ProfileCountOutput(
+             logits=logits,
+             log_counts=log_counts,
++            one_vs_rest_log_counts=one_vs_rest,
+             regularization_loss=regularization,
+         )
+         detached = out.detach()
+         assert not detached.logits.requires_grad
+         assert not detached.log_counts.requires_grad
++        assert detached.one_vs_rest_log_counts is not None
++        assert not detached.one_vs_rest_log_counts.requires_grad
+         assert detached.regularization_loss is not None
+         assert not detached.regularization_loss.requires_grad
+         assert isinstance(detached, ProfileCountOutput)
+diff --git a/tests/test_train_chrombpnet_multitask.py b/tests/test_train_chrombpnet_multitask.py
+index 324f1d9..97a7006 100644
+--- a/tests/test_train_chrombpnet_multitask.py
++++ b/tests/test_train_chrombpnet_multitask.py
+@@ -34,10 +34,11 @@ from tools.train_chrombpnet_multitask import (  # noqa: E402
+     _resolve_multinomial_objective,
+     _sanitize_channel_name,
+     _validate_dynamic_cosine_args,
++    _validate_one_vs_rest_args,
++    _validate_softmax_kl_args,
+     get_args,
+ )
+ 
+-
+ # ---------------------------------------------------------------------------
+ # _load_targets_json -- the JSON spec loader
+ # ---------------------------------------------------------------------------
+@@ -47,10 +48,14 @@ def test_load_targets_json_sanitises_and_sorts(tmp_path: Path):
+     """Spec keys sort + whitespace is replaced by underscores; peak paths
+     follow the same order as the (sorted) target keys."""
+     spec_path = tmp_path / "targets.json"
+-    spec_path.write_text(json.dumps({
+-        "task two": {"bigwig": "two.bw", "peaks": "two.bed"},
+-        "task one": {"bigwig": "one.bw", "peaks": "one.bed"},
+-    }))
++    spec_path.write_text(
++        json.dumps(
++            {
++                "task two": {"bigwig": "two.bw", "peaks": "two.bed"},
++                "task one": {"bigwig": "one.bw", "peaks": "one.bed"},
++            }
++        )
++    )
+ 
+     targets, peaks = _load_targets_json(spec_path)
+ 
+@@ -88,20 +93,28 @@ def test_load_targets_json_rejects_duplicate_sanitised_names(tmp_path: Path):
+     ``"task one"`` and ``"task_one"``) raise rather than silently
+     overwriting each other."""
+     spec_path = tmp_path / "targets.json"
+-    spec_path.write_text(json.dumps({
+-        "task one": {"bigwig": "a.bw"},
+-        "task_one": {"bigwig": "b.bw"},
+-    }))
++    spec_path.write_text(
++        json.dumps(
++            {
++                "task one": {"bigwig": "a.bw"},
++                "task_one": {"bigwig": "b.bw"},
++            }
++        )
++    )
+     with pytest.raises(ValueError, match="Duplicate sanitised channel name"):
+         _load_targets_json(spec_path)
+ 
+ 
+ def test_load_targets_json_rejects_entry_without_bigwig(tmp_path: Path):
+     spec_path = tmp_path / "targets.json"
+-    spec_path.write_text(json.dumps({
+-        "a": {"bigwig": "a.bw"},
+-        "b": {"peaks": "b.bed"},  # missing 'bigwig' key
+-    }))
++    spec_path.write_text(
++        json.dumps(
++            {
++                "a": {"bigwig": "a.bw"},
++                "b": {"peaks": "b.bed"},  # missing 'bigwig' key
++            }
++        )
++    )
+     with pytest.raises(ValueError, match="'bigwig' key"):
+         _load_targets_json(spec_path)
+ 
+@@ -165,6 +178,10 @@ def test_dynamic_cosine_selects_loss_and_serializable_args():
+         alpha="adaptive",
+         beta=1.0,
+         cosine_weight=0.0,
++        one_vs_rest_differential=False,
++        differential_weight=0.0,
++        differential_huber_delta=1.0,
++        num_tasks=7,
+         dynamic_cosine_scale=4.5,
+         count_anchor_weight=0.0,
+     )
+@@ -177,6 +194,8 @@ def test_dynamic_cosine_selects_loss_and_serializable_args():
+             "dynamic_cosine_scale": 4.5,
+             "count_anchor_weight": 0.0,
+         },
++        "cerberus.models.bpnet.BPNetMetricCollection",
++        {},
+         "MultitaskChromBPNet_DynamicCosine",
+     )
+ 
+@@ -198,6 +217,14 @@ def test_dynamic_cosine_selects_loss_and_serializable_args():
+             {"dynamic_cosine_scale": 1.0, "cosine_weight": 300.0},
+             "mutually exclusive",
+         ),
++        (
++            {"dynamic_cosine_scale": 1.0, "one_vs_rest_differential": True},
++            "mutually exclusive",
++        ),
++        (
++            {"dynamic_cosine_scale": 1.0, "softmax_kl_weight": 0.1},
++            "mutually exclusive",
++        ),
+     ],
+ )
+ def test_dynamic_cosine_cli_validation(
+@@ -206,6 +233,8 @@ def test_dynamic_cosine_cli_validation(
+     values: dict[str, object] = {
+         "dynamic_cosine_scale": 0.0,
+         "count_anchor_weight": 1.0,
++        "one_vs_rest_differential": False,
++        "softmax_kl_weight": 0.0,
+         "loss": "multinomial-mse",
+         "cosine_weight": 0.0,
+     }
+@@ -215,6 +244,226 @@ def test_dynamic_cosine_cli_validation(
+         _validate_dynamic_cosine_args(argparse.Namespace(**values))
+ 
+ 
++def test_one_vs_rest_cli_defaults_and_overrides(monkeypatch):
++    required = [
++        "train_chrombpnet_multitask.py",
++        "--targets-json",
++        "targets.json",
++        "--pretrained-bias",
++        "bias.pt",
++        "--output-dir",
++        "output",
++    ]
++    monkeypatch.setattr(sys, "argv", required)
++    args = get_args()
++    assert args.one_vs_rest_differential is False
++    assert args.differential_weight == 0.0
++    assert args.differential_huber_delta == 1.0
++
++    monkeypatch.setattr(
++        sys,
++        "argv",
++        [
++            *required,
++            "--one-vs-rest-differential",
++            "--differential-weight",
++            "0.3",
++            "--differential-huber-delta",
++            "0.75",
++        ],
++    )
++    args = get_args()
++    assert args.one_vs_rest_differential is True
++    assert args.differential_weight == pytest.approx(0.3)
++    assert args.differential_huber_delta == pytest.approx(0.75)
++    _validate_one_vs_rest_args(args)
++
++
++def test_one_vs_rest_selects_loss_metrics_and_serializable_args():
++    observed = _resolve_multinomial_objective(
++        alpha="adaptive",
++        beta=1.0,
++        cosine_weight=0.0,
++        one_vs_rest_differential=True,
++        differential_weight=0.1,
++        differential_huber_delta=1.0,
++        num_tasks=7,
++    )
++
++    assert observed == (
++        "cerberus.models.bpnet.MultitaskBPNetOneVsRestLoss",
++        {
++            "alpha": "adaptive",
++            "beta": 1.0,
++            "num_tasks": 7,
++            "differential_weight": 0.1,
++            "huber_delta": 1.0,
++        },
++        "cerberus.models.bpnet.OneVsRestBPNetMetricCollection",
++        {"num_tasks": 7},
++        "MultitaskChromBPNet_OneVsRest",
++    )
++
++
++def test_disabled_one_vs_rest_preserves_standard_objective_config():
++    observed = _resolve_multinomial_objective(
++        alpha="adaptive",
++        beta=1.0,
++        cosine_weight=0.0,
++        one_vs_rest_differential=False,
++        differential_weight=0.0,
++        differential_huber_delta=1.0,
++        num_tasks=7,
++    )
++
++    assert observed == (
++        "cerberus.models.bpnet.MultitaskBPNetLoss",
++        {"alpha": "adaptive", "beta": 1.0},
++        "cerberus.models.bpnet.BPNetMetricCollection",
++        {},
++        "MultitaskChromBPNet",
++    )
++
++
++@pytest.mark.parametrize(
++    ("updates", "message"),
++    [
++        ({"differential_weight": -0.1}, "non-negative"),
++        ({"differential_huber_delta": 0.0}, "must be positive"),
++        (
++            {"one_vs_rest_differential": False, "differential_weight": 0.1},
++            "requires --one-vs-rest-differential",
++        ),
++        (
++            {"one_vs_rest_differential": True, "loss": "bpaitac-pnll"},
++            "only with --loss multinomial-mse",
++        ),
++        (
++            {"one_vs_rest_differential": True, "cosine_weight": 1.0},
++            "mutually exclusive",
++        ),
++        (
++            {"one_vs_rest_differential": True, "softmax_kl_weight": 0.1},
++            "mutually exclusive",
++        ),
++    ],
++)
++def test_one_vs_rest_cli_validation(updates: dict[str, object], message: str) -> None:
++    values: dict[str, object] = {
++        "differential_weight": 0.0,
++        "differential_huber_delta": 1.0,
++        "one_vs_rest_differential": False,
++        "softmax_kl_weight": 0.0,
++        "loss": "multinomial-mse",
++        "cosine_weight": 0.0,
++    }
++    values.update(updates)
++
++    with pytest.raises(ValueError, match=message):
++        _validate_one_vs_rest_args(argparse.Namespace(**values))
++
++
++def test_softmax_kl_cli_defaults_and_overrides(monkeypatch):
++    required = [
++        "train_chrombpnet_multitask.py",
++        "--targets-json",
++        "targets.json",
++        "--pretrained-bias",
++        "bias.pt",
++        "--output-dir",
++        "output",
++    ]
++    monkeypatch.setattr(sys, "argv", required)
++    args = get_args()
++    assert args.softmax_kl_weight == 0.0
++    assert args.softmax_temperature == 1.0
++
++    monkeypatch.setattr(
++        sys,
++        "argv",
++        [
++            *required,
++            "--softmax-kl-weight",
++            "0.3",
++            "--softmax-temperature",
++            "0.5",
++        ],
++    )
++    args = get_args()
++    assert args.softmax_kl_weight == pytest.approx(0.3)
++    assert args.softmax_temperature == pytest.approx(0.5)
++    _validate_softmax_kl_args(args)
++
++
++def test_softmax_kl_selects_loss_and_serializable_args():
++    observed = _resolve_multinomial_objective(
++        alpha="adaptive",
++        beta=1.0,
++        cosine_weight=0.0,
++        one_vs_rest_differential=False,
++        differential_weight=0.0,
++        differential_huber_delta=1.0,
++        num_tasks=7,
++        softmax_kl_weight=0.3,
++        softmax_temperature=0.5,
++    )
++
++    assert observed == (
++        "cerberus.models.bpnet.MultitaskBPNetSoftmaxKLLoss",
++        {
++            "alpha": "adaptive",
++            "beta": 1.0,
++            "classification_weight": 0.3,
++            "temperature": 0.5,
++        },
++        "cerberus.models.bpnet.BPNetMetricCollection",
++        {},
++        "MultitaskChromBPNet_SoftmaxKL",
++    )
++
++
++@pytest.mark.parametrize(
++    ("updates", "message"),
++    [
++        ({"softmax_kl_weight": -0.1}, "non-negative"),
++        ({"softmax_temperature": 0.0}, "must be positive"),
++        (
++            {"softmax_kl_weight": 0.0, "softmax_temperature": 2.0},
++            "requires --softmax-kl-weight",
++        ),
++        (
++            {"softmax_kl_weight": 0.1, "loss": "bpaitac-pnll"},
++            "only with --loss multinomial-mse",
++        ),
++        (
++            {"softmax_kl_weight": 0.1, "cosine_weight": 1.0},
++            "mutually exclusive",
++        ),
++        (
++            {"softmax_kl_weight": 0.1, "dynamic_cosine_scale": 1.0},
++            "mutually exclusive",
++        ),
++        (
++            {"softmax_kl_weight": 0.1, "one_vs_rest_differential": True},
++            "mutually exclusive",
++        ),
++    ],
++)
++def test_softmax_kl_cli_validation(updates: dict[str, object], message: str) -> None:
++    values: dict[str, object] = {
++        "softmax_kl_weight": 0.0,
++        "softmax_temperature": 1.0,
++        "dynamic_cosine_scale": 0.0,
++        "one_vs_rest_differential": False,
++        "loss": "multinomial-mse",
++        "cosine_weight": 0.0,
++    }
++    values.update(updates)
++
++    with pytest.raises(ValueError, match=message):
++        _validate_softmax_kl_args(argparse.Namespace(**values))
++
++
+ def test_accessibility_count_mode_cli_default_and_override(monkeypatch):
+     required = [
+         "train_chrombpnet_multitask.py",
+diff --git a/tools/train_chrombpnet_multitask.py b/tools/train_chrombpnet_multitask.py
+index 0389ade..3230987 100644
+--- a/tools/train_chrombpnet_multitask.py
++++ b/tools/train_chrombpnet_multitask.py
+@@ -43,6 +43,13 @@ from typing import TextIO
+ 
+ import torch
+ 
++# Sibling-tool import: works as a script (sys.path[0] == tools/) and from
++# pytest after the test shim adds tools/ to sys.path.
++from _pseudocount_cli import (  # noqa: E402  -- intentional after std imports
++    add_pseudocount_cli_args,
++    resolve_count_pseudocount_from_args,
++)
++
+ import cerberus
+ from cerberus.config import (
+     DataConfig,
+@@ -58,13 +65,6 @@ from cerberus.pretrained import extract_prefix
+ from cerberus.train import train_multi, train_single
+ from cerberus.utils import get_precision_kwargs
+ 
+-# Sibling-tool import: works as a script (sys.path[0] == tools/) and from
+-# pytest after the test shim adds tools/ to sys.path.
+-from _pseudocount_cli import (  # noqa: E402  -- intentional after std imports
+-    add_pseudocount_cli_args,
+-    resolve_count_pseudocount_from_args,
+-)
+-
+ logger = logging.getLogger(__name__)
+ 
+ 
+@@ -79,6 +79,36 @@ def _parse_alpha(value: str) -> float | str:
+         ) from exc
+ 
+ 
++def _validate_one_vs_rest_args(args: argparse.Namespace) -> None:
++    """Validate Method-1 CLI options before constructing training state."""
++
++    if args.differential_weight < 0:
++        raise ValueError("--differential-weight must be non-negative")
++    if args.differential_huber_delta <= 0:
++        raise ValueError("--differential-huber-delta must be positive")
++    if args.one_vs_rest_differential:
++        if args.loss != "multinomial-mse":
++            raise ValueError(
++                "--one-vs-rest-differential is supported only with "
++                "--loss multinomial-mse"
++            )
++        if args.cosine_weight != 0:
++            raise ValueError(
++                "--one-vs-rest-differential and --cosine-weight are mutually exclusive"
++            )
++        if args.softmax_kl_weight != 0:
++            raise ValueError(
++                "--one-vs-rest-differential and --softmax-kl-weight are "
++                "mutually exclusive"
++            )
++    elif args.differential_weight != 0:
++        raise ValueError("--differential-weight requires --one-vs-rest-differential")
++    elif args.differential_huber_delta != 1.0:
++        raise ValueError(
++            "--differential-huber-delta requires --one-vs-rest-differential"
++        )
++
++
+ def _validate_dynamic_cosine_args(args: argparse.Namespace) -> None:
+     """Validate count-error-weighted cosine objective options."""
+ 
+@@ -100,6 +130,44 @@ def _validate_dynamic_cosine_args(args: argparse.Namespace) -> None:
+         raise ValueError(
+             "--dynamic-cosine-scale and --cosine-weight are mutually exclusive"
+         )
++    if args.one_vs_rest_differential:
++        raise ValueError(
++            "--dynamic-cosine-scale and --one-vs-rest-differential are "
++            "mutually exclusive"
++        )
++    if args.softmax_kl_weight != 0:
++        raise ValueError(
++            "--dynamic-cosine-scale and --softmax-kl-weight are mutually exclusive"
++        )
++
++
++def _validate_softmax_kl_args(args: argparse.Namespace) -> None:
++    """Validate compositional softmax-KL objective options."""
++
++    if args.softmax_kl_weight < 0:
++        raise ValueError("--softmax-kl-weight must be non-negative")
++    if args.softmax_temperature <= 0:
++        raise ValueError("--softmax-temperature must be positive")
++    if args.softmax_kl_weight == 0:
++        if args.softmax_temperature != 1.0:
++            raise ValueError("--softmax-temperature requires --softmax-kl-weight > 0")
++        return
++    if args.loss != "multinomial-mse":
++        raise ValueError(
++            "--softmax-kl-weight is supported only with --loss multinomial-mse"
++        )
++    if args.cosine_weight != 0:
++        raise ValueError(
++            "--softmax-kl-weight and --cosine-weight are mutually exclusive"
++        )
++    if args.dynamic_cosine_scale != 0:
++        raise ValueError(
++            "--softmax-kl-weight and --dynamic-cosine-scale are mutually exclusive"
++        )
++    if args.one_vs_rest_differential:
++        raise ValueError(
++            "--softmax-kl-weight and --one-vs-rest-differential are mutually exclusive"
++        )
+ 
+ 
+ def _resolve_multinomial_objective(
+@@ -107,11 +175,46 @@ def _resolve_multinomial_objective(
+     alpha: float | str,
+     beta: float,
+     cosine_weight: float,
++    one_vs_rest_differential: bool,
++    differential_weight: float,
++    differential_huber_delta: float,
++    num_tasks: int,
+     dynamic_cosine_scale: float = 0.0,
+     count_anchor_weight: float = 1.0,
+-) -> tuple[str, dict[str, float | str], str]:
+-    """Return loss class, arguments, and model name for multinomial training."""
+-
++    softmax_kl_weight: float = 0.0,
++    softmax_temperature: float = 1.0,
++) -> tuple[str, dict[str, float | int | str], str, dict[str, int], str]:
++    """Return loss, metrics, and model metadata for multinomial training."""
++
++    metrics_cls = "cerberus.models.bpnet.BPNetMetricCollection"
++    metrics_args: dict[str, int] = {}
++    if softmax_kl_weight > 0:
++        return (
++            "cerberus.models.bpnet.MultitaskBPNetSoftmaxKLLoss",
++            {
++                "alpha": alpha,
++                "beta": beta,
++                "classification_weight": softmax_kl_weight,
++                "temperature": softmax_temperature,
++            },
++            metrics_cls,
++            metrics_args,
++            "MultitaskChromBPNet_SoftmaxKL",
++        )
++    if one_vs_rest_differential:
++        return (
++            "cerberus.models.bpnet.MultitaskBPNetOneVsRestLoss",
++            {
++                "alpha": alpha,
++                "beta": beta,
++                "num_tasks": num_tasks,
++                "differential_weight": differential_weight,
++                "huber_delta": differential_huber_delta,
++            },
++            "cerberus.models.bpnet.OneVsRestBPNetMetricCollection",
++            {"num_tasks": num_tasks},
++            "MultitaskChromBPNet_OneVsRest",
++        )
+     if dynamic_cosine_scale > 0:
+         return (
+             "cerberus.models.bpnet.MultitaskBPNetDynamicCosineLoss",
+@@ -121,12 +224,16 @@ def _resolve_multinomial_objective(
+                 "dynamic_cosine_scale": dynamic_cosine_scale,
+                 "count_anchor_weight": count_anchor_weight,
+             },
++            metrics_cls,
++            metrics_args,
+             "MultitaskChromBPNet_DynamicCosine",
+         )
+     if cosine_weight == 0:
+         return (
+             "cerberus.models.bpnet.MultitaskBPNetLoss",
+             {"alpha": alpha, "beta": beta},
++            metrics_cls,
++            metrics_args,
+             "MultitaskChromBPNet",
+         )
+     return (
+@@ -136,6 +243,8 @@ def _resolve_multinomial_objective(
+             "beta": beta,
+             "cosine_weight": cosine_weight,
+         },
++        metrics_cls,
++        metrics_args,
+         "MultitaskChromBPNet_Cosine",
+     )
+ 
+@@ -258,11 +367,15 @@ def get_args() -> argparse.Namespace:
+ 
+     # --- Input data ---
+     parser.add_argument(
+-        "--targets-json", type=str, required=True,
++        "--targets-json",
++        type=str,
++        required=True,
+         help='JSON mapping task names to {"bigwig": ..., "peaks": ...} entries.',
+     )
+     parser.add_argument(
+-        "--peaks", type=str, default=None,
++        "--peaks",
++        type=str,
++        default=None,
+         help="Merged peak BED/narrowPeak for stage-2 sampling. If omitted, "
+         "per-task peaks from --targets-json are concatenated.",
+     )
+@@ -338,31 +451,42 @@ def get_args() -> argparse.Namespace:
+ 
+     # --- Pretrained bias / accessibility branches ---
+     parser.add_argument(
+-        "--pretrained-bias", type=str, required=True,
++        "--pretrained-bias",
++        type=str,
++        required=True,
+         help="Path to the stage-1 single-channel ChromBPNet bias BPNet checkpoint "
+         "(e.g. produced by tools/train_chrombpnet_bias.py).",
+     )
+     parser.add_argument(
+-        "--pretrained-bias-source", type=str, default=None,
++        "--pretrained-bias-source",
++        type=str,
++        default=None,
+         help="Optional prefix to extract from the bias checkpoint "
+         "(e.g. 'bias_model' when loading from a full ChromBPNet checkpoint).",
+     )
+     parser.add_argument(
+-        "--pretrained-accessibility", type=str, default=None,
++        "--pretrained-accessibility",
++        type=str,
++        default=None,
+         help="Optional checkpoint to warm-start the multi-task accessibility branch.",
+     )
+     parser.add_argument(
+-        "--pretrained-accessibility-source", type=str, default=None,
++        "--pretrained-accessibility-source",
++        type=str,
++        default=None,
+         help="Optional prefix to extract from the accessibility checkpoint.",
+     )
+     parser.add_argument(
+-        "--no-freeze-bias", action="store_true",
++        "--no-freeze-bias",
++        action="store_true",
+         help="Allow the loaded shared bias branch to keep training. Default behaviour "
+         "adds FreezeSpec(pattern='bias_model', eval_mode=True) to ModelConfig.freeze "
+         "so the bias broadcast contributes a fixed Tn5-bias baseline.",
+     )
+     parser.add_argument(
+-        "--bias-logcount-offset", type=float, default=0.0,
++        "--bias-logcount-offset",
++        type=float,
++        default=0.0,
+         help="Initial scalar offset applied to the bias log-count head before "
+         "logaddexp combination. Use estimate_bias_logcount_offset() to calibrate "
+         "from data, or pass an explicit value.",
+@@ -526,6 +650,55 @@ def get_args() -> argparse.Namespace:
+             "the DeepPBMC-style P+scale*A*D objective."
+         ),
+     )
++    parser.add_argument(
++        "--one-vs-rest-differential",
++        action="store_true",
++        help=(
++            "Enable Method 1: fixed one-versus-rest log-count contrasts with "
++            "an auxiliary Huber loss. The absolute profile/count objective is "
++            "retained."
++        ),
++    )
++    parser.add_argument(
++        "--differential-weight",
++        type=float,
++        default=0.0,
++        help=(
++            "Method-1 Huber weight as a ratio to the resolved absolute count "
++            "coefficient alpha. The effective coefficient is alpha times this "
++            "value. Requires --one-vs-rest-differential."
++        ),
++    )
++    parser.add_argument(
++        "--differential-huber-delta",
++        type=float,
++        default=1.0,
++        help=(
++            "Huber transition point in OVR log-count units. Requires "
++            "--one-vs-rest-differential."
++        ),
++    )
++    parser.add_argument(
++        "--softmax-kl-weight",
++        type=float,
++        default=0.0,
++        help=(
++            "Weight on soft-target KL between observed and predicted condition "
++            "distributions, relative to the resolved count coefficient alpha. "
++            "Zero disables the objective. Only supported with --loss "
++            "multinomial-mse and mutually exclusive with cosine and OVR losses."
++        ),
++    )
++    parser.add_argument(
++        "--softmax-temperature",
++        type=float,
++        default=1.0,
++        help=(
++            "Positive temperature shared by target and predicted task softmaxes "
++            "under --softmax-kl-weight. The KL term is multiplied by temperature "
++            "squared to approximately preserve its gradient scale."
++        ),
++    )
+ 
+     # --- Optimisation ---
+     parser.add_argument("--learning-rate", type=float, default=1e-3)
+@@ -547,12 +720,16 @@ def get_args() -> argparse.Namespace:
+ 
+     # --- Hardware ---
+     parser.add_argument(
+-        "--accelerator", type=str, default="auto",
++        "--accelerator",
++        type=str,
++        default="auto",
+         choices=["auto", "gpu", "cpu", "mps"],
+     )
+     parser.add_argument("--devices", type=str, default="auto")
+     parser.add_argument(
+-        "--precision", type=str, default="full",
++        "--precision",
++        type=str,
++        default="full",
+         choices=["bf16", "mps", "full"],
+         help="Default 'full' (fp32) for ChromBPNet: the bias-count "
+         "profile_and_counts path is sensitive to bf16 underflow.",
+@@ -565,13 +742,16 @@ def main() -> None:
+     cerberus.setup_logging()
+     logger.info("Starting multi-task ChromBPNet training tool...")
+     args = get_args()
++    _validate_one_vs_rest_args(args)
+     _validate_dynamic_cosine_args(args)
++    _validate_softmax_kl_args(args)
+ 
+     targets_dict, json_peak_paths = _load_targets_json(args.targets_json)
+     output_channels = list(targets_dict.keys())
+     logger.info(
+         "Multi-task ChromBPNet targets (%d): %s",
+-        len(output_channels), output_channels,
++        len(output_channels),
++        output_channels,
+     )
+ 
+     tmpdir_obj: tempfile.TemporaryDirectory[str] | None = None
+@@ -581,7 +761,9 @@ def main() -> None:
+         tmpdir_obj = tempfile.TemporaryDirectory()
+         peaks_path = _merge_peaks(json_peak_paths, tmpdir_obj.name)
+         logger.info(
+-            "Merged %d per-task peak files into %s", len(json_peak_paths), peaks_path,
++            "Merged %d per-task peak files into %s",
++            len(json_peak_paths),
++            peaks_path,
+         )
+     else:
+         raise SystemExit(
+@@ -753,16 +935,29 @@ def main() -> None:
+             )
+         else:
+             count_pseudocount_scaled = resolve_count_pseudocount_from_args(
+-                args, bin_size=output_bin_size, target_scale=target_scale,
++                args,
++                bin_size=output_bin_size,
++                target_scale=target_scale,
+             )
+-            loss_cls, loss_args, model_name = _resolve_multinomial_objective(
++            (
++                loss_cls,
++                loss_args,
++                metrics_cls,
++                metrics_args,
++                model_name,
++            ) = _resolve_multinomial_objective(
+                 alpha=args.alpha,
+                 beta=args.beta,
+                 cosine_weight=args.cosine_weight,
++                one_vs_rest_differential=args.one_vs_rest_differential,
++                differential_weight=args.differential_weight,
++                differential_huber_delta=args.differential_huber_delta,
++                num_tasks=len(output_channels),
+                 dynamic_cosine_scale=args.dynamic_cosine_scale,
+                 count_anchor_weight=args.count_anchor_weight,
++                softmax_kl_weight=args.softmax_kl_weight,
++                softmax_temperature=args.softmax_temperature,
+             )
+-            metrics_args = {}
+ 
+         model_args = {
+             "input_channels": ["A", "C", "G", "T"],
+@@ -772,6 +967,7 @@ def main() -> None:
+             "accessibility_count_mode": args.accessibility_count_mode,
+             "count_pseudocount": count_pseudocount_scaled,
+             "accessibility_l2": args.accessibility_l2,
++            "emit_one_vs_rest_log_counts": args.one_vs_rest_differential,
+             "accessibility_args": {
+                 "filters": args.filters,
+                 "n_dilated_layers": args.n_layers,
+diff --git a/tests/test_one_vs_rest_differential.py b/tests/test_one_vs_rest_differential.py
+new file mode 100755
+index 0000000..ce23ac2
+--- /dev/null
++++ b/tests/test_one_vs_rest_differential.py
+@@ -0,0 +1,422 @@
++"""Tests for fixed N-task one-versus-rest differential supervision."""
++
++from pathlib import Path
++from typing import Any
++from unittest.mock import MagicMock
++
++import pytest
++import torch
++import torch.nn.functional as F
++from pytorch_lightning.callbacks import ModelCheckpoint
++
++from cerberus.config import DataConfig, ModelConfig
++from cerberus.layers import FixedOneVsRestContrast
++from cerberus.models import (
++    MultitaskBPNet,
++    MultitaskBPNetLoss,
++    MultitaskBPNetOneVsRestLoss,
++    MultitaskChromBPNet,
++    OneVsRestBPNetMetricCollection,
++)
++from cerberus.module import instantiate_metrics_and_loss, instantiate_model
++from cerberus.output import ProfileCountOutput
++from cerberus.train import _save_model_pt
++
++
++def _targets_from_counts(counts: torch.Tensor, output_len: int = 5) -> torch.Tensor:
++    return counts.unsqueeze(-1).expand(-1, -1, output_len) / output_len
++
++
++def _output(log_counts: torch.Tensor, output_len: int = 5) -> ProfileCountOutput:
++    return ProfileCountOutput(
++        logits=torch.zeros(*log_counts.shape, output_len),
++        log_counts=log_counts,
++    )
++
++
++def test_fixed_ovr_matrix_for_seven_tasks_is_zero_sum_and_non_trainable():
++    layer = FixedOneVsRestContrast(7)
++
++    expected = torch.tensor([1.0, -1 / 6, -1 / 6, -1 / 6, -1 / 6, -1 / 6, -1 / 6])
++    torch.testing.assert_close(layer.matrix[0], expected)
++    torch.testing.assert_close(layer.matrix.sum(dim=1), torch.zeros(7))
++    assert list(layer.parameters()) == []
++    assert "matrix" in layer.state_dict()
++
++
++def test_fixed_ovr_matches_manual_calculation_and_ignores_common_offset():
++    layer = FixedOneVsRestContrast(7)
++    values = torch.arange(14, dtype=torch.float32).reshape(2, 7)
++    offset = torch.tensor([[12.0], [-3.0]])
++
++    observed = layer(values)
++    expected_first = values[:, 0] - values[:, 1:].mean(dim=1)
++
++    torch.testing.assert_close(observed[:, 0], expected_first)
++    torch.testing.assert_close(layer(values + offset), observed)
++
++
++def test_fixed_ovr_gradient_reaches_every_task_and_checkpoint_round_trips():
++    layer = FixedOneVsRestContrast(7)
++    values = torch.randn(2, 7, requires_grad=True)
++    layer(values)[:, 0].sum().backward()
++
++    assert values.grad is not None
++    assert torch.all(values.grad != 0)
++    restored = FixedOneVsRestContrast(7)
++    restored.load_state_dict(layer.state_dict())
++    torch.testing.assert_close(restored(values.detach()), layer(values.detach()))
++
++
++@pytest.mark.parametrize("num_tasks", [True, 1, 2.5])
++def test_fixed_ovr_rejects_invalid_task_count(num_tasks: object) -> None:
++    with pytest.raises(ValueError, match="integer of at least 2"):
++        FixedOneVsRestContrast(num_tasks)  # type: ignore[arg-type]
++
++
++def test_ovr_loss_zero_weight_is_exact_absolute_loss_including_regularization():
++    counts = torch.tensor([[1.0, 3.0, 8.0], [5.0, 2.0, 4.0]])
++    targets = _targets_from_counts(counts)
++    output = _output(torch.log(counts + 1.0))
++    output.regularization_loss = torch.full((2,), 0.25)
++    absolute = MultitaskBPNetLoss(alpha=2.0, beta=0.5, count_pseudocount=1.0)
++    method1 = MultitaskBPNetOneVsRestLoss(
++        alpha=2.0,
++        beta=0.5,
++        num_tasks=3,
++        differential_weight=0.0,
++        count_pseudocount=1.0,
++    )
++
++    torch.testing.assert_close(method1(output, targets), absolute(output, targets))
++
++
++def test_ovr_loss_matches_huber_and_relative_count_weight_formula():
++    counts = torch.tensor([[1.0, 3.0, 8.0], [5.0, 2.0, 4.0]])
++    targets = _targets_from_counts(counts)
++    target_logs = torch.log(counts + 1.0)
++    errors = torch.tensor([[0.2, -0.5, 1.5], [-1.2, 0.4, 0.1]])
++    output = _output(target_logs + errors)
++    output.regularization_loss = torch.full((2,), 0.25)
++    loss_fn = MultitaskBPNetOneVsRestLoss(
++        alpha=2.0,
++        beta=0.5,
++        num_tasks=3,
++        differential_weight=0.3,
++        huber_delta=1.0,
++        count_pseudocount=1.0,
++    )
++
++    components = loss_fn.loss_components(output, targets)
++    expected_differential = F.huber_loss(
++        loss_fn.contrast(output.log_counts),
++        loss_fn.contrast(target_logs),
++        delta=1.0,
++        reduction="mean",
++    )
++    expected_total = (
++        0.5 * components["profile_loss"]
++        + 2.0 * (components["count_loss"] + 0.3 * components["differential_loss"])
++        + 0.25
++    )
++
++    torch.testing.assert_close(components["differential_loss"], expected_differential)
++    torch.testing.assert_close(loss_fn(output, targets), expected_total)
++
++
++def test_ovr_loss_consumes_exposed_forward_contrasts_when_available():
++    counts = torch.tensor([[1.0, 3.0, 8.0], [5.0, 2.0, 4.0]])
++    targets = _targets_from_counts(counts)
++    target_logs = torch.log(counts + 1.0)
++    output = _output(target_logs + 2.0)
++    output.one_vs_rest_log_counts = torch.zeros_like(output.log_counts)
++    loss_fn = MultitaskBPNetOneVsRestLoss(
++        num_tasks=3,
++        differential_weight=1.0,
++    )
++
++    observed = loss_fn.loss_components(output, targets)["differential_loss"]
++    target_contrasts = loss_fn.contrast(target_logs)
++    expected = F.huber_loss(
++        output.one_vs_rest_log_counts,
++        target_contrasts,
++        delta=1.0,
++        reduction="mean",
++    )
++
++    torch.testing.assert_close(observed, expected)
++
++
++def test_ovr_loss_backpropagates_to_every_log_count_head():
++    counts = torch.tensor([[1.0, 3.0, 8.0], [5.0, 2.0, 4.0]])
++    targets = _targets_from_counts(counts)
++    log_counts = torch.zeros(2, 3, requires_grad=True)
++    output = _output(log_counts)
++    loss_fn = MultitaskBPNetOneVsRestLoss(
++        num_tasks=3,
++        differential_weight=1.0,
++    )
++
++    loss_fn.loss_components(output, targets)["differential_loss"].backward()
++
++    assert log_counts.grad is not None
++    assert torch.all(log_counts.grad != 0)
++
++
++@pytest.mark.parametrize(
++    ("kwargs", "message"),
++    [
++        ({"differential_weight": -0.1}, "non-negative"),
++        ({"huber_delta": 0.0}, "positive"),
++    ],
++)
++def test_ovr_loss_rejects_invalid_hyperparameters(
++    kwargs: dict[str, float], message: str
++) -> None:
++    with pytest.raises(ValueError, match=message):
++        MultitaskBPNetOneVsRestLoss(num_tasks=3, **kwargs)
++
++
++def test_ovr_metric_collection_reports_perfect_macro_metrics():
++    counts = torch.tensor(
++        [
++            [1.0, 4.0, 9.0],
++            [2.0, 8.0, 3.0],
++            [5.0, 2.0, 7.0],
++            [9.0, 6.0, 1.0],
++        ]
++    )
++    targets = _targets_from_counts(counts)
++    output = _output(torch.log(counts + 1.0))
++    metrics = OneVsRestBPNetMetricCollection(
++        num_tasks=3,
++        count_pseudocount=1.0,
++        log_counts_include_pseudocount=True,
++    )
++
++    metrics.update(output, targets)
++    values = metrics.compute()
++
++    torch.testing.assert_close(values["mse_ovr_log_counts"], torch.tensor(0.0))
++    torch.testing.assert_close(values["mae_ovr_log_counts"], torch.tensor(0.0))
++    torch.testing.assert_close(values["pearson_ovr_log_counts"], torch.tensor(1.0))
++
++
++def test_ovr_metrics_consume_exposed_forward_contrasts() -> None:
++    counts = torch.tensor(
++        [
++            [1.0, 4.0, 9.0],
++            [2.0, 8.0, 3.0],
++            [5.0, 2.0, 7.0],
++        ]
++    )
++    targets = _targets_from_counts(counts)
++    output = _output(torch.log(counts + 1.0))
++    output.one_vs_rest_log_counts = torch.zeros_like(output.log_counts)
++    metrics = OneVsRestBPNetMetricCollection(
++        num_tasks=3,
++        count_pseudocount=1.0,
++        log_counts_include_pseudocount=True,
++    )
++
++    metrics.update(output, targets)
++    observed = metrics.compute()["mse_ovr_log_counts"]
++    target_contrasts = FixedOneVsRestContrast(3)(torch.log(counts + 1.0))
++
++    torch.testing.assert_close(observed, target_contrasts.square().mean())
++
++
++def test_ovr_pearson_is_macro_average_across_tasks():
++    counts = torch.tensor(
++        [
++            [1.0, 4.0, 9.0],
++            [2.0, 8.0, 3.0],
++            [5.0, 2.0, 7.0],
++            [9.0, 6.0, 1.0],
++            [3.0, 10.0, 4.0],
++            [12.0, 1.0, 6.0],
++        ]
++    )
++    targets = _targets_from_counts(counts)
++    target_logs = torch.log(counts + 1.0)
++    errors = torch.tensor(
++        [
++            [0.0, 0.0, 0.0],
++            [0.0, 1.0, -1.0],
++            [0.0, -1.0, 1.0],
++            [0.0, 2.0, -2.0],
++            [0.0, -2.0, 2.0],
++            [0.0, 0.5, -0.5],
++        ]
++    )
++    predicted_logs = target_logs + errors
++    metrics = OneVsRestBPNetMetricCollection(
++        num_tasks=3,
++        count_pseudocount=1.0,
++        log_counts_include_pseudocount=True,
++    )
++
++    metrics.update(_output(predicted_logs), targets)
++
++    contrast = FixedOneVsRestContrast(3)
++    predicted_contrasts = contrast(predicted_logs)
++    target_contrasts = contrast(target_logs)
++    expected = torch.stack(
++        [
++            torch.corrcoef(
++                torch.stack([predicted_contrasts[:, task], target_contrasts[:, task]])
++            )[0, 1]
++            for task in range(3)
++        ]
++    ).mean()
++    flattened = torch.corrcoef(
++        torch.stack([predicted_contrasts.flatten(), target_contrasts.flatten()])
++    )[0, 1]
++    observed = metrics.compute()["pearson_ovr_log_counts"]
++
++    torch.testing.assert_close(observed, expected)
++    assert not torch.isclose(observed, flattened, atol=1e-2)
++
++
++def _small_bpnet_args(filters: int) -> dict[str, object]:
++    return {
++        "filters": filters,
++        "n_dilated_layers": 1,
++        "conv_kernel_size": 5,
++        "dil_kernel_size": 3,
++        "profile_kernel_size": 5,
++        "activation": "relu",
++        "weight_norm": False,
++        "residual_architecture": "residual_post-activation_conv",
++    }
++
++
++def test_multitask_bpnet_forward_output_is_opt_in_and_checkpointed() -> None:
++    kwargs: dict[str, Any] = {
++        "output_channels": ["a", "b", "c"],
++        "input_len": 64,
++        "output_len": 32,
++        **_small_bpnet_args(5),
++    }
++    ordinary = MultitaskBPNet(**kwargs)
++    method1 = MultitaskBPNet(**kwargs, emit_one_vs_rest_log_counts=True)
++    inputs = torch.randn(2, 4, 64)
++
++    ordinary_output = ordinary(inputs)
++    method1_output = method1(inputs)
++
++    assert ordinary_output.one_vs_rest_log_counts is None
++    assert "one_vs_rest_contrast.matrix" not in ordinary.state_dict()
++    assert method1_output.one_vs_rest_log_counts is not None
++    assert method1.one_vs_rest_contrast is not None
++    assert "one_vs_rest_contrast.matrix" in method1.state_dict()
++    torch.testing.assert_close(
++        method1_output.one_vs_rest_log_counts,
++        method1.one_vs_rest_contrast(method1_output.log_counts),
++    )
++
++
++def test_method1_config_and_model_pt_round_trip_preserve_forward_output(
++    tmp_path: Path,
++) -> None:
++    pseudocount = 7.5
++    config = ModelConfig(
++        name="method1_round_trip",
++        model_cls="cerberus.models.chrombpnet.MultitaskChromBPNet",
++        loss_cls="cerberus.models.bpnet.MultitaskBPNetOneVsRestLoss",
++        loss_args={
++            "alpha": 2.0,
++            "beta": 1.0,
++            "num_tasks": 3,
++            "differential_weight": 0.1,
++            "huber_delta": 1.0,
++        },
++        metrics_cls="cerberus.models.bpnet.OneVsRestBPNetMetricCollection",
++        metrics_args={"num_tasks": 3},
++        model_args={
++            "input_channels": ["A", "C", "G", "T"],
++            "output_channels": ["a", "b", "c"],
++            "bias_count_mode": "profile_only",
++            "count_pseudocount": pseudocount,
++            "emit_one_vs_rest_log_counts": True,
++            "accessibility_args": _small_bpnet_args(5),
++            "bias_args": _small_bpnet_args(4),
++        },
++        count_pseudocount=pseudocount,
++    )
++    restored_config = ModelConfig.model_validate_json(config.model_dump_json())
++    data_config = DataConfig.model_construct(
++        inputs={},
++        targets={},
++        input_len=64,
++        output_len=32,
++        max_jitter=0,
++        output_bin_size=1,
++        encoding="ACGT",
++        log_transform=False,
++        reverse_complement=False,
++        use_sequence=True,
++        target_scale=1.0,
++    )
++
++    model = instantiate_model(restored_config, data_config)
++    assert isinstance(model, MultitaskChromBPNet)
++    assert model.count_pseudocount == pseudocount
++    assert model.one_vs_rest_contrast is not None
++    assert "one_vs_rest_contrast.matrix" in model.state_dict()
++
++    metrics, criterion = instantiate_metrics_and_loss(restored_config)
++    assert isinstance(criterion, MultitaskBPNetOneVsRestLoss)
++    assert criterion.count_pseudocount == pseudocount
++    assert metrics["mse_ovr_log_counts"].count_pseudocount == pseudocount
++    assert metrics["mse_ovr_log_counts"].log_counts_include_pseudocount is True
++
++    inputs = torch.randn(2, 4, 64)
++    model.eval()
++    output = model(inputs)
++    assert output.one_vs_rest_log_counts is not None
++    torch.testing.assert_close(
++        output.one_vs_rest_log_counts,
++        model.one_vs_rest_contrast(output.log_counts),
++    )
++    detached = output.detach()
++    assert detached.one_vs_rest_log_counts is not None
++    assert detached.one_vs_rest_log_counts.requires_grad is False
++
++    checkpoint_path = tmp_path / "best.ckpt"
++    checkpoint_state = {
++        f"model.{key}": value.clone() for key, value in model.state_dict().items()
++    }
++    checkpoint_state["criterion.contrast.matrix"] = criterion.contrast.matrix.clone()
++    torch.save({"state_dict": checkpoint_state}, checkpoint_path)
++    checkpoint_callback = MagicMock(spec=ModelCheckpoint)
++    checkpoint_callback.best_model_path = str(checkpoint_path)
++    trainer = MagicMock()
++    trainer.checkpoint_callback = checkpoint_callback
++
++    _save_model_pt(trainer, tmp_path)
++
++    saved_state = torch.load(
++        tmp_path / "model.pt", map_location="cpu", weights_only=True
++    )
++    assert "one_vs_rest_contrast.matrix" in saved_state
++    assert "criterion.contrast.matrix" not in saved_state
++    fresh = instantiate_model(restored_config, data_config)
++    fresh.load_state_dict(saved_state, strict=True)
++    fresh.eval()
++    restored_output = fresh(inputs)
++    assert restored_output.one_vs_rest_log_counts is not None
++    torch.testing.assert_close(restored_output.log_counts, output.log_counts)
++    torch.testing.assert_close(
++        restored_output.one_vs_rest_log_counts,
++        output.one_vs_rest_log_counts,
++    )
++
++
++def test_ovr_classes_are_exported_from_public_packages():
++    from cerberus import FixedOneVsRestContrast as PublicContrast
++    from cerberus import models
++
++    assert PublicContrast is FixedOneVsRestContrast
++    assert models.MultitaskBPNetOneVsRestLoss is MultitaskBPNetOneVsRestLoss
++    assert models.OneVsRestBPNetMetricCollection is OneVsRestBPNetMetricCollection
+diff --git a/tests/test_softmax_kl.py b/tests/test_softmax_kl.py
+new file mode 100755
+index 0000000..16400f2
+--- /dev/null
++++ b/tests/test_softmax_kl.py
+@@ -0,0 +1,167 @@
++"""Tests for soft-target cross-condition classification supervision."""
++
++import pytest
++import torch
++import torch.nn.functional as F
++
++from cerberus.models import (
++    MultitaskBPNetLoss,
++    MultitaskBPNetSoftmaxKLLoss,
++)
++from cerberus.output import ProfileCountOutput
++
++
++def _targets_from_counts(counts: torch.Tensor, output_len: int = 5) -> torch.Tensor:
++    return counts.unsqueeze(-1).expand(-1, -1, output_len) / output_len
++
++
++def _output(log_counts: torch.Tensor, output_len: int = 5) -> ProfileCountOutput:
++    return ProfileCountOutput(
++        logits=torch.zeros(*log_counts.shape, output_len),
++        log_counts=log_counts,
++    )
++
++
++def test_zero_classification_weight_is_exact_absolute_loss() -> None:
++    counts = torch.tensor([[1.0, 3.0, 8.0], [5.0, 2.0, 4.0]])
++    targets = _targets_from_counts(counts)
++    output = _output(torch.log(counts + 1.0) + 0.2)
++    output.regularization_loss = torch.full((2,), 0.25)
++    absolute = MultitaskBPNetLoss(
++        alpha=2.0,
++        beta=0.5,
++        count_pseudocount=1.0,
++    )
++    softmax_kl = MultitaskBPNetSoftmaxKLLoss(
++        alpha=2.0,
++        beta=0.5,
++        classification_weight=0.0,
++        count_pseudocount=1.0,
++    )
++
++    torch.testing.assert_close(softmax_kl(output, targets), absolute(output, targets))
++
++
++def test_temperature_one_kl_matches_count_proportions_and_total_formula() -> None:
++    counts = torch.tensor([[1.0, 3.0, 8.0], [5.0, 2.0, 4.0]])
++    targets = _targets_from_counts(counts)
++    predicted_log_counts = torch.tensor(
++        [[0.3, 1.7, 2.0], [2.1, 0.4, 1.5]],
++        requires_grad=True,
++    )
++    output = _output(predicted_log_counts)
++    output.regularization_loss = torch.full((2,), 0.25)
++    loss_fn = MultitaskBPNetSoftmaxKLLoss(
++        alpha=2.0,
++        beta=0.5,
++        classification_weight=0.3,
++        temperature=1.0,
++        count_pseudocount=1.0,
++    )
++
++    components = loss_fn.loss_components(output, targets)
++    target_probabilities = (counts + 1.0) / (counts + 1.0).sum(
++        dim=-1,
++        keepdim=True,
++    )
++    expected_kl = (
++        F.kl_div(
++            F.log_softmax(predicted_log_counts, dim=-1),
++            target_probabilities,
++            reduction="none",
++        )
++        .sum(dim=-1)
++        .mean()
++    )
++    expected_total = (
++        0.5 * components["profile_loss"]
++        + 2.0 * (components["count_loss"] + 0.3 * expected_kl)
++        + 0.25
++    )
++
++    torch.testing.assert_close(components["softmax_kl_loss"], expected_kl)
++    torch.testing.assert_close(
++        components["temperature_scaled_softmax_kl_loss"],
++        expected_kl,
++    )
++    torch.testing.assert_close(loss_fn(output, targets), expected_total)
++
++
++def test_temperature_squared_scales_softened_kl_component() -> None:
++    counts = torch.tensor([[1.0, 3.0, 8.0], [5.0, 2.0, 4.0]])
++    targets = _targets_from_counts(counts)
++    predicted_log_counts = torch.tensor([[0.3, 1.7, 2.0], [2.1, 0.4, 1.5]])
++    loss_fn = MultitaskBPNetSoftmaxKLLoss(
++        classification_weight=1.0,
++        temperature=2.0,
++        count_pseudocount=1.0,
++    )
++
++    components = loss_fn.loss_components(_output(predicted_log_counts), targets)
++
++    torch.testing.assert_close(
++        components["temperature_scaled_softmax_kl_loss"],
++        4.0 * components["softmax_kl_loss"],
++    )
++
++
++def test_softmax_kl_ignores_per_example_common_log_count_offset() -> None:
++    counts = torch.tensor([[1.0, 3.0, 8.0], [5.0, 2.0, 4.0]])
++    targets = _targets_from_counts(counts)
++    target_log_counts = torch.log(counts + 1.0)
++    common_offsets = torch.tensor([[4.0], [-2.0]])
++    loss_fn = MultitaskBPNetSoftmaxKLLoss(
++        classification_weight=1.0,
++        temperature=1.0,
++        count_pseudocount=1.0,
++    )
++
++    observed = loss_fn.loss_components(
++        _output(target_log_counts + common_offsets),
++        targets,
++    )["softmax_kl_loss"]
++
++    torch.testing.assert_close(observed, torch.tensor(0.0), atol=2e-7, rtol=0.0)
++
++
++def test_softmax_kl_gradient_reaches_all_tasks_and_is_zero_sum() -> None:
++    counts = torch.tensor([[1.0, 3.0, 8.0], [5.0, 2.0, 4.0]])
++    targets = _targets_from_counts(counts)
++    predicted_log_counts = torch.zeros(2, 3, requires_grad=True)
++    loss_fn = MultitaskBPNetSoftmaxKLLoss(
++        classification_weight=1.0,
++        temperature=1.0,
++    )
++
++    loss_fn.loss_components(_output(predicted_log_counts), targets)[
++        "softmax_kl_loss"
++    ].backward()
++
++    assert predicted_log_counts.grad is not None
++    assert torch.all(predicted_log_counts.grad != 0)
++    torch.testing.assert_close(
++        predicted_log_counts.grad.sum(dim=-1),
++        torch.zeros(2),
++        atol=1e-7,
++        rtol=0.0,
++    )
++
++
++@pytest.mark.parametrize(
++    ("kwargs", "message"),
++    [
++        ({"classification_weight": -0.1}, "non-negative"),
++        ({"temperature": 0.0}, "positive"),
++    ],
++)
++def test_softmax_kl_rejects_invalid_hyperparameters(
++    kwargs: dict[str, float], message: str
++) -> None:
++    with pytest.raises(ValueError, match=message):
++        MultitaskBPNetSoftmaxKLLoss(**kwargs)
++
++
++def test_softmax_kl_is_exported_from_models_package() -> None:
++    from cerberus import models
++
++    assert models.MultitaskBPNetSoftmaxKLLoss is MultitaskBPNetSoftmaxKLLoss

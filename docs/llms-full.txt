@@ -3257,6 +3257,12 @@ TorchMetrics child metrics, so computing between updates, reset and clone
 retain their normal behavior. Alternatively, apply `one_vs_rest_contrast`
 to normalized tensors and use ordinary tensor metrics directly.
 
+The uncommitted experimental `emit_one_vs_rest_log_counts` option and
+model-owned OVR state were removed on 2026-09-08. Previously saved configs
+containing that option (including `False`) and OVR model checkpoints are not
+supported by this API; no automatic migration or permissive loading is added.
+The old implementation is recorded in the internal OVR refactor history.
+
 The metric collection retains the standard absolute BPNet metrics and adds
 `mse_ovr_log_counts`, `mae_ovr_log_counts`, and
 `pearson_ovr_log_counts`; Pearson is computed per OVR coordinate across
