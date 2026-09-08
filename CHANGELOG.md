@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pulls back.
 
 ### Added
+- **Softmax-KL supervision**: add `MultitaskBPNetSoftmaxKLLoss` for soft
+  condition-composition targets derived from pseudocount-adjusted counts.
+  Support relative KL weights, shared temperature and temperature-squared
+  scaling while preserving the absolute objective and regularization.
 - **OVR Huber supervision**: add `MultitaskBPNetOneVsRestLoss`, using shared
   stateless contrasts and an auxiliary Huber term weighted relative to the
   absolute count coefficient. Preserve profile/count losses, regularization,

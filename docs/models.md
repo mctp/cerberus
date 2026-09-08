@@ -381,6 +381,38 @@ For differential *attribution* on the fine-tuned model, pair it with `Attributio
 
 The end-to-end trainer is `tools/train_chrombpnet_multitask_differential_parallel.py` (the from-scratch counterpart to the phase-2-only `train_chrombpnet_multitask_differential.py`).
 
+### Soft cross-condition classification objective
+
+`MultitaskBPNetSoftmaxKLLoss` treats the existing per-task log-count outputs as
+condition-class logits, without adding a separate learned classifier. For each
+region, observed totals and predictions are converted to soft distributions
+over tasks using the same temperature:
+
+```text
+target_p = softmax(log(observed_count + pseudocount) / temperature)
+pred_q   = softmax(predicted_log_count / temperature)
+
+L = beta * profile_MNLL
+    + alpha * (absolute_log_count_MSE
+               + classification_weight * temperature^2 * KL(target_p || pred_q))
+```
+
+At the default `temperature=1`, `target_p` is exactly the observed
+`count + pseudocount` composition normalized across tasks. Lower temperatures
+sharpen the winning task; higher temperatures retain more probability on
+secondary tasks. The `temperature^2` factor approximately preserves the KL
+gradient scale as both distributions are softened and is neutral at
+temperature one.
+
+The KL term is invariant to adding a common offset to every predicted
+log-count for one region. It therefore trains cross-condition composition while
+the unchanged absolute count MSE continues to determine the common count
+scale. `classification_weight` is relative to `alpha`; setting it to zero is
+exactly equivalent to `MultitaskBPNetLoss`.
+
+The raw and temperature-scaled components are exposed as `softmax_kl_loss`
+and `temperature_scaled_softmax_kl_loss`.
+
 ### N-task one-versus-rest differential objective
 
 For two or more tasks, `MultitaskBPNetOneVsRestLoss` keeps every absolute

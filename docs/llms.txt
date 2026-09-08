@@ -247,6 +247,7 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 - **`class MultitaskBPNetCosineMSELogLoss(nn.Module)`** — Apply CREsted's count-only peak-regression loss to BPNet count heads.
 - **`class MultitaskBPNetJointDifferentialLoss(MultitaskBPNetLoss)`** — Multi-task absolute BPNet loss with an added differential count target.
 - **`class MultitaskBPNetOneVsRestLoss(MultitaskBPNetLoss)`** — Absolute multi-task BPNet objective plus OVR differential Huber loss.
+- **`class MultitaskBPNetSoftmaxKLLoss(MultitaskBPNetLoss)`** — Absolute multi-task BPNet objective plus compositional softmax KL.
 - **`class BPNetMetricCollection(MetricCollection)`** — MetricCollection for BPNet models.
 - **`class DifferentialBPNetMetricCollection(MetricCollection)`** — MetricCollection for log-fold-change supervision (``DifferentialCountLoss``).
 - **`class JointBPNetMetricCollection(MetricCollection)`** — Absolute profile/count metrics plus differential log-count metrics.

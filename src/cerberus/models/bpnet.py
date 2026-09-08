@@ -974,6 +974,104 @@ class MultitaskBPNetOneVsRestLoss(MultitaskBPNetLoss):
         )
 
 
+class MultitaskBPNetSoftmaxKLLoss(MultitaskBPNetLoss):
+    """Absolute multi-task BPNet objective plus compositional softmax KL.
+
+    The existing per-task log-count outputs act directly as condition-class
+    logits; no independent classification head is learned. Observed target
+    totals are transformed through the same ``log(count + pseudocount)``
+    contract and both vectors are converted to probability distributions over
+    tasks with a shared temperature. The auxiliary objective is therefore
+    invariant to a common log-count offset while retaining the complete soft
+    condition composition instead of reducing it to a hard winning task.
+
+    The complete objective is
+
+    ``beta * profile + alpha * (count + classification_weight * T^2 * KL)``.
+
+    Multiplication by ``T^2`` approximately compensates for the gradient
+    shrinkage caused by temperature-softening both distributions. It is
+    exactly neutral at the default ``temperature=1``.
+
+    Args:
+        alpha: Weight for per-channel absolute count MSE.
+        beta: Weight for per-channel profile multinomial loss.
+        classification_weight: Softmax-KL weight relative to ``alpha``.
+        temperature: Positive softmax temperature shared by predictions and
+            targets. Values below one sharpen the winning task; values above
+            one soften the composition.
+        count_pseudocount: Pseudocount in the absolute log-count contract.
+    """
+
+    def __init__(
+        self,
+        alpha: float = 1.0,
+        beta: float = 1.0,
+        *,
+        classification_weight: float = 0.0,
+        temperature: float = 1.0,
+        count_pseudocount: float = 1.0,
+        **kwargs: object,
+    ) -> None:
+        if classification_weight < 0:
+            raise ValueError("classification_weight must be non-negative")
+        if temperature <= 0:
+            raise ValueError("temperature must be positive")
+        super().__init__(
+            alpha=alpha,
+            beta=beta,
+            count_pseudocount=count_pseudocount,
+            **kwargs,
+        )
+        self.classification_weight = float(classification_weight)
+        self.temperature = float(temperature)
+
+    def loss_components(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> dict[str, torch.Tensor]:
+        components = super().loss_components(outputs, targets, **kwargs)
+        log_counts = cast(ProfileCountOutput, outputs).log_counts.float()
+        target_log_counts = torch.log(
+            targets.float().sum(dim=-1) + self.count_pseudocount
+        )
+        target_probabilities = F.softmax(
+            target_log_counts / self.temperature,
+            dim=-1,
+        )
+        predicted_log_probabilities = F.log_softmax(
+            log_counts / self.temperature,
+            dim=-1,
+        )
+        components["softmax_kl_loss"] = (
+            F.kl_div(
+                predicted_log_probabilities,
+                target_probabilities,
+                reduction="none",
+            )
+            .sum(dim=-1)
+            .mean()
+        )
+        components["temperature_scaled_softmax_kl_loss"] = (
+            self.temperature**2 * components["softmax_kl_loss"]
+        )
+        return components
+
+    def forward(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> torch.Tensor:
+        components = self.loss_components(outputs, targets, **kwargs)
+        return add_regularization(
+            self.profile_weight * components["profile_loss"]
+            + self.count_weight
+            * (
+                components["count_loss"]
+                + self.classification_weight
+                * components["temperature_scaled_softmax_kl_loss"]
+            ),
+            components,
+        )
+
+
 class BPNetMetricCollection(MetricCollection):
     """
     MetricCollection for BPNet models.

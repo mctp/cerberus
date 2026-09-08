@@ -14,6 +14,7 @@ from .bpnet import (
     MultitaskBPNetJointDifferentialLoss,
     MultitaskBPNetLoss,
     MultitaskBPNetOneVsRestLoss,
+    MultitaskBPNetSoftmaxKLLoss,
     OneVsRestBPNetMetricCollection,
 )
 from .chrombpnet import ChromBPNet, MultitaskChromBPNet
@@ -38,6 +39,7 @@ __all__ = [
     "MultitaskBPNetJointDifferentialLoss",
     "MultitaskBPNetLoss",
     "MultitaskBPNetOneVsRestLoss",
+    "MultitaskBPNetSoftmaxKLLoss",
     "OneVsRestBPNetMetricCollection",
     "ChromBPNet",
     "MultitaskChromBPNet",
