@@ -15,7 +15,7 @@ from cerberus.loss import (
 )
 
 logger = logging.getLogger(__name__)
-from cerberus.layers import DilatedResidualBlock
+from cerberus.layers import DilatedResidualBlock, one_vs_rest_contrast
 from cerberus.metrics import (
     CountProfileMeanSquaredError,
     CountProfilePearsonCorrCoef,
@@ -889,6 +889,88 @@ class MultitaskBPNetJointDifferentialLoss(MultitaskBPNetLoss):
             self.profile_weight * components["profile_loss"]
             + self.count_weight * components["count_loss"]
             + self.delta_weight * components["delta_loss"]
+        )
+
+
+class MultitaskBPNetOneVsRestLoss(MultitaskBPNetLoss):
+    """Absolute multi-task BPNet objective plus OVR differential Huber loss.
+
+    The differential coefficient is a ratio to the absolute count coefficient,
+    so the complete objective is
+
+    ``beta * profile + alpha * (count + differential_weight * differential)``.
+
+    Both predicted and observed contrasts operate directly in the absolute
+    loss's ``log(count + count_pseudocount)`` space. Contrasts are derived from
+    ordinary ``log_counts``; no model-specific output or saved matrix is used.
+    The loss averages all ``num_tasks`` redundant OVR coordinates through
+    :func:`torch.nn.functional.huber_loss`'s mean reduction.
+    """
+
+    def __init__(
+        self,
+        alpha: float = 1.0,
+        beta: float = 1.0,
+        *,
+        num_tasks: int,
+        differential_weight: float = 0.0,
+        huber_delta: float = 1.0,
+        count_pseudocount: float = 1.0,
+        **kwargs: object,
+    ) -> None:
+        if differential_weight < 0:
+            raise ValueError("differential_weight must be non-negative")
+        if huber_delta <= 0:
+            raise ValueError("huber_delta must be positive")
+        if (
+            not isinstance(num_tasks, int)
+            or isinstance(num_tasks, bool)
+            or num_tasks < 2
+        ):
+            raise ValueError("num_tasks must be an integer of at least 2")
+        super().__init__(
+            alpha=alpha,
+            beta=beta,
+            count_pseudocount=count_pseudocount,
+            **kwargs,
+        )
+        self.num_tasks = num_tasks
+        self.differential_weight = float(differential_weight)
+        self.huber_delta = float(huber_delta)
+
+    def loss_components(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> dict[str, torch.Tensor]:
+        components = super().loss_components(outputs, targets, **kwargs)
+        profile_count_output = cast(ProfileCountOutput, outputs)
+        log_counts = profile_count_output.log_counts.float()
+        if log_counts.ndim != 2 or log_counts.shape[-1] != self.num_tasks:
+            raise ValueError(f"Expected log_counts shaped (batch, {self.num_tasks})")
+        predicted_contrasts = one_vs_rest_contrast(log_counts)
+        target_log_counts = torch.log(
+            targets.float().sum(dim=-1) + self.count_pseudocount
+        )
+        target_contrasts = one_vs_rest_contrast(target_log_counts)
+        components["differential_loss"] = F.huber_loss(
+            predicted_contrasts,
+            target_contrasts,
+            delta=self.huber_delta,
+            reduction="mean",
+        )
+        return components
+
+    def forward(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> torch.Tensor:
+        components = self.loss_components(outputs, targets, **kwargs)
+        return add_regularization(
+            self.profile_weight * components["profile_loss"]
+            + self.count_weight
+            * (
+                components["count_loss"]
+                + self.differential_weight * components["differential_loss"]
+            ),
+            components,
         )
 
 

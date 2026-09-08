@@ -3086,6 +3086,52 @@ For differential *attribution* on the fine-tuned model, pair it with `Attributio
 
 The end-to-end trainer is `tools/train_chrombpnet_multitask_differential_parallel.py` (the from-scratch counterpart to the phase-2-only `train_chrombpnet_multitask_differential.py`).
 
+### N-task one-versus-rest differential objective
+
+For two or more tasks, `MultitaskBPNetOneVsRestLoss` keeps every absolute
+profile/count target while adding a robust differential target for each task
+against the mean of all remaining tasks. The stateless
+`cerberus.one_vs_rest_contrast(values)` function subtracts the other tasks'
+mean along the last dimension, for both predicted and observed
+`log(count + pseudocount)`. It retains gradients, dtype and device and stores
+no matrix or other checkpoint state:
+
+```text
+L = beta * profile_MNLL
+    + alpha * (absolute_log_count_MSE
+               + differential_weight * OVR_log_count_Huber)
+```
+
+`differential_weight` is therefore a ratio to the absolute count term, not an
+independent raw coefficient. Setting it to zero is exactly equivalent to
+`MultitaskBPNetLoss`. `huber_delta` controls the Huber transition point and
+defaults to `1.0`.
+
+```python
+from cerberus.config import ModelConfig
+
+model_config = ModelConfig(
+    name="MultitaskBPNet_method1",
+    model_cls="cerberus.models.bpnet.MultitaskBPNet",
+    loss_cls="cerberus.models.bpnet.MultitaskBPNetOneVsRestLoss",
+    loss_args={
+        "alpha": "adaptive",
+        "beta": 1.0,
+        "num_tasks": 7,
+        "differential_weight": 0.1,
+        "huber_delta": 1.0,
+    },
+    metrics_cls="cerberus.models.bpnet.OneVsRestBPNetMetricCollection",
+    metrics_args={"num_tasks": 7},
+    model_args={
+        "output_channels": [
+            "task_0", "task_1", "task_2", "task_3",
+            "task_4", "task_5", "task_6",
+        ],
+    },
+)
+```
+
 ### Independent one-versus-rest evaluation and attribution
 
 `cerberus.one_vs_rest_contrast(values)` subtracts the mean of the other tasks
@@ -3616,7 +3662,7 @@ Multi-condition ChromBPNet with a reusable single-channel bias branch. The acces
 
 Architecturally identical to `ChromBPNet(shared_bias=True, accessibility_args={"predict_total_count": False}, bias_args={"predict_total_count": True}, ...)`; the subclass pins the two `predict_total_count` flags (warning on caller override) and validates that `len(output_channels) >= 2`. The low-level `shared_bias=True` path on `ChromBPNet` itself is also available for callers who need to tune the count modes directly.
 
-Forward output is the standard `ProfileCountOutput` with `(B, N, L)` logits and `(B, N)` log_counts. Pairs with `MultitaskBPNetLoss` for absolute-counts training and with `DifferentialCountLoss` for differential fine-tuning across two of the task channels.
+Forward output is the standard `ProfileCountOutput` with `(B, N, L)` logits and `(B, N)` log_counts. Pairs with `MultitaskBPNetLoss` for absolute-counts training and with `DifferentialCountLoss` for differential fine-tuning across two of the task channels. OVR losses, evaluation metrics and attribution derive contrasts independently from these ordinary count outputs; the model stores no OVR matrix.
 
 When `accessibility_l2 > 0`, the same output also carries a keyword-only
 `regularization_loss` tensor. The standard multinomial/count loss and its fixed
@@ -15599,6 +15645,7 @@ from .bpnet import (
     MultitaskBPNetDynamicCosineLoss,
     MultitaskBPNetJointDifferentialLoss,
     MultitaskBPNetLoss,
+    MultitaskBPNetOneVsRestLoss,
     OneVsRestBPNetMetricCollection,
 )
 from .chrombpnet import ChromBPNet, MultitaskChromBPNet
@@ -15622,6 +15669,7 @@ __all__ = [
     "MultitaskBPNetDynamicCosineLoss",
     "MultitaskBPNetJointDifferentialLoss",
     "MultitaskBPNetLoss",
+    "MultitaskBPNetOneVsRestLoss",
     "OneVsRestBPNetMetricCollection",
     "ChromBPNet",
     "MultitaskChromBPNet",
@@ -15860,7 +15908,7 @@ from cerberus.loss import (
 )
 
 logger = logging.getLogger(__name__)
-from cerberus.layers import DilatedResidualBlock
+from cerberus.layers import DilatedResidualBlock, one_vs_rest_contrast
 from cerberus.metrics import (
     CountProfileMeanSquaredError,
     CountProfilePearsonCorrCoef,
@@ -16734,6 +16782,88 @@ class MultitaskBPNetJointDifferentialLoss(MultitaskBPNetLoss):
             self.profile_weight * components["profile_loss"]
             + self.count_weight * components["count_loss"]
             + self.delta_weight * components["delta_loss"]
+        )
+
+
+class MultitaskBPNetOneVsRestLoss(MultitaskBPNetLoss):
+    """Absolute multi-task BPNet objective plus OVR differential Huber loss.
+
+    The differential coefficient is a ratio to the absolute count coefficient,
+    so the complete objective is
+
+    ``beta * profile + alpha * (count + differential_weight * differential)``.
+
+    Both predicted and observed contrasts operate directly in the absolute
+    loss's ``log(count + count_pseudocount)`` space. Contrasts are derived from
+    ordinary ``log_counts``; no model-specific output or saved matrix is used.
+    The loss averages all ``num_tasks`` redundant OVR coordinates through
+    :func:`torch.nn.functional.huber_loss`'s mean reduction.
+    """
+
+    def __init__(
+        self,
+        alpha: float = 1.0,
+        beta: float = 1.0,
+        *,
+        num_tasks: int,
+        differential_weight: float = 0.0,
+        huber_delta: float = 1.0,
+        count_pseudocount: float = 1.0,
+        **kwargs: object,
+    ) -> None:
+        if differential_weight < 0:
+            raise ValueError("differential_weight must be non-negative")
+        if huber_delta <= 0:
+            raise ValueError("huber_delta must be positive")
+        if (
+            not isinstance(num_tasks, int)
+            or isinstance(num_tasks, bool)
+            or num_tasks < 2
+        ):
+            raise ValueError("num_tasks must be an integer of at least 2")
+        super().__init__(
+            alpha=alpha,
+            beta=beta,
+            count_pseudocount=count_pseudocount,
+            **kwargs,
+        )
+        self.num_tasks = num_tasks
+        self.differential_weight = float(differential_weight)
+        self.huber_delta = float(huber_delta)
+
+    def loss_components(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> dict[str, torch.Tensor]:
+        components = super().loss_components(outputs, targets, **kwargs)
+        profile_count_output = cast(ProfileCountOutput, outputs)
+        log_counts = profile_count_output.log_counts.float()
+        if log_counts.ndim != 2 or log_counts.shape[-1] != self.num_tasks:
+            raise ValueError(f"Expected log_counts shaped (batch, {self.num_tasks})")
+        predicted_contrasts = one_vs_rest_contrast(log_counts)
+        target_log_counts = torch.log(
+            targets.float().sum(dim=-1) + self.count_pseudocount
+        )
+        target_contrasts = one_vs_rest_contrast(target_log_counts)
+        components["differential_loss"] = F.huber_loss(
+            predicted_contrasts,
+            target_contrasts,
+            delta=self.huber_delta,
+            reduction="mean",
+        )
+        return components
+
+    def forward(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> torch.Tensor:
+        components = self.loss_components(outputs, targets, **kwargs)
+        return add_regularization(
+            self.profile_weight * components["profile_loss"]
+            + self.count_weight
+            * (
+                components["count_loss"]
+                + self.differential_weight * components["differential_loss"]
+            ),
+            components,
         )
 
 

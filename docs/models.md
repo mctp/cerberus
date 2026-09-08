@@ -381,6 +381,52 @@ For differential *attribution* on the fine-tuned model, pair it with `Attributio
 
 The end-to-end trainer is `tools/train_chrombpnet_multitask_differential_parallel.py` (the from-scratch counterpart to the phase-2-only `train_chrombpnet_multitask_differential.py`).
 
+### N-task one-versus-rest differential objective
+
+For two or more tasks, `MultitaskBPNetOneVsRestLoss` keeps every absolute
+profile/count target while adding a robust differential target for each task
+against the mean of all remaining tasks. The stateless
+`cerberus.one_vs_rest_contrast(values)` function subtracts the other tasks'
+mean along the last dimension, for both predicted and observed
+`log(count + pseudocount)`. It retains gradients, dtype and device and stores
+no matrix or other checkpoint state:
+
+```text
+L = beta * profile_MNLL
+    + alpha * (absolute_log_count_MSE
+               + differential_weight * OVR_log_count_Huber)
+```
+
+`differential_weight` is therefore a ratio to the absolute count term, not an
+independent raw coefficient. Setting it to zero is exactly equivalent to
+`MultitaskBPNetLoss`. `huber_delta` controls the Huber transition point and
+defaults to `1.0`.
+
+```python
+from cerberus.config import ModelConfig
+
+model_config = ModelConfig(
+    name="MultitaskBPNet_method1",
+    model_cls="cerberus.models.bpnet.MultitaskBPNet",
+    loss_cls="cerberus.models.bpnet.MultitaskBPNetOneVsRestLoss",
+    loss_args={
+        "alpha": "adaptive",
+        "beta": 1.0,
+        "num_tasks": 7,
+        "differential_weight": 0.1,
+        "huber_delta": 1.0,
+    },
+    metrics_cls="cerberus.models.bpnet.OneVsRestBPNetMetricCollection",
+    metrics_args={"num_tasks": 7},
+    model_args={
+        "output_channels": [
+            "task_0", "task_1", "task_2", "task_3",
+            "task_4", "task_5", "task_6",
+        ],
+    },
+)
+```
+
 ### Independent one-versus-rest evaluation and attribution
 
 `cerberus.one_vs_rest_contrast(values)` subtracts the mean of the other tasks
@@ -911,7 +957,7 @@ Multi-condition ChromBPNet with a reusable single-channel bias branch. The acces
 
 Architecturally identical to `ChromBPNet(shared_bias=True, accessibility_args={"predict_total_count": False}, bias_args={"predict_total_count": True}, ...)`; the subclass pins the two `predict_total_count` flags (warning on caller override) and validates that `len(output_channels) >= 2`. The low-level `shared_bias=True` path on `ChromBPNet` itself is also available for callers who need to tune the count modes directly.
 
-Forward output is the standard `ProfileCountOutput` with `(B, N, L)` logits and `(B, N)` log_counts. Pairs with `MultitaskBPNetLoss` for absolute-counts training and with `DifferentialCountLoss` for differential fine-tuning across two of the task channels.
+Forward output is the standard `ProfileCountOutput` with `(B, N, L)` logits and `(B, N)` log_counts. Pairs with `MultitaskBPNetLoss` for absolute-counts training and with `DifferentialCountLoss` for differential fine-tuning across two of the task channels. OVR losses, evaluation metrics and attribution derive contrasts independently from these ordinary count outputs; the model stores no OVR matrix.
 
 When `accessibility_l2 > 0`, the same output also carries a keyword-only
 `regularization_loss` tensor. The standard multinomial/count loss and its fixed

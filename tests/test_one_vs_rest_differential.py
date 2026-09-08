@@ -1,20 +1,28 @@
-"""Tests for stateless OVR evaluation and attribution contracts."""
+"""Tests for fixed N-task one-versus-rest differential supervision."""
 
+from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 import torch
 import torch.nn.functional as F
+from pytorch_lightning.callbacks import ModelCheckpoint
 from torchmetrics import MetricCollection
 
+from cerberus.config import DataConfig, ModelConfig
 from cerberus.layers import one_vs_rest_contrast
 from cerberus.metrics import OneVsRestLogCountsMetrics, PerTaskPearsonCorrCoef
 from cerberus.models import (
     MultitaskBPNet,
+    MultitaskBPNetLoss,
+    MultitaskBPNetOneVsRestLoss,
+    MultitaskChromBPNet,
     OneVsRestBPNetMetricCollection,
 )
+from cerberus.module import instantiate_metrics_and_loss, instantiate_model
 from cerberus.output import ProfileCountOutput
+from cerberus.train import _save_model_pt
 
 
 def _targets_from_counts(counts: torch.Tensor, output_len: int = 5) -> torch.Tensor:
@@ -55,6 +63,103 @@ def test_stateless_ovr_formula_dtype_and_gradient(num_tasks):
 def test_stateless_ovr_rejects_insufficient_tasks(shape):
     with pytest.raises(ValueError, match="at least two tasks"):
         one_vs_rest_contrast(torch.zeros(shape))
+
+
+@pytest.mark.parametrize("num_tasks", [True, 1, 2.5])
+def test_ovr_loss_rejects_invalid_task_count(num_tasks):
+    with pytest.raises(ValueError, match="integer of at least 2"):
+        MultitaskBPNetOneVsRestLoss(num_tasks=num_tasks)
+
+
+def test_ovr_loss_zero_weight_is_exact_absolute_loss_including_regularization():
+    counts = torch.tensor([[1.0, 3.0, 8.0], [5.0, 2.0, 4.0]])
+    targets = _targets_from_counts(counts)
+    output = _output(torch.log(counts + 1.0))
+    output.regularization_loss = torch.full((2,), 0.25)
+    absolute = MultitaskBPNetLoss(alpha=2.0, beta=0.5, count_pseudocount=1.0)
+    method1 = MultitaskBPNetOneVsRestLoss(
+        alpha=2.0,
+        beta=0.5,
+        num_tasks=3,
+        differential_weight=0.0,
+        count_pseudocount=1.0,
+    )
+
+    torch.testing.assert_close(method1(output, targets), absolute(output, targets))
+
+
+def test_ovr_loss_matches_huber_and_relative_count_weight_formula():
+    counts = torch.tensor([[1.0, 3.0, 8.0], [5.0, 2.0, 4.0]])
+    targets = _targets_from_counts(counts)
+    target_logs = torch.log(counts + 1.0)
+    errors = torch.tensor([[0.2, -0.5, 1.5], [-1.2, 0.4, 0.1]])
+    output = _output(target_logs + errors)
+    output.regularization_loss = torch.full((2,), 0.25)
+    loss_fn = MultitaskBPNetOneVsRestLoss(
+        alpha=2.0,
+        beta=0.5,
+        num_tasks=3,
+        differential_weight=0.3,
+        huber_delta=1.0,
+        count_pseudocount=1.0,
+    )
+
+    components = loss_fn.loss_components(output, targets)
+    expected_differential = F.huber_loss(
+        one_vs_rest_contrast(output.log_counts),
+        one_vs_rest_contrast(target_logs),
+        delta=1.0,
+        reduction="mean",
+    )
+    expected_total = (
+        0.5 * components["profile_loss"]
+        + 2.0 * (components["count_loss"] + 0.3 * components["differential_loss"])
+        + 0.25
+    )
+
+    torch.testing.assert_close(components["differential_loss"], expected_differential)
+    torch.testing.assert_close(loss_fn(output, targets), expected_total)
+
+
+def test_ovr_loss_uses_plain_counts_without_checkpoint_state():
+    counts = torch.tensor([[1.0, 3.0, 8.0], [5.0, 2.0, 4.0]])
+    output = _output(torch.log(counts + 1) + 2)
+    loss_fn = MultitaskBPNetOneVsRestLoss(num_tasks=3, differential_weight=1)
+    value = loss_fn.loss_components(output, _targets_from_counts(counts))[
+        "differential_loss"
+    ]
+    torch.testing.assert_close(value, torch.tensor(0.0), atol=1e-12, rtol=0)
+    assert not loss_fn.state_dict()
+
+
+def test_ovr_loss_backpropagates_to_every_log_count_head():
+    counts = torch.tensor([[1.0, 3.0, 8.0], [5.0, 2.0, 4.0]])
+    targets = _targets_from_counts(counts)
+    log_counts = torch.zeros(2, 3, requires_grad=True)
+    output = _output(log_counts)
+    loss_fn = MultitaskBPNetOneVsRestLoss(
+        num_tasks=3,
+        differential_weight=1.0,
+    )
+
+    loss_fn.loss_components(output, targets)["differential_loss"].backward()
+
+    assert log_counts.grad is not None
+    assert torch.all(log_counts.grad != 0)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"differential_weight": -0.1}, "non-negative"),
+        ({"huber_delta": 0.0}, "positive"),
+    ],
+)
+def test_ovr_loss_rejects_invalid_hyperparameters(
+    kwargs: dict[str, float], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        MultitaskBPNetOneVsRestLoss(num_tasks=3, **kwargs)
 
 
 def test_ovr_metric_collection_reports_perfect_macro_metrics():
@@ -335,3 +440,98 @@ def test_multitask_bpnet_has_no_ovr_output_or_state():
     obsolete_kwargs = {**kwargs, "emit_one_vs_rest_log_counts": True}
     with pytest.raises(TypeError, match="emit_one_vs_rest_log_counts"):
         MultitaskBPNet(**obsolete_kwargs)
+
+
+def test_method1_config_and_model_pt_round_trip_preserve_plain_outputs(
+    tmp_path: Path,
+) -> None:
+    pseudocount = 7.5
+    config = ModelConfig(
+        name="method1_round_trip",
+        model_cls="cerberus.models.chrombpnet.MultitaskChromBPNet",
+        loss_cls="cerberus.models.bpnet.MultitaskBPNetOneVsRestLoss",
+        loss_args={
+            "alpha": 2.0,
+            "beta": 1.0,
+            "num_tasks": 3,
+            "differential_weight": 0.1,
+            "huber_delta": 1.0,
+        },
+        metrics_cls="cerberus.models.bpnet.OneVsRestBPNetMetricCollection",
+        metrics_args={"num_tasks": 3},
+        model_args={
+            "input_channels": ["A", "C", "G", "T"],
+            "output_channels": ["a", "b", "c"],
+            "bias_count_mode": "profile_only",
+            "count_pseudocount": pseudocount,
+            "accessibility_args": _small_bpnet_args(5),
+            "bias_args": _small_bpnet_args(4),
+        },
+        count_pseudocount=pseudocount,
+    )
+    restored_config = ModelConfig.model_validate_json(config.model_dump_json())
+    data_config = DataConfig.model_construct(
+        inputs={},
+        targets={},
+        input_len=64,
+        output_len=32,
+        max_jitter=0,
+        output_bin_size=1,
+        encoding="ACGT",
+        log_transform=False,
+        reverse_complement=False,
+        use_sequence=True,
+        target_scale=1.0,
+    )
+
+    model = instantiate_model(restored_config, data_config)
+    assert isinstance(model, MultitaskChromBPNet)
+    assert model.count_pseudocount == pseudocount
+    assert not any("contrast" in key for key in model.state_dict())
+
+    metrics, criterion = instantiate_metrics_and_loss(restored_config)
+    assert isinstance(criterion, MultitaskBPNetOneVsRestLoss)
+    assert criterion.count_pseudocount == pseudocount
+    assert metrics["ovr_log_counts"].count_pseudocount == pseudocount
+    assert metrics["ovr_log_counts"].log_counts_include_pseudocount is True
+
+    inputs = torch.randn(2, 4, 64)
+    model.eval()
+    output = model(inputs)
+    assert not hasattr(output, "one_vs_rest_log_counts")
+    assert not output.detach().log_counts.requires_grad
+
+    checkpoint_path = tmp_path / "best.ckpt"
+    checkpoint_state = {
+        f"model.{key}": value.clone() for key, value in model.state_dict().items()
+    }
+    torch.save({"state_dict": checkpoint_state}, checkpoint_path)
+    checkpoint_callback = MagicMock(spec=ModelCheckpoint)
+    checkpoint_callback.best_model_path = str(checkpoint_path)
+    trainer = MagicMock()
+    trainer.checkpoint_callback = checkpoint_callback
+
+    _save_model_pt(trainer, tmp_path)
+
+    saved_state = torch.load(
+        tmp_path / "model.pt", map_location="cpu", weights_only=True
+    )
+    assert not any("contrast" in key for key in saved_state)
+    fresh = instantiate_model(restored_config, data_config)
+    fresh.load_state_dict(saved_state, strict=True)
+    fresh.eval()
+    restored_output = fresh(inputs)
+    torch.testing.assert_close(restored_output.log_counts, output.log_counts)
+    torch.testing.assert_close(
+        one_vs_rest_contrast(restored_output.log_counts),
+        one_vs_rest_contrast(output.log_counts),
+    )
+
+
+def test_ovr_classes_are_exported_from_public_packages():
+    from cerberus import models
+    from cerberus import one_vs_rest_contrast as public_contrast
+
+    assert public_contrast is one_vs_rest_contrast
+    assert models.MultitaskBPNetOneVsRestLoss is MultitaskBPNetOneVsRestLoss
+    assert models.OneVsRestBPNetMetricCollection is OneVsRestBPNetMetricCollection

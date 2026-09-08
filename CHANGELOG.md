@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pulls back.
 
 ### Added
+- **OVR Huber supervision**: add `MultitaskBPNetOneVsRestLoss`, using shared
+  stateless contrasts and an auxiliary Huber term weighted relative to the
+  absolute count coefficient. Preserve profile/count losses, regularization,
+  zero-weight equivalence and ordinary model outputs/checkpoint state.
 - **Independent OVR evaluation and attribution**: add a stateless differentiable
   contrast transform, an atomic OVR MSE/MAE/macro-Pearson metric and its BPNet
   collection, plus an OVR attribution target. Evaluation is independent of
