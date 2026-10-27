@@ -35,6 +35,22 @@ A lightweight, efficient model (~150k params) mirroring BPNet's valid-padding pa
 *   **Factorized Stem**: Uses a 2-layer stem (`[11, 11]`) with dense and depthwise convolutions for efficient initial feature extraction.
 *   **PGC Body**: Stack of 8 Pointwise-Gated Convolution (PGC) blocks.
 *   **Depthwise-Only Mode** (`expansion=0`): When `expansion=0`, the PGC tower uses depthwise-only blocks — no pointwise projections or gating. Each block becomes `RMSNorm → Depthwise Conv → Dropout → Residual`. Geometry (input/output lengths) is unchanged. Useful for lightweight baselines and ablation studies testing whether inter-channel mixing matters.
+*   **Gate and normalization switches**: each can be ablated on its own, with geometry unchanged and defaults reproducing existing checkpoints.
+    *   `gate=False` replaces the PGC product `x * v` with `GELU(x)` and drops the value half of the input projection. Channel mixing and the depthwise convolution are kept.
+    *   `norm` selects the normalization in every PGC block: `"rms"` (default, one scale per position), `"group"` (one `GroupNorm` group, so one scale per example over the whole sequence, as in `CheriBlock`) or `"none"`.
+    *   `stem_norm` selects the ConvNeXtV2 stem's normalization (default: same as `norm`); `stem_grn=False` removes the stem's GRN.
+    *   Gating without per-position normalization can grow multiplicatively with depth, so check training stability for `gate=True, norm="group"` or `"none"`.
+
+    ```python
+    from cerberus.models import Pomeranian
+
+    # Gated tower, but one normalization scale per sequence instead of per position
+    model = Pomeranian(filters=128, expansion=2, norm="group")
+    # Ungated tower with per-sequence normalization
+    model = Pomeranian(filters=128, expansion=2, gate=False, norm="group")
+    ```
+
+    The same keys work in `model_args` and in Dalmatian's `signal_args`. `cerberus.layers.make_channel_norm` and `apply_channel_norm` build and apply these normalizations for other `(B, C, L)` blocks.
 *   **Variants**:
     *   **Pomeranian** (Default): Uses Kernel=9 and Dilation=64 (max). Best for hardware efficiency and modeling large motifs.
     *   **PomeranianK5**: Uses Kernel=5 and Dilation=128 (max). Traditional small-kernel approach.

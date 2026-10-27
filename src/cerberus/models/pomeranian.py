@@ -54,6 +54,15 @@ class Pomeranian(nn.Module):
         predict_total_count (bool): If True, predicts a single total count scalar. Default: True.
         stem_expansion (int): Expansion factor for Stem blocks. Default: 2.
         dilations (list[int] | None): Dilation schedule. Default: [1, 1, 2, 4, 8, 16, 32, 64].
+        gate (bool): Multiplicative gating in the PGC tower. ``False`` replaces
+            ``x * v`` by ``GELU(x)`` and drops the value half of the input
+            projection. Default: True.
+        norm (str): Normalization in the PGC tower: ``"rms"`` (default; one
+            scale per position), ``"group"`` (one scale per example over the
+            whole sequence) or ``"none"``.
+        stem_norm (str | None): Normalization in the ConvNeXtV2 stem. ``None``
+            (default) uses ``norm``.
+        stem_grn (bool): Global Response Normalization in the stem. Default: True.
     """
 
     def __init__(
@@ -73,8 +82,14 @@ class Pomeranian(nn.Module):
         predict_total_count: bool = True,
         stem_expansion: int = 2,
         dilations: list[int] | None = _UNSET,  # type: ignore[assignment]
+        gate: bool = True,
+        norm: str = "rms",
+        stem_norm: str | None = None,
+        stem_grn: bool = True,
     ):
         super().__init__()
+        if stem_norm is None:
+            stem_norm = norm
         if input_channels is None:
             input_channels = ["A", "C", "G", "T"]
         if output_channels is None:
@@ -100,6 +115,8 @@ class Pomeranian(nn.Module):
                 kernel_size=conv_kernel_size,
                 padding="valid",
                 inv_bottleneckscale=stem_expansion,
+                grn=stem_grn,
+                norm=stem_norm,
             )
         else:
             # Multi-layer stem
@@ -117,6 +134,8 @@ class Pomeranian(nn.Module):
                         padding="valid",
                         groups=use_groups,
                         inv_bottleneckscale=stem_expansion,
+                        grn=stem_grn,
+                        norm=stem_norm,
                     )
                 )
             self.stem = nn.Sequential(*layers)
@@ -152,6 +171,8 @@ class Pomeranian(nn.Module):
                     expansion=expansion,
                     dropout=dropout,
                     padding="valid",
+                    gate=gate,
+                    norm=norm,
                 )
             )
 
@@ -308,6 +329,10 @@ class PomeranianK5(Pomeranian):
         predict_total_count: bool = True,
         stem_expansion: int = 2,
         dilations: list[int] | None = _UNSET,  # type: ignore[assignment]
+        gate: bool = True,
+        norm: str = "rms",
+        stem_norm: str | None = None,
+        stem_grn: bool = True,
     ):
         if conv_kernel_size is None:
             conv_kernel_size = [11, 11]
@@ -329,6 +354,10 @@ class PomeranianK5(Pomeranian):
             predict_total_count=predict_total_count,
             stem_expansion=stem_expansion,
             dilations=dilations,
+            gate=gate,
+            norm=norm,
+            stem_norm=stem_norm,
+            stem_grn=stem_grn,
         )
 
 

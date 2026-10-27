@@ -1,7 +1,7 @@
 import pytest
 import torch
 
-from cerberus.layers import PGCBlock
+from cerberus.layers import ConvNeXtV2Block, PGCBlock, apply_channel_norm, make_channel_norm
 from cerberus.models.pomeranian import Pomeranian, PomeranianK5
 
 
@@ -259,3 +259,123 @@ class TestPomeranianDepthwiseOnly:
             assert layer.depthwise_only is False  # type: ignore
             assert hasattr(layer, "in_proj")
             assert hasattr(layer, "out_proj")
+
+
+# --- Gate and normalization switches ---
+
+
+def _reference_gated_forward(block, x):
+    """The PGC forward as written before the gate/norm switches existed."""
+    residual = x
+    x = block.in_proj(x)
+    x = block.norm1(x.transpose(1, 2).float()).type_as(x).transpose(1, 2)
+    x, v = torch.chunk(x, 2, dim=1)
+    x = block.conv(x)
+    diff = v.shape[-1] - x.shape[-1]
+    if diff:
+        v = v[..., diff // 2 : v.shape[-1] - (diff - diff // 2)]
+    x = block.out_proj(x * v)
+    x = block.norm2(x.transpose(1, 2).float()).type_as(x).transpose(1, 2)
+    diff = residual.shape[-1] - x.shape[-1]
+    if diff:
+        residual = residual[..., diff // 2 : residual.shape[-1] - (diff - diff // 2)]
+    return residual + x
+
+
+class TestPGCBlockGateAndNorm:
+    """PGCBlock ``gate`` and ``norm`` switches."""
+
+    def test_default_keys_and_forward_unchanged(self):
+        torch.manual_seed(0)
+        block = PGCBlock(dim=16, kernel_size=9, dilation=2, expansion=2, padding="valid").eval()
+        assert set(block.state_dict()) == {
+            "in_proj.weight", "in_proj.bias", "norm1.weight", "conv.weight",
+            "conv.bias", "out_proj.weight", "out_proj.bias", "norm2.weight",
+        }
+        x = torch.randn(2, 16, 80)
+        assert torch.equal(block(x), _reference_gated_forward(block, x))
+
+    def test_ungated_drops_value_branch(self):
+        torch.manual_seed(0)
+        block = PGCBlock(dim=16, kernel_size=9, dilation=2, expansion=2, padding="valid", gate=False).eval()
+        assert block.in_proj.out_channels == block.hidden_dim == 32
+        assert isinstance(block.act, torch.nn.GELU)
+        x = torch.randn(2, 16, 80)
+        h = block.in_proj(x)
+        h = block.norm1(h.transpose(1, 2)).transpose(1, 2)
+        h = block.out_proj(torch.nn.functional.gelu(block.conv(h)))
+        h = block.norm2(h.transpose(1, 2)).transpose(1, 2)
+        torch.testing.assert_close(block(x), x[..., 8:-8] + h)
+        gated = PGCBlock(dim=16, kernel_size=9, dilation=2, expansion=2)
+        assert count_params(block) < count_params(gated)
+
+    @pytest.mark.parametrize("gate", [True, False])
+    def test_group_norm_uses_one_scale_per_example(self, gate):
+        block = PGCBlock(dim=8, kernel_size=3, dilation=1, expansion=1, gate=gate, norm="group")
+        assert isinstance(block.norm1, torch.nn.GroupNorm) and block.norm1.num_groups == 1
+        assert isinstance(block.norm2, torch.nn.GroupNorm) and block.norm2.num_groups == 1
+        x = torch.randn(2, 8, 40)
+        assert block(x).shape == x.shape
+
+    def test_norm_types_differ_in_what_they_rescale(self):
+        x = torch.randn(1, 8, 30)
+        per_position = torch.rand(1, 1, 30) + 0.5
+        rms, group = make_channel_norm("rms", 8), make_channel_norm("group", 8)
+        # RMSNorm removes any positive per-position scale; GroupNorm removes only a global one.
+        torch.testing.assert_close(apply_channel_norm(rms, x * per_position), apply_channel_norm(rms, x))
+        torch.testing.assert_close(apply_channel_norm(group, 3 * x), apply_channel_norm(group, x), atol=1e-5, rtol=1e-5)
+        assert not torch.allclose(apply_channel_norm(group, x * per_position), apply_channel_norm(group, x), atol=1e-3)
+
+    def test_none_and_invalid_norm(self):
+        x = torch.randn(1, 8, 30)
+        assert torch.equal(apply_channel_norm(make_channel_norm("none", 8), x), x)
+        with pytest.raises(ValueError, match="Unknown norm"):
+            PGCBlock(dim=8, kernel_size=3, dilation=1, norm="layer")
+
+    def test_depthwise_only_accepts_norm(self):
+        block = PGCBlock(dim=8, kernel_size=3, dilation=1, expansion=0, norm="group")
+        assert isinstance(block.norm, torch.nn.GroupNorm)
+        assert block(torch.randn(1, 8, 20)).shape == (1, 8, 20)
+
+
+def _stem_blocks(model):
+    return [m for m in model.stem.modules() if isinstance(m, ConvNeXtV2Block)]
+
+
+class TestPomeranianGateAndNorm:
+    """Pomeranian passes ``gate``/``norm``/``stem_norm``/``stem_grn`` to its blocks."""
+
+    def test_defaults_match_explicit_flags(self):
+        torch.manual_seed(0)
+        default = Pomeranian(filters=16)
+        explicit = Pomeranian(filters=16, gate=True, norm="rms", stem_norm="rms", stem_grn=True)
+        assert {k: v.shape for k, v in default.state_dict().items()} == {
+            k: v.shape for k, v in explicit.state_dict().items()
+        }
+        explicit.load_state_dict(default.state_dict())
+        x = torch.randn(1, 4, 2112)
+        default.eval(), explicit.eval()
+        assert torch.equal(default(x).log_counts, explicit(x).log_counts)
+
+    @pytest.mark.parametrize("gate,norm", [(True, "group"), (False, "rms"), (False, "group")])
+    def test_variants_keep_geometry(self, gate, norm):
+        model = Pomeranian(filters=16, gate=gate, norm=norm)
+        output = model(torch.randn(2, 4, 2112))
+        assert output.logits.shape == (2, 1, 1024)
+        assert output.log_counts.shape == (2, 1)
+        assert all(layer.gate is gate and layer.norm_type == norm for layer in model.layers)
+
+    def test_stem_norm_follows_norm_unless_set(self):
+        assert all(isinstance(b.norm, torch.nn.GroupNorm) for b in _stem_blocks(Pomeranian(filters=16, norm="group")))
+        mixed = Pomeranian(filters=16, norm="group", stem_norm="rms")
+        assert all(isinstance(b.norm, torch.nn.RMSNorm) for b in _stem_blocks(mixed))
+        assert all(layer.norm_type == "group" for layer in mixed.layers)
+
+    def test_stem_grn_switch(self):
+        model = Pomeranian(filters=16, stem_grn=False)
+        assert all(isinstance(b.grn, torch.nn.Identity) for b in _stem_blocks(model))
+
+    def test_k5_passes_switches(self):
+        model = PomeranianK5(filters=16, gate=False, norm="group")
+        assert all(not layer.gate and layer.norm_type == "group" for layer in model.layers)
+        assert model(torch.randn(1, 4, 2112)).logits.shape == (1, 1, 1024)

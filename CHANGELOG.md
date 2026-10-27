@@ -27,6 +27,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pulls back.
 
 ### Added
+- **Pomeranian gate and normalization switches**: `PGCBlock(gate=..., norm=...)`,
+  `ConvNeXtV2Block(norm=...)` and `Pomeranian`/`PomeranianK5`
+  `gate`, `norm`, `stem_norm` and `stem_grn` arguments make each component
+  ablatable on its own. `gate=False` replaces `x * v` with `GELU(x)` and keeps
+  the projections. `norm` is `"rms"` (per position, default), `"group"` (one
+  scale per example over the whole sequence) or `"none"`. Defaults keep
+  parameter names and outputs identical, so existing checkpoints load
+  unchanged (outputs on the PBMC Pomeranian KL10 checkpoint are bit-identical
+  to the previous code). New helpers: `cerberus.layers.make_channel_norm` and
+  `apply_channel_norm`.
 - **Native Cherimoya components**: `cerberus.layers.CheriBlock` and
   `cerberus.models.CherimoyaNative` reimplement the architecture in plain
   PyTorch with upstream parameter names and seeded initialization, and

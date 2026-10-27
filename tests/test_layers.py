@@ -52,3 +52,11 @@ def test_pgc_block_shape():
     x = torch.randn(1, dim, length)
     out = block(x)
     assert out.shape == (1, dim, length)
+
+
+def test_convnextv2_block_group_norm():
+    block = ConvNeXtV2Block(channels_in=4, channels_out=16, kernel_size=11, padding="valid", norm="group")
+    assert isinstance(block.norm, torch.nn.GroupNorm) and block.norm.num_groups == 1
+    assert block(torch.randn(2, 4, 50)).shape == (2, 16, 40)
+    default = ConvNeXtV2Block(channels_in=4, channels_out=16, kernel_size=11)
+    assert isinstance(default.norm, torch.nn.RMSNorm) and default.norm.eps == 1e-6

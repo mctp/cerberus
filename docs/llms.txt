@@ -202,6 +202,8 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 ### `cerberus.layers`
 
 - **`one_vs_rest_contrast()`** — Subtract the mean of the other tasks along the final dimension.
+- **`make_channel_norm()`** — Build the normalization selected by ``norm`` for ``channels`` features.
+- **`apply_channel_norm()`** — Apply a :func:`make_channel_norm` module to ``x`` of shape ``(B, C, L)``.
 - **`class GRN1d(nn.Module)`** — ConvNeXt v2 GRN (Global Response Normalization) layer, adapted for 1d.
 - **`class ConvNeXtV2Block(nn.Module)`** — ConvNeXt V2 Block adapted for 1D genomic data.
 - **`class PGCBlock(nn.Module)`** — Projected Gated Convolution Block.

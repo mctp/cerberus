@@ -16,6 +16,40 @@ def one_vs_rest_contrast(values: torch.Tensor) -> torch.Tensor:
     return values - other_mean
 
 
+NORM_TYPES = ("rms", "group", "none")
+
+
+def make_channel_norm(norm: str, channels: int, eps: float | None = None) -> nn.Module:
+    """Build the normalization selected by ``norm`` for ``channels`` features.
+
+    - ``"rms"``: :class:`torch.nn.RMSNorm` over channels, one scale per position.
+    - ``"group"``: :class:`torch.nn.GroupNorm` with a single group, one scale
+      per example over the whole ``(C, L)`` plane (as in ``CheriBlock``).
+    - ``"none"``: identity.
+
+    Use :func:`apply_channel_norm` to apply it to a ``(B, C, L)`` tensor.
+    """
+    if norm == "rms":
+        return nn.RMSNorm(channels, eps=eps)
+    if norm == "group":
+        return nn.GroupNorm(1, channels, eps=1e-5 if eps is None else eps)
+    if norm == "none":
+        return nn.Identity()
+    raise ValueError(f"Unknown norm {norm!r}; expected one of {NORM_TYPES}")
+
+
+def apply_channel_norm(module: nn.Module, x: torch.Tensor) -> torch.Tensor:
+    """Apply a :func:`make_channel_norm` module to ``x`` of shape ``(B, C, L)``.
+
+    Normalization runs in float32 and the result is cast back to ``x``'s dtype.
+    """
+    if isinstance(module, nn.RMSNorm):
+        return module(x.transpose(1, 2).float()).type_as(x).transpose(1, 2)
+    if isinstance(module, nn.GroupNorm):
+        return module(x.float()).type_as(x)
+    return module(x)
+
+
 class GRN1d(nn.Module):
     """
     ConvNeXt v2 GRN (Global Response Normalization) layer, adapted for 1d.
@@ -43,12 +77,17 @@ class ConvNeXtV2Block(nn.Module):
 
     Structure:
     - Depthwise Conv1d (Spatial mixing)
-    - LayerNorm
+    - Normalization (``norm``; default per-position RMSNorm)
     - Pointwise Conv1d (Channel expansion)
     - GELU
-    - GRN (Global Response Normalization)
+    - GRN (Global Response Normalization, ``grn``)
     - Pointwise Conv1d (Channel compression)
     - Residual connection
+
+    Args:
+        norm: ``"rms"`` (default; per-position RMSNorm, eps 1e-6), ``"group"``
+            (one scale per example over the whole sequence) or ``"none"``.
+            See :func:`make_channel_norm`.
     """
 
     def __init__(
@@ -61,6 +100,7 @@ class ConvNeXtV2Block(nn.Module):
         grn: bool = True,
         dilation_rate: int = 1,
         padding: str = "same",
+        norm: str = "rms",
     ) -> None:
         super().__init__()
         self.res_early = channels_in == channels_out
@@ -74,7 +114,8 @@ class ConvNeXtV2Block(nn.Module):
             dilation=dilation_rate,
         )  # depthwise conv
         ## shift from original LayerNorm to more recent RMSNorm
-        self.norm = nn.RMSNorm(channels_out, eps=1e-6)
+        self.norm_type = norm
+        self.norm = make_channel_norm(norm, channels_out, eps=1e-6 if norm == "rms" else None)
         self.pwconv1 = nn.Linear(
             channels_out, self.inv_bottleneckwidth
         )  # pointwise/1x1 convs, implemented with linear layers
@@ -93,8 +134,11 @@ class ConvNeXtV2Block(nn.Module):
             x = self.dwconv(x)
             x_ = x
 
-        x = x.permute(0, 2, 1)
-        x = self.norm(x.float()).type_as(x)
+        if self.norm_type == "rms":
+            x = x.permute(0, 2, 1)
+            x = self.norm(x.float()).type_as(x)
+        else:
+            x = apply_channel_norm(self.norm, x).permute(0, 2, 1)
         x = self.pwconv1(x)
         x = self.act(x)
         x = self.grn(x)
@@ -143,6 +187,15 @@ class PGCBlock(nn.Module):
     The tower features remain independent per-channel — useful for ablation
     studies testing whether inter-channel mixing matters.
 
+    Ungated mode (``gate=False``, expansion >= 1): the value branch is removed,
+    so step 1 projects to ``hidden_dim`` only and step 5 becomes ``GELU(X_conv)``.
+    Projections, channel mixing and the depthwise convolution are unchanged.
+
+    Both modes accept ``norm`` for every normalization in the block: ``"rms"``
+    (default; one scale per position), ``"group"`` (one scale per example over
+    the whole sequence) or ``"none"``. See :func:`make_channel_norm`. Gating
+    without per-position normalization can grow multiplicatively with depth.
+
     Args:
         dim (int): Input/Output dimension.
         kernel_size (int): Kernel size for depthwise convolution.
@@ -151,6 +204,9 @@ class PGCBlock(nn.Module):
             When set to 0, the block operates in depthwise-only mode.
         dropout (float): Dropout rate.
         padding (str): Padding mode. Default: 'same'.
+        gate (bool): Multiply the convolved branch by the value branch.
+            Default: True.
+        norm (str): Normalization type. Default: ``"rms"``.
     """
 
     def __init__(
@@ -161,15 +217,19 @@ class PGCBlock(nn.Module):
         expansion: int = 2,
         dropout: float = 0.1,
         padding: str = "same",
+        gate: bool = True,
+        norm: str = "rms",
     ):
         super().__init__()
 
         self.dim = dim
         self.depthwise_only = expansion == 0
+        self.gate = gate
+        self.norm_type = norm
 
         if self.depthwise_only:
             # Depthwise-only: norm -> conv -> dropout -> residual
-            self.norm = nn.RMSNorm(dim)
+            self.norm = make_channel_norm(norm, dim)
             self.conv = nn.Conv1d(
                 dim,
                 dim,
@@ -183,11 +243,12 @@ class PGCBlock(nn.Module):
             self.hidden_dim = dim * expansion
 
             # 1. Input Projection (Expansion)
-            # We project to 2 * hidden_dim to split into X and V
-            self.in_proj = nn.Conv1d(dim, 2 * self.hidden_dim, kernel_size=1)
+            # Gated: project to 2 * hidden_dim to split into X and V
+            projected = (2 if gate else 1) * self.hidden_dim
+            self.in_proj = nn.Conv1d(dim, projected, kernel_size=1)
 
             # 2. Norm after projection
-            self.norm1 = nn.RMSNorm(2 * self.hidden_dim)
+            self.norm1 = make_channel_norm(norm, projected)
 
             # 3. Depthwise Conv
             # Applied to X part only (first half)
@@ -204,7 +265,8 @@ class PGCBlock(nn.Module):
             self.out_proj = nn.Conv1d(self.hidden_dim, dim, kernel_size=1)
 
             # 5. Norm & Dropout
-            self.norm2 = nn.RMSNorm(dim)
+            self.norm2 = make_channel_norm(norm, dim)
+            self.act = nn.Identity() if gate else nn.GELU()
             self.dropout = nn.Dropout(dropout)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -213,48 +275,47 @@ class PGCBlock(nn.Module):
 
         if self.depthwise_only:
             # Pre-norm -> depthwise conv -> dropout
-            x = x.transpose(1, 2)
-            x = self.norm(x.float()).type_as(x)
-            x = x.transpose(1, 2)
+            x = apply_channel_norm(self.norm, x)
             x = self.conv(x)
             x = self.dropout(x)
         else:
             # 1. Project
             x = self.in_proj(x)
 
-            # 2. Norm (requires B, L, C)
-            x = x.transpose(1, 2)  # (B, L, C)
-            x = self.norm1(x.float()).type_as(x)
-            x = x.transpose(1, 2)  # (B, C, L)
+            # 2. Norm
+            x = apply_channel_norm(self.norm1, x)
 
-            # 3. Split
-            x, v = torch.chunk(x, 2, dim=1)
+            # 3. Split (gated only)
+            if self.gate:
+                x, v = torch.chunk(x, 2, dim=1)
 
             # 4. Depthwise Conv on X
             x = self.conv(x)
 
-            # If valid padding reduced x size, crop v to match
-            if x.shape[-1] != v.shape[-1]:
-                diff = v.shape[-1] - x.shape[-1]
-                if diff > 0:
-                    crop_l = diff // 2
-                    crop_r = diff - crop_l
-                    v = v[..., crop_l:-crop_r]
-                elif diff < 0:
-                    raise ValueError(
-                        f"Conv output larger than input? {x.shape} vs {v.shape}"
-                    )
+            if self.gate:
+                # If valid padding reduced x size, crop v to match
+                if x.shape[-1] != v.shape[-1]:
+                    diff = v.shape[-1] - x.shape[-1]
+                    if diff > 0:
+                        crop_l = diff // 2
+                        crop_r = diff - crop_l
+                        v = v[..., crop_l:-crop_r]
+                    elif diff < 0:
+                        raise ValueError(
+                            f"Conv output larger than input? {x.shape} vs {v.shape}"
+                        )
 
-            # 5. Gating
-            x = x * v
+                # 5. Gating
+                x = x * v
+            else:
+                # 5. Ungated: pointwise nonlinearity instead of the product
+                x = self.act(x)
 
             # 6. Output Project
             x = self.out_proj(x)
 
-            # 7. Norm & Dropout (requires B, L, C)
-            x = x.transpose(1, 2)
-            x = self.norm2(x.float()).type_as(x)
-            x = x.transpose(1, 2)
+            # 7. Norm & Dropout
+            x = apply_channel_norm(self.norm2, x)
 
             x = self.dropout(x)
 
