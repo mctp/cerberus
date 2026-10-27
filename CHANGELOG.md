@@ -27,6 +27,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pulls back.
 
 ### Added
+- **Native Cherimoya components**: `cerberus.layers.CheriBlock` and
+  `cerberus.models.CherimoyaNative` reimplement the architecture in plain
+  PyTorch with upstream parameter names and seeded initialization, and
+  `CherimoyaNative.from_upstream_checkpoint` loads upstream weights without
+  the upstream package. Tests compare initialization, outputs and input
+  gradients with values recorded from upstream `cherimoya==0.2.1`, which is
+  not a dependency. The upstream training recipe is available as independent switches:
+  - `cerberus.loss.UncertaintyWeightedLoss` (learned profile/count scales
+    with upstream's squared-log regularizer and gradient-based freezing);
+  - `optimizer="muon_adamw"` (`torch.optim.Muon` on `nn.Linear` weights,
+    AdamW elsewhere), with trainable loss parameters on their own SGD
+    optimizer for any model optimizer (`CompositeOptimizer`);
+  - `scheduler_type="warmup_cosine"` (per-step linear warmup, cosine to an
+    absolute floor, optional constant groups);
+  - `TrainConfig.ema_decay` (`ExponentialMovingAverage` callback: EMA
+    weights for validation, checkpoints and the final model);
+  - `TrainConfig.checkpoint_monitor`/`checkpoint_mode` for checkpoint
+    selection and early stopping (e.g. maximum validation count Pearson).
+  New `TrainConfig` fields (`optimizer_args`, `ema_decay`,
+  `checkpoint_monitor`, `checkpoint_mode`) have defaults that keep existing
+  behavior. Losses may define `on_train_epoch_end`, which `CerberusModule`
+  calls at each training epoch end.
 - **OVR/KL training CLI**: expose OVR Huber and softmax-KL parameters, resolve
   loss and metric configuration independently of model architecture, and
   centralize objective conflicts and parameter validation for fixed cosine,

@@ -1,5 +1,6 @@
 import inspect
 import logging
+import math
 from typing import Any
 
 import pytorch_lightning as pl
@@ -10,7 +11,6 @@ from pytorch_lightning.callbacks import (
     LearningRateMonitor,
     ModelCheckpoint,
 )
-from timm.optim._optim_factory import create_optimizer_v2
 from timm.scheduler.scheduler_factory import create_scheduler_v2
 from torchmetrics import MetricCollection
 
@@ -21,7 +21,9 @@ from cerberus.config import (
     SamplerConfig,
     TrainConfig,
 )
+from cerberus.ema import ExponentialMovingAverage
 from cerberus.loss import CerberusLoss
+from cerberus.optim import build_optimizer, warmup_cosine_scheduler
 from cerberus.plots import save_count_scatter
 from cerberus.utils import import_class
 
@@ -123,15 +125,9 @@ class CerberusModule(pl.LightningModule):
         if self.train_config is None:
             raise RuntimeError("Cannot configure optimizers: train_config is missing.")
 
-        # Create optimizer using timm
-        optimizer = create_optimizer_v2(
-            self.model,
-            opt=self.train_config.optimizer,
-            lr=self.train_config.learning_rate,
-            weight_decay=self.train_config.weight_decay,
-            filter_bias_and_bn=self.train_config.filter_bias_and_bn,
-            eps=self.train_config.adam_eps,
-        )
+        # timm optimizers, or the routed Muon/AdamW split; trainable loss
+        # parameters get their own optimizer (see cerberus.optim).
+        optimizer = build_optimizer(self.model, self.criterion, self.train_config)
 
         optim_conf = {
             "optimizer": optimizer,
@@ -141,7 +137,19 @@ class CerberusModule(pl.LightningModule):
         scheduler_type = self.train_config.scheduler_type
         scheduler_args = self.train_config.scheduler_args
 
-        if scheduler_type != "default":
+        if scheduler_type == "warmup_cosine":
+            max_epochs = self.train_config.max_epochs
+            steps_per_epoch = math.ceil(
+                self.trainer.estimated_stepping_batches / max_epochs
+            )
+            optim_conf["lr_scheduler"] = {
+                "scheduler": warmup_cosine_scheduler(
+                    optimizer, steps_per_epoch, max_epochs, **scheduler_args
+                ),
+                "interval": "step",
+                "frequency": 1,
+            }
+        elif scheduler_type != "default":
             # Create scheduler using timm
             scheduler, _ = create_scheduler_v2(
                 optimizer, sched=scheduler_type, **scheduler_args
@@ -221,11 +229,23 @@ class CerberusModule(pl.LightningModule):
     ) -> torch.Tensor:
         return self._shared_step(batch, batch_idx, "val_")
 
+    def on_after_backward(self) -> None:
+        # Losses with trainable state may need gradients before Lightning
+        # clears them for validation (see UncertaintyWeightedLoss).
+        hook = getattr(self.criterion, "on_after_backward", None)
+        if callable(hook):
+            hook()
+
     def on_train_epoch_end(self):
         # Log aggregated metrics
         metrics = self.train_metrics.compute()
         self.log_dict(metrics, sync_dist=True)
         self.train_metrics.reset()
+        # Losses with trainable state (e.g. UncertaintyWeightedLoss) may
+        # update it at epoch boundaries.
+        hook = getattr(self.criterion, "on_train_epoch_end", None)
+        if callable(hook):
+            hook()
 
     def _resolve_val_scatter_spec(self) -> tuple[Any, dict[str, str]] | None:
         """Return the Pearson metric + ``save_count_scatter`` kwargs to use.
@@ -286,7 +306,10 @@ def configure_callbacks(
     use_logger: bool = True,
 ) -> list[pl.Callback]:
     """
-    Helper to configure default callbacks (LearningRateMonitor, ModelCheckpoint, EarlyStopping).
+    Helper to configure default callbacks (LearningRateMonitor, ModelCheckpoint,
+    EarlyStopping, and ExponentialMovingAverage when ``ema_decay`` is set).
+    Checkpoint selection and early stopping follow
+    ``train_config.checkpoint_monitor`` / ``checkpoint_mode``.
 
     Args:
         train_config: Training configuration.
@@ -312,8 +335,8 @@ def configure_callbacks(
     if enable_checkpointing:
         add_if_missing(
             ModelCheckpoint,
-            monitor="val_loss",
-            mode="min",
+            monitor=train_config.checkpoint_monitor,
+            mode=train_config.checkpoint_mode,
             save_top_k=1,
             save_last=True,
             filename="checkpoint-{epoch:02d}-{val_loss:.4f}",
@@ -322,10 +345,14 @@ def configure_callbacks(
     # 3. EarlyStopping
     add_if_missing(
         EarlyStopping,
-        monitor="val_loss",
+        monitor=train_config.checkpoint_monitor,
         patience=train_config.patience,
-        mode="min",
+        mode=train_config.checkpoint_mode,
     )
+
+    # 4. Exponential moving average of the weights
+    if train_config.ema_decay is not None:
+        add_if_missing(ExponentialMovingAverage, decay=train_config.ema_decay)
 
     return current_callbacks
 

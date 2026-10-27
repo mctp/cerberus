@@ -22,6 +22,7 @@ from .download import (
     download_dataset,
     download_human_reference,
 )
+from .ema import ExponentialMovingAverage
 from .freeze import FreezeReport, apply_freeze, maybe_promote_ddp_strategy
 from .genome import (
     create_genome_config,
@@ -39,6 +40,12 @@ from .metrics import (
     PerTaskPearsonCorrCoef,
 )
 from .module import CerberusModule, instantiate, instantiate_model
+from .optim import (
+    CompositeOptimizer,
+    build_optimizer,
+    split_muon_parameters,
+    warmup_cosine_scheduler,
+)
 from .output import reduce_peak_regression_tensors
 from .predict_variants import (
     VariantResult,
@@ -127,6 +134,12 @@ __all__ = [
     "resolve_adaptive_loss_args",
     "train_single",
     "train_multi",
+    # Optimization
+    "CompositeOptimizer",
+    "build_optimizer",
+    "split_muon_parameters",
+    "warmup_cosine_scheduler",
+    "ExponentialMovingAverage",
     # Pseudocount calibration
     "resolve_read_coverage_pseudocount",
     "resolve_noise_floor_pseudocount",

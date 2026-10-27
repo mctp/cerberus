@@ -132,7 +132,7 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 ### `cerberus.module`
 
 - **`class CerberusModule(pl.LightningModule)`** — PyTorch Lightning Module for Sequence-to-Function models.
-- **`configure_callbacks()`** — Helper to configure default callbacks (LearningRateMonitor, ModelCheckpoint, EarlyStopping).
+- **`configure_callbacks()`** — Helper to configure default callbacks (LearningRateMonitor, ModelCheckpoint,
 - **`instantiate_model()`** — Instantiates just the user model (backbone) from configurations.
 - **`instantiate()`** — Factory function to instantiate a CerberusModule from configurations.
 - **`instantiate_metrics_and_loss()`** — Instantiates metrics and loss functions from model configuration.
@@ -180,6 +180,7 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 - **`class CoupledNegativeBinomialMultinomialLoss(NegativeBinomialMultinomialLoss)`** — Negative Binomial Multinomial Loss (Coupled).
 - **`class DifferentialCountLoss(nn.Module)`** — Differential count-head loss supervising pc-shrunk predicted log-ratios.
 - **`class DalmatianLoss(nn.Module)`** — Peak-conditioned factorized loss for the Dalmatian architecture.
+- **`class UncertaintyWeightedLoss(nn.Module)`** — Learned loss balancing in the form used by upstream Cherimoya.
 
 ### `cerberus.metrics`
 
@@ -206,6 +207,7 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 - **`class PGCBlock(nn.Module)`** — Projected Gated Convolution Block.
 - **`class DilatedResidualBlock(nn.Module)`** — Dilated Residual Block for BPNet.
 - **`class SimpleResidualBlock(nn.Module)`** — Conv1d + ReLU residual block with valid padding.
+- **`class CheriBlock(nn.Module)`** — Cherimoya's Cheri block, written in plain PyTorch on ``(B, C, L)`` input.
 
 ### `cerberus.model_ensemble`
 

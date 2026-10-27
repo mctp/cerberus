@@ -268,13 +268,17 @@ class TrainConfig(BaseModel):
     # Weight decay
     weight_decay: float
 
-    # Optimizer name (e.g. "adamw")
+    # Optimizer name: any timm optimizer (e.g. "adamw"), or "muon_adamw" for
+    # torch.optim.Muon on nn.Linear weights and AdamW on everything else.
     optimizer: str
 
-    # Scheduler type (e.g. "default", "cosine").
+    # Scheduler type: "default" (none), "warmup_cosine" (Cerberus), or a timm
+    # scheduler name (e.g. "cosine").
     scheduler_type: str
 
-    # Arguments for scheduler (passed to timm.scheduler.create_scheduler_v2).
+    # Arguments for the scheduler. timm schedulers receive them via
+    # timm.scheduler.create_scheduler_v2; "warmup_cosine" takes warmup_epochs,
+    # start_factor, min_lr and constant_groups.
     scheduler_args: dict[str, Any]
 
     # Whether to exclude bias and batch norm from weight decay
@@ -295,7 +299,27 @@ class TrainConfig(BaseModel):
     # Passed directly to pl.Trainer as gradient_clip_val.
     # A value of 1.0 is a reasonable safeguard for unnormalized networks like BPNet.
     gradient_clip_val: float | None
+
+    # Optimizer options beyond the shared fields (default: {}).
+    # "muon_adamw": muon_lr and muon_weight_decay (required), muon_momentum,
+    # muon_exclude (module names kept on AdamW, e.g. output heads).
+    # Trainable loss parameters (any optimizer): loss_lr, loss_momentum,
+    # loss_weight_decay for their SGD optimizer.
+    optimizer_args: dict[str, Any]
+
+    # EMA decay of the weights used for validation, checkpoints and the final
+    # model (default: None = disabled).
+    ema_decay: float | None
+
+    # Metric that selects the best checkpoint and drives early stopping
+    # (default: "val_loss"), and whether lower or higher is better (default: "min").
+    checkpoint_monitor: str
+    checkpoint_mode: Literal["min", "max"]
 ```
+
+The last four fields have defaults, so existing configurations and saved
+`hparams.yaml` files load unchanged. See
+[Cherimoya (native)](models.md#cherimoya-native) for how they combine.
 
 *Note: Runtime parameters like `num_workers`, `in_memory`, `precision`, `matmul_precision`, `compile`, and `run_test` are passed directly to the `train_single`/`train_multi` functions, not included in `TrainConfig`.*
 

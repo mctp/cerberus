@@ -437,3 +437,69 @@ class SimpleResidualBlock(nn.Module):
                 x = x[..., crop : crop + out.shape[-1]]
             return out + x
         return out
+
+
+class CheriBlock(nn.Module):
+    """Cherimoya's Cheri block, written in plain PyTorch on ``(B, C, L)`` input.
+
+    Structure:
+    - 3-tap dilated depthwise convolution, zero padded, no bias
+    - Per-example layer normalization over the whole ``(C, L)`` plane, with
+      no affine parameters (``group_norm`` with one group)
+    - Pointwise expansion ``C -> expansion * C``, tanh-approximate GELU and
+      pointwise contraction back to ``C``, both without bias
+    - Residual connection ``x + residual_scale * mlp``
+
+    Parameter names and shapes match the upstream ``cherimoya.CheriBlock``
+    state dict (``conv_weight`` is ``(3, C)``; ``linear1``/``linear2`` are
+    ``nn.Linear`` weights), so upstream weights load unchanged. The
+    pointwise projections are applied as 1x1 convolutions to stay in
+    channel-first layout. Upstream's Triton kernels are not reproduced; the
+    function is that of its pure-PyTorch reference path.
+
+    Args:
+        n_filters: Number of channels.
+        dilation: Spacing between the three depthwise taps.
+        expansion: Width multiplier of the pointwise MLP. Default: 2.
+        residual_scale: Fixed scale on the MLP branch. Default: 0.15.
+        eps: Variance offset of the normalization. Default: 1e-3 (upstream).
+        generator: Optional generator for the truncated-normal
+            initialization (std 0.02), drawn in upstream order.
+    """
+
+    def __init__(
+        self,
+        n_filters: int,
+        dilation: int,
+        expansion: int = 2,
+        residual_scale: float = 0.15,
+        eps: float = 1e-3,
+        generator: torch.Generator | None = None,
+    ):
+        super().__init__()
+        self.n_filters = n_filters
+        self.dilation = dilation
+        self.residual_scale = residual_scale
+        self.eps = eps
+        hidden = expansion * n_filters
+        self.conv_weight = nn.Parameter(torch.empty(3, n_filters))
+        self.linear1 = nn.Linear(n_filters, hidden, bias=False)
+        self.linear2 = nn.Linear(hidden, n_filters, bias=False)
+        self.activation = nn.GELU(approximate="tanh")
+        for weight in (self.conv_weight, self.linear1.weight, self.linear2.weight):
+            nn.init.trunc_normal_(weight, std=0.02, generator=generator)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        depthwise = self.conv_weight.t().unsqueeze(1)  # (C, 1, 3)
+        h = nn.functional.conv1d(
+            x,
+            depthwise,
+            padding=self.dilation,
+            dilation=self.dilation,
+            groups=self.n_filters,
+        )
+        h = nn.functional.group_norm(h.float(), 1, eps=self.eps).type_as(h)
+        h = nn.functional.conv1d(h, self.linear1.weight.unsqueeze(-1))
+        h = self.activation(h)
+        h = nn.functional.conv1d(h, self.linear2.weight.unsqueeze(-1))
+        return x + h * self.residual_scale

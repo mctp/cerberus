@@ -199,6 +199,15 @@ class TrainConfig(BaseModel):
         adam_eps: Epsilon for Adam/AdamW numerical stability.
         gradient_clip_val: Maximum gradient norm for clipping (``None`` to
             disable).
+        optimizer_args: Optimizer options beyond the shared fields, e.g. the
+            Muon settings of ``optimizer="muon_adamw"`` and the SGD settings
+            for trainable loss parameters (see :func:`cerberus.optim.build_optimizer`).
+        ema_decay: Decay of an exponential moving average of the weights used
+            for validation, checkpoints and the final model (``None`` to
+            disable; see :class:`cerberus.ema.ExponentialMovingAverage`).
+        checkpoint_monitor: Logged metric that selects the best checkpoint
+            and drives early stopping.
+        checkpoint_mode: ``'min'`` or ``'max'`` for ``checkpoint_monitor``.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -215,6 +224,10 @@ class TrainConfig(BaseModel):
     reload_dataloaders_every_n_epochs: int = Field(ge=0)
     adam_eps: float = Field(gt=0)
     gradient_clip_val: float | None = Field(default=None, gt=0)
+    optimizer_args: dict[str, Any] = Field(default_factory=dict)
+    ema_decay: float | None = Field(default=None, gt=0, lt=1)
+    checkpoint_monitor: str = "val_loss"
+    checkpoint_mode: Literal["min", "max"] = "min"
 
 
 class PretrainedConfig(BaseModel):

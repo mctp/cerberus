@@ -906,6 +906,98 @@ Internally, pretrained configs use `source` and `target` fields to support flexi
 | Full Dalmatian checkpoint → whole Dalmatian | None | None |
 | Standalone Pomeranian → Dalmatian signal | None | "signal_model" |
 
+## Cherimoya (native)
+
+**Implementation**: `cerberus.models.CherimoyaNative`, built from
+`cerberus.layers.CheriBlock`. Plain PyTorch; the upstream package is not
+required.
+
+The architecture matches upstream Cherimoya with unstranded outputs and no
+control tracks: a kernel-21 stem with tanh GELU, `n_layers` Cheri blocks
+with dilations `1, 2, ..., 2**(n_layers-1)`, a kernel-75 profile head, and a
+count head on the mean of the trimmed trunk features. Each `CheriBlock`
+applies a 3-tap dilated depthwise convolution, a per-example normalization
+over the whole `(channels, length)` plane (`group_norm` with one group,
+eps `1e-3`), a bias-free `C -> expansion*C -> C` MLP with tanh GELU, and a
+residual scaled by `residual_scale`.
+
+- Parameter names, shapes and the seeded initialization order match
+  upstream, so `random_state=42` gives upstream's initial weights.
+- `CherimoyaNative.from_upstream_checkpoint(path, output_channels)` loads
+  an upstream `.torch` checkpoint (dropping its loss weights).
+- Counts predict `log(total + 1)`; use `count_pseudocount=1.0`.
+- Tests check initialization, outputs and input gradients against values
+  recorded from upstream `cherimoya==0.2.1`; the upstream package is not a
+  dependency.
+- Not reproduced: upstream's Triton kernels, control tracks, and stranded
+  (joint-multinomial) signal groups. On an A100, eager training steps take
+  about 1.4x upstream's fused-kernel time.
+
+### The upstream recipe as independent switches
+
+Each piece of upstream's training recipe is a separate Cerberus option, so
+any one can be turned on or off without the others:
+
+| Piece | Cerberus option |
+|---|---|
+| Learned profile/count loss weights | `loss_cls="cerberus.loss.UncertaintyWeightedLoss"` |
+| Muon for block projections, AdamW otherwise | `optimizer="muon_adamw"` + `optimizer_args` |
+| SGD with momentum for the loss weights | `optimizer_args` `loss_lr`, `loss_momentum` |
+| Linear warmup then cosine decay, per step | `scheduler_type="warmup_cosine"` |
+| EMA weights for validation and checkpoints | `ema_decay=0.999` |
+| Select by validation count Pearson | `checkpoint_monitor="val_pearson_log_counts"`, `checkpoint_mode="max"` |
+
+`UncertaintyWeightedLoss` wraps a profile/count loss and learns one scale
+`sigma_k` per component: `sum_k L_k / (2 sigma_k^2) + sum_k log(sigma_k)^2`
+(upstream's squared-log variant of Kendall et al. 2018). Once the profile
+scale's gradient magnitude from the last training step falls below
+`freeze_grad_threshold` at an epoch end, the scales stop learning and the
+regularizer is dropped. With one output channel this equals upstream's
+per-group weighting; with several channels it learns one scale per loss
+component, not per channel.
+
+The configuration below reproduces upstream's single-track recipe
+(muon_lr 0.025, AdamW lr 1e-3, two warmup epochs from 1% of the LR, cosine
+to 1e-5, EMA 0.999). On seven PBMC single-task models it matched the
+upstream run within 0.001-0.005 Pearson r on held-out OCRs (one seed each).
+
+```python
+from cerberus.config import ModelConfig, TrainConfig
+
+model_config = ModelConfig(
+    name="CherimoyaNative",
+    model_cls="cerberus.models.cherimoya_native.CherimoyaNative",
+    model_args={"output_channels": ["B_cell"], "random_state": 42},
+    loss_cls="cerberus.loss.UncertaintyWeightedLoss",
+    loss_args={
+        "base_loss_cls": "cerberus.models.bpnet.BPNetLoss",
+        "base_loss_args": {"alpha": 1.0, "beta": 1.0},
+    },
+    metrics_cls="cerberus.models.bpnet.BPNetMetricCollection",
+    metrics_args={},
+    pretrained=[],
+    count_pseudocount=1.0,
+)
+train_config = TrainConfig(
+    batch_size=64, max_epochs=20, patience=20,
+    optimizer="muon_adamw", learning_rate=1e-3, weight_decay=0.0, adam_eps=1e-8,
+    optimizer_args={"muon_lr": 0.025, "muon_weight_decay": 0.03,
+                    "muon_exclude": ["linear"], "loss_lr": 1e-3, "loss_momentum": 0.9},
+    scheduler_type="warmup_cosine",
+    scheduler_args={"warmup_epochs": 2, "start_factor": 0.01, "min_lr": 1e-5,
+                    "constant_groups": ["loss_weights"]},
+    ema_decay=0.999,
+    checkpoint_monitor="val_pearson_log_counts", checkpoint_mode="max",
+    filter_bias_and_bn=False, reload_dataloaders_every_n_epochs=0,
+)
+```
+
+Train with `matmul_precision="high"` to match upstream's TF32 setting.
+`muon_exclude=["linear"]` keeps the count head on AdamW, as upstream does.
+The switches are model-agnostic: `muon_adamw` routes every `nn.Linear`
+weight not excluded, and `UncertaintyWeightedLoss` wraps any loss of the
+BPNet/MSE-multinomial family.
+
 ## ChromBPNet
 
 **Implementation**: `cerberus.models.ChromBPNet`

@@ -1386,13 +1386,17 @@ class TrainConfig(BaseModel):
     # Weight decay
     weight_decay: float
 
-    # Optimizer name (e.g. "adamw")
+    # Optimizer name: any timm optimizer (e.g. "adamw"), or "muon_adamw" for
+    # torch.optim.Muon on nn.Linear weights and AdamW on everything else.
     optimizer: str
 
-    # Scheduler type (e.g. "default", "cosine").
+    # Scheduler type: "default" (none), "warmup_cosine" (Cerberus), or a timm
+    # scheduler name (e.g. "cosine").
     scheduler_type: str
 
-    # Arguments for scheduler (passed to timm.scheduler.create_scheduler_v2).
+    # Arguments for the scheduler. timm schedulers receive them via
+    # timm.scheduler.create_scheduler_v2; "warmup_cosine" takes warmup_epochs,
+    # start_factor, min_lr and constant_groups.
     scheduler_args: dict[str, Any]
 
     # Whether to exclude bias and batch norm from weight decay
@@ -1413,7 +1417,27 @@ class TrainConfig(BaseModel):
     # Passed directly to pl.Trainer as gradient_clip_val.
     # A value of 1.0 is a reasonable safeguard for unnormalized networks like BPNet.
     gradient_clip_val: float | None
+
+    # Optimizer options beyond the shared fields (default: {}).
+    # "muon_adamw": muon_lr and muon_weight_decay (required), muon_momentum,
+    # muon_exclude (module names kept on AdamW, e.g. output heads).
+    # Trainable loss parameters (any optimizer): loss_lr, loss_momentum,
+    # loss_weight_decay for their SGD optimizer.
+    optimizer_args: dict[str, Any]
+
+    # EMA decay of the weights used for validation, checkpoints and the final
+    # model (default: None = disabled).
+    ema_decay: float | None
+
+    # Metric that selects the best checkpoint and drives early stopping
+    # (default: "val_loss"), and whether lower or higher is better (default: "min").
+    checkpoint_monitor: str
+    checkpoint_mode: Literal["min", "max"]
 ```
+
+The last four fields have defaults, so existing configurations and saved
+`hparams.yaml` files load unchanged. See
+[Cherimoya (native)](models.md#cherimoya-native) for how they combine.
 
 *Note: Runtime parameters like `num_workers`, `in_memory`, `precision`, `matmul_precision`, `compile`, and `run_test` are passed directly to the `train_single`/`train_multi` functions, not included in `TrainConfig`.*
 
@@ -3625,6 +3649,98 @@ Internally, pretrained configs use `source` and `target` fields to support flexi
 | Full Dalmatian checkpoint → whole Dalmatian | None | None |
 | Standalone Pomeranian → Dalmatian signal | None | "signal_model" |
 
+## Cherimoya (native)
+
+**Implementation**: `cerberus.models.CherimoyaNative`, built from
+`cerberus.layers.CheriBlock`. Plain PyTorch; the upstream package is not
+required.
+
+The architecture matches upstream Cherimoya with unstranded outputs and no
+control tracks: a kernel-21 stem with tanh GELU, `n_layers` Cheri blocks
+with dilations `1, 2, ..., 2**(n_layers-1)`, a kernel-75 profile head, and a
+count head on the mean of the trimmed trunk features. Each `CheriBlock`
+applies a 3-tap dilated depthwise convolution, a per-example normalization
+over the whole `(channels, length)` plane (`group_norm` with one group,
+eps `1e-3`), a bias-free `C -> expansion*C -> C` MLP with tanh GELU, and a
+residual scaled by `residual_scale`.
+
+- Parameter names, shapes and the seeded initialization order match
+  upstream, so `random_state=42` gives upstream's initial weights.
+- `CherimoyaNative.from_upstream_checkpoint(path, output_channels)` loads
+  an upstream `.torch` checkpoint (dropping its loss weights).
+- Counts predict `log(total + 1)`; use `count_pseudocount=1.0`.
+- Tests check initialization, outputs and input gradients against values
+  recorded from upstream `cherimoya==0.2.1`; the upstream package is not a
+  dependency.
+- Not reproduced: upstream's Triton kernels, control tracks, and stranded
+  (joint-multinomial) signal groups. On an A100, eager training steps take
+  about 1.4x upstream's fused-kernel time.
+
+### The upstream recipe as independent switches
+
+Each piece of upstream's training recipe is a separate Cerberus option, so
+any one can be turned on or off without the others:
+
+| Piece | Cerberus option |
+|---|---|
+| Learned profile/count loss weights | `loss_cls="cerberus.loss.UncertaintyWeightedLoss"` |
+| Muon for block projections, AdamW otherwise | `optimizer="muon_adamw"` + `optimizer_args` |
+| SGD with momentum for the loss weights | `optimizer_args` `loss_lr`, `loss_momentum` |
+| Linear warmup then cosine decay, per step | `scheduler_type="warmup_cosine"` |
+| EMA weights for validation and checkpoints | `ema_decay=0.999` |
+| Select by validation count Pearson | `checkpoint_monitor="val_pearson_log_counts"`, `checkpoint_mode="max"` |
+
+`UncertaintyWeightedLoss` wraps a profile/count loss and learns one scale
+`sigma_k` per component: `sum_k L_k / (2 sigma_k^2) + sum_k log(sigma_k)^2`
+(upstream's squared-log variant of Kendall et al. 2018). Once the profile
+scale's gradient magnitude from the last training step falls below
+`freeze_grad_threshold` at an epoch end, the scales stop learning and the
+regularizer is dropped. With one output channel this equals upstream's
+per-group weighting; with several channels it learns one scale per loss
+component, not per channel.
+
+The configuration below reproduces upstream's single-track recipe
+(muon_lr 0.025, AdamW lr 1e-3, two warmup epochs from 1% of the LR, cosine
+to 1e-5, EMA 0.999). On seven PBMC single-task models it matched the
+upstream run within 0.001-0.005 Pearson r on held-out OCRs (one seed each).
+
+```python
+from cerberus.config import ModelConfig, TrainConfig
+
+model_config = ModelConfig(
+    name="CherimoyaNative",
+    model_cls="cerberus.models.cherimoya_native.CherimoyaNative",
+    model_args={"output_channels": ["B_cell"], "random_state": 42},
+    loss_cls="cerberus.loss.UncertaintyWeightedLoss",
+    loss_args={
+        "base_loss_cls": "cerberus.models.bpnet.BPNetLoss",
+        "base_loss_args": {"alpha": 1.0, "beta": 1.0},
+    },
+    metrics_cls="cerberus.models.bpnet.BPNetMetricCollection",
+    metrics_args={},
+    pretrained=[],
+    count_pseudocount=1.0,
+)
+train_config = TrainConfig(
+    batch_size=64, max_epochs=20, patience=20,
+    optimizer="muon_adamw", learning_rate=1e-3, weight_decay=0.0, adam_eps=1e-8,
+    optimizer_args={"muon_lr": 0.025, "muon_weight_decay": 0.03,
+                    "muon_exclude": ["linear"], "loss_lr": 1e-3, "loss_momentum": 0.9},
+    scheduler_type="warmup_cosine",
+    scheduler_args={"warmup_epochs": 2, "start_factor": 0.01, "min_lr": 1e-5,
+                    "constant_groups": ["loss_weights"]},
+    ema_decay=0.999,
+    checkpoint_monitor="val_pearson_log_counts", checkpoint_mode="max",
+    filter_bias_and_bn=False, reload_dataloaders_every_n_epochs=0,
+)
+```
+
+Train with `matmul_precision="high"` to match upstream's TF32 setting.
+`muon_exclude=["linear"]` keeps the count head on AdamW, as upstream does.
+The switches are model-agnostic: `muon_adamw` routes every `nn.Linear`
+weight not excluded, and `UncertaintyWeightedLoss` wraps any loss of the
+BPNet/MSE-multinomial family.
+
 ## ChromBPNet
 
 **Implementation**: `cerberus.models.ChromBPNet`
@@ -4343,6 +4459,7 @@ from .download import (
     download_dataset,
     download_human_reference,
 )
+from .ema import ExponentialMovingAverage
 from .freeze import FreezeReport, apply_freeze, maybe_promote_ddp_strategy
 from .genome import (
     create_genome_config,
@@ -4360,6 +4477,12 @@ from .metrics import (
     PerTaskPearsonCorrCoef,
 )
 from .module import CerberusModule, instantiate, instantiate_model
+from .optim import (
+    CompositeOptimizer,
+    build_optimizer,
+    split_muon_parameters,
+    warmup_cosine_scheduler,
+)
 from .output import reduce_peak_regression_tensors
 from .predict_variants import (
     VariantResult,
@@ -4448,6 +4571,12 @@ __all__ = [
     "resolve_adaptive_loss_args",
     "train_single",
     "train_multi",
+    # Optimization
+    "CompositeOptimizer",
+    "build_optimizer",
+    "split_muon_parameters",
+    "warmup_cosine_scheduler",
+    "ExponentialMovingAverage",
     # Pseudocount calibration
     "resolve_read_coverage_pseudocount",
     "resolve_noise_floor_pseudocount",
@@ -4660,6 +4789,15 @@ class TrainConfig(BaseModel):
         adam_eps: Epsilon for Adam/AdamW numerical stability.
         gradient_clip_val: Maximum gradient norm for clipping (``None`` to
             disable).
+        optimizer_args: Optimizer options beyond the shared fields, e.g. the
+            Muon settings of ``optimizer="muon_adamw"`` and the SGD settings
+            for trainable loss parameters (see :func:`cerberus.optim.build_optimizer`).
+        ema_decay: Decay of an exponential moving average of the weights used
+            for validation, checkpoints and the final model (``None`` to
+            disable; see :class:`cerberus.ema.ExponentialMovingAverage`).
+        checkpoint_monitor: Logged metric that selects the best checkpoint
+            and drives early stopping.
+        checkpoint_mode: ``'min'`` or ``'max'`` for ``checkpoint_monitor``.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -4676,6 +4814,10 @@ class TrainConfig(BaseModel):
     reload_dataloaders_every_n_epochs: int = Field(ge=0)
     adam_eps: float = Field(gt=0)
     gradient_clip_val: float | None = Field(default=None, gt=0)
+    optimizer_args: dict[str, Any] = Field(default_factory=dict)
+    ema_decay: float | None = Field(default=None, gt=0, lt=1)
+    checkpoint_monitor: str = "val_loss"
+    checkpoint_mode: Literal["min", "max"] = "min"
 
 
 class PretrainedConfig(BaseModel):
@@ -10064,6 +10206,7 @@ class CerberusDataModule(pl.LightningDataModule):
 
 import inspect
 import logging
+import math
 from typing import Any
 
 import pytorch_lightning as pl
@@ -10074,7 +10217,6 @@ from pytorch_lightning.callbacks import (
     LearningRateMonitor,
     ModelCheckpoint,
 )
-from timm.optim._optim_factory import create_optimizer_v2
 from timm.scheduler.scheduler_factory import create_scheduler_v2
 from torchmetrics import MetricCollection
 
@@ -10085,7 +10227,9 @@ from cerberus.config import (
     SamplerConfig,
     TrainConfig,
 )
+from cerberus.ema import ExponentialMovingAverage
 from cerberus.loss import CerberusLoss
+from cerberus.optim import build_optimizer, warmup_cosine_scheduler
 from cerberus.plots import save_count_scatter
 from cerberus.utils import import_class
 
@@ -10187,15 +10331,9 @@ class CerberusModule(pl.LightningModule):
         if self.train_config is None:
             raise RuntimeError("Cannot configure optimizers: train_config is missing.")
 
-        # Create optimizer using timm
-        optimizer = create_optimizer_v2(
-            self.model,
-            opt=self.train_config.optimizer,
-            lr=self.train_config.learning_rate,
-            weight_decay=self.train_config.weight_decay,
-            filter_bias_and_bn=self.train_config.filter_bias_and_bn,
-            eps=self.train_config.adam_eps,
-        )
+        # timm optimizers, or the routed Muon/AdamW split; trainable loss
+        # parameters get their own optimizer (see cerberus.optim).
+        optimizer = build_optimizer(self.model, self.criterion, self.train_config)
 
         optim_conf = {
             "optimizer": optimizer,
@@ -10205,7 +10343,19 @@ class CerberusModule(pl.LightningModule):
         scheduler_type = self.train_config.scheduler_type
         scheduler_args = self.train_config.scheduler_args
 
-        if scheduler_type != "default":
+        if scheduler_type == "warmup_cosine":
+            max_epochs = self.train_config.max_epochs
+            steps_per_epoch = math.ceil(
+                self.trainer.estimated_stepping_batches / max_epochs
+            )
+            optim_conf["lr_scheduler"] = {
+                "scheduler": warmup_cosine_scheduler(
+                    optimizer, steps_per_epoch, max_epochs, **scheduler_args
+                ),
+                "interval": "step",
+                "frequency": 1,
+            }
+        elif scheduler_type != "default":
             # Create scheduler using timm
             scheduler, _ = create_scheduler_v2(
                 optimizer, sched=scheduler_type, **scheduler_args
@@ -10285,11 +10435,23 @@ class CerberusModule(pl.LightningModule):
     ) -> torch.Tensor:
         return self._shared_step(batch, batch_idx, "val_")
 
+    def on_after_backward(self) -> None:
+        # Losses with trainable state may need gradients before Lightning
+        # clears them for validation (see UncertaintyWeightedLoss).
+        hook = getattr(self.criterion, "on_after_backward", None)
+        if callable(hook):
+            hook()
+
     def on_train_epoch_end(self):
         # Log aggregated metrics
         metrics = self.train_metrics.compute()
         self.log_dict(metrics, sync_dist=True)
         self.train_metrics.reset()
+        # Losses with trainable state (e.g. UncertaintyWeightedLoss) may
+        # update it at epoch boundaries.
+        hook = getattr(self.criterion, "on_train_epoch_end", None)
+        if callable(hook):
+            hook()
 
     def _resolve_val_scatter_spec(self) -> tuple[Any, dict[str, str]] | None:
         """Return the Pearson metric + ``save_count_scatter`` kwargs to use.
@@ -10350,7 +10512,10 @@ def configure_callbacks(
     use_logger: bool = True,
 ) -> list[pl.Callback]:
     """
-    Helper to configure default callbacks (LearningRateMonitor, ModelCheckpoint, EarlyStopping).
+    Helper to configure default callbacks (LearningRateMonitor, ModelCheckpoint,
+    EarlyStopping, and ExponentialMovingAverage when ``ema_decay`` is set).
+    Checkpoint selection and early stopping follow
+    ``train_config.checkpoint_monitor`` / ``checkpoint_mode``.
 
     Args:
         train_config: Training configuration.
@@ -10376,8 +10541,8 @@ def configure_callbacks(
     if enable_checkpointing:
         add_if_missing(
             ModelCheckpoint,
-            monitor="val_loss",
-            mode="min",
+            monitor=train_config.checkpoint_monitor,
+            mode=train_config.checkpoint_mode,
             save_top_k=1,
             save_last=True,
             filename="checkpoint-{epoch:02d}-{val_loss:.4f}",
@@ -10386,10 +10551,14 @@ def configure_callbacks(
     # 3. EarlyStopping
     add_if_missing(
         EarlyStopping,
-        monitor="val_loss",
+        monitor=train_config.checkpoint_monitor,
         patience=train_config.patience,
-        mode="min",
+        mode=train_config.checkpoint_mode,
     )
+
+    # 4. Exponential moving average of the weights
+    if train_config.ema_decay is not None:
+        add_if_missing(ExponentialMovingAverage, decay=train_config.ema_decay)
 
     return current_callbacks
 
@@ -12884,6 +13053,128 @@ class DalmatianLoss(nn.Module):
         components = self.loss_components(outputs, targets, **kwargs)
         return components["recon_loss"] + self.bias_weight * components["bias_loss"]
 
+
+class UncertaintyWeightedLoss(nn.Module):
+    """Learned loss balancing in the form used by upstream Cherimoya.
+
+    Wraps a profile/count loss and replaces its fixed component weights with
+    one learnable scale ``sigma_k`` per component::
+
+        loss = sum_k component_k / (2 * sigma_k**2) + sum_k log(sigma_k)**2
+
+    This is Kendall et al. (2018) uncertainty weighting with upstream
+    Cherimoya's squared-log regularizer (the original uses ``log(sigma_k)``).
+    ``sigma`` starts at ``initial_sigma`` (default 1). The wrapped loss is
+    built with ``base_loss_args`` and should apply unit weights so the
+    learned scales are the only balancing; its components are read through
+    ``loss_components``.
+
+    At the end of each training epoch, :meth:`on_train_epoch_end` stops
+    learning ``sigma`` once the absolute gradient on the
+    ``freeze_component`` scale from the last training step falls below
+    ``freeze_grad_threshold``; the regularizer is then dropped, as upstream
+    does. ``None`` disables freezing. The gradient is recorded by
+    :meth:`on_after_backward`, because Lightning clears gradients before
+    validation, which runs before the epoch-end hook. ``sigma`` is a loss parameter: the
+    module routes it to its own optimizer group.
+
+    For one output channel this equals upstream's per-signal-group
+    weighting. With several channels, upstream learns a pair of scales per
+    group, whereas this wrapper learns one scale per named component of the
+    wrapped loss.
+
+    Args:
+        base_loss_cls: Dotted path of a profile/count loss that uses the
+            count pseudocount (the BPNet/MSE-multinomial family).
+        base_loss_args: Constructor arguments for the wrapped loss.
+        components: Names of the wrapped loss's components to weight.
+        initial_sigma: Optional starting scale per component.
+        freeze_grad_threshold: Gradient threshold for freezing ``sigma``.
+        freeze_component: Component whose scale gradient is tested.
+            Defaults to the first component.
+        count_pseudocount: Forwarded to the wrapped loss.
+    """
+
+    uses_count_pseudocount: bool = True
+
+    def __init__(
+        self,
+        base_loss_cls: str = "cerberus.models.bpnet.BPNetLoss",
+        base_loss_args: dict[str, Any] | None = None,
+        components: tuple[str, ...] | list[str] = ("profile_loss", "count_loss"),
+        initial_sigma: dict[str, float] | None = None,
+        freeze_grad_threshold: float | None = 1.0,
+        freeze_component: str | None = None,
+        count_pseudocount: float = 1.0,
+    ) -> None:
+        super().__init__()
+        base_cls = import_class(base_loss_cls)
+        if not getattr(base_cls, "uses_count_pseudocount", False):
+            raise ValueError(
+                "UncertaintyWeightedLoss wraps profile/count losses that use the "
+                f"count pseudocount; {base_loss_cls} does not"
+            )
+        self.base = base_cls(
+            **{"count_pseudocount": count_pseudocount, **(base_loss_args or {})}
+        )
+        self.components = tuple(components)
+        if not self.components or len(set(self.components)) != len(self.components):
+            raise ValueError("components must be a non-empty list of unique names")
+        initial = dict(initial_sigma or {})
+        unknown = set(initial) - set(self.components)
+        if unknown:
+            raise ValueError(f"initial_sigma names unknown components: {sorted(unknown)}")
+        if any(value <= 0 for value in initial.values()):
+            raise ValueError("initial_sigma values must be positive")
+        self.sigma = nn.Parameter(
+            torch.tensor([float(initial.get(name, 1.0)) for name in self.components])
+        )
+        self.freeze_grad_threshold = freeze_grad_threshold
+        self.freeze_component = freeze_component or self.components[0]
+        if self.freeze_component not in self.components:
+            raise ValueError(f"freeze_component {self.freeze_component!r} is not weighted")
+        self._last_grad: torch.Tensor | None = None
+
+    def loss_components(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> dict[str, torch.Tensor]:
+        """Wrapped components plus the current scale of each (detached)."""
+        components = dict(self.base.loss_components(outputs, targets, **kwargs))
+        missing = [name for name in self.components if name not in components]
+        if missing:
+            raise KeyError(f"Wrapped loss does not return components {missing}")
+        for name, sigma in zip(self.components, self.sigma.detach(), strict=True):
+            components[f"sigma_{name}"] = sigma
+        return components
+
+    def forward(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> torch.Tensor:
+        components = self.base.loss_components(outputs, targets, **kwargs)
+        values = torch.stack([components[name] for name in self.components])
+        loss = (values / (2.0 * self.sigma**2)).sum()
+        if self.sigma.requires_grad:
+            loss = loss + (torch.log(self.sigma) ** 2).sum()
+        return add_regularization(loss, components)
+
+    def on_after_backward(self) -> None:
+        """Record the gradient of ``sigma`` from the latest backward pass."""
+        if self.sigma.grad is not None:
+            self._last_grad = self.sigma.grad.detach().clone()
+
+    def on_train_epoch_end(self) -> None:
+        """Freeze ``sigma`` once its last gradient is small (upstream rule)."""
+        grad, self._last_grad = self._last_grad, None
+        if (
+            self.freeze_grad_threshold is None
+            or not self.sigma.requires_grad
+            or grad is None
+        ):
+            return
+        index = self.components.index(self.freeze_component)
+        if grad[index].abs() < self.freeze_grad_threshold:
+            self.sigma.requires_grad_(False)
+
 ## src/cerberus/metrics.py
 
 from typing import Any, cast
@@ -14211,6 +14502,72 @@ class SimpleResidualBlock(nn.Module):
                 x = x[..., crop : crop + out.shape[-1]]
             return out + x
         return out
+
+
+class CheriBlock(nn.Module):
+    """Cherimoya's Cheri block, written in plain PyTorch on ``(B, C, L)`` input.
+
+    Structure:
+    - 3-tap dilated depthwise convolution, zero padded, no bias
+    - Per-example layer normalization over the whole ``(C, L)`` plane, with
+      no affine parameters (``group_norm`` with one group)
+    - Pointwise expansion ``C -> expansion * C``, tanh-approximate GELU and
+      pointwise contraction back to ``C``, both without bias
+    - Residual connection ``x + residual_scale * mlp``
+
+    Parameter names and shapes match the upstream ``cherimoya.CheriBlock``
+    state dict (``conv_weight`` is ``(3, C)``; ``linear1``/``linear2`` are
+    ``nn.Linear`` weights), so upstream weights load unchanged. The
+    pointwise projections are applied as 1x1 convolutions to stay in
+    channel-first layout. Upstream's Triton kernels are not reproduced; the
+    function is that of its pure-PyTorch reference path.
+
+    Args:
+        n_filters: Number of channels.
+        dilation: Spacing between the three depthwise taps.
+        expansion: Width multiplier of the pointwise MLP. Default: 2.
+        residual_scale: Fixed scale on the MLP branch. Default: 0.15.
+        eps: Variance offset of the normalization. Default: 1e-3 (upstream).
+        generator: Optional generator for the truncated-normal
+            initialization (std 0.02), drawn in upstream order.
+    """
+
+    def __init__(
+        self,
+        n_filters: int,
+        dilation: int,
+        expansion: int = 2,
+        residual_scale: float = 0.15,
+        eps: float = 1e-3,
+        generator: torch.Generator | None = None,
+    ):
+        super().__init__()
+        self.n_filters = n_filters
+        self.dilation = dilation
+        self.residual_scale = residual_scale
+        self.eps = eps
+        hidden = expansion * n_filters
+        self.conv_weight = nn.Parameter(torch.empty(3, n_filters))
+        self.linear1 = nn.Linear(n_filters, hidden, bias=False)
+        self.linear2 = nn.Linear(hidden, n_filters, bias=False)
+        self.activation = nn.GELU(approximate="tanh")
+        for weight in (self.conv_weight, self.linear1.weight, self.linear2.weight):
+            nn.init.trunc_normal_(weight, std=0.02, generator=generator)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        depthwise = self.conv_weight.t().unsqueeze(1)  # (C, 1, 3)
+        h = nn.functional.conv1d(
+            x,
+            depthwise,
+            padding=self.dilation,
+            dilation=self.dilation,
+            groups=self.n_filters,
+        )
+        h = nn.functional.group_norm(h.float(), 1, eps=self.eps).type_as(h)
+        h = nn.functional.conv1d(h, self.linear1.weight.unsqueeze(-1))
+        h = self.activation(h)
+        h = nn.functional.conv1d(h, self.linear2.weight.unsqueeze(-1))
+        return x + h * self.residual_scale
 
 ## src/cerberus/model_ensemble.py
 
@@ -15716,6 +16073,7 @@ from .bpnet import (
     MultitaskBPNetSoftmaxKLLoss,
     OneVsRestBPNetMetricCollection,
 )
+from .cherimoya_native import CherimoyaNative
 from .chrombpnet import ChromBPNet, MultitaskChromBPNet
 from .dalmatian import Dalmatian
 from .deeppbmc import DeepPBMC, DeepPBMCMetricCollection
@@ -15740,6 +16098,7 @@ __all__ = [
     "MultitaskBPNetOneVsRestLoss",
     "MultitaskBPNetSoftmaxKLLoss",
     "OneVsRestBPNetMetricCollection",
+    "CherimoyaNative",
     "ChromBPNet",
     "MultitaskChromBPNet",
     "Dalmatian",

@@ -1093,3 +1093,125 @@ class DalmatianLoss(nn.Module):
         """
         components = self.loss_components(outputs, targets, **kwargs)
         return components["recon_loss"] + self.bias_weight * components["bias_loss"]
+
+
+class UncertaintyWeightedLoss(nn.Module):
+    """Learned loss balancing in the form used by upstream Cherimoya.
+
+    Wraps a profile/count loss and replaces its fixed component weights with
+    one learnable scale ``sigma_k`` per component::
+
+        loss = sum_k component_k / (2 * sigma_k**2) + sum_k log(sigma_k)**2
+
+    This is Kendall et al. (2018) uncertainty weighting with upstream
+    Cherimoya's squared-log regularizer (the original uses ``log(sigma_k)``).
+    ``sigma`` starts at ``initial_sigma`` (default 1). The wrapped loss is
+    built with ``base_loss_args`` and should apply unit weights so the
+    learned scales are the only balancing; its components are read through
+    ``loss_components``.
+
+    At the end of each training epoch, :meth:`on_train_epoch_end` stops
+    learning ``sigma`` once the absolute gradient on the
+    ``freeze_component`` scale from the last training step falls below
+    ``freeze_grad_threshold``; the regularizer is then dropped, as upstream
+    does. ``None`` disables freezing. The gradient is recorded by
+    :meth:`on_after_backward`, because Lightning clears gradients before
+    validation, which runs before the epoch-end hook. ``sigma`` is a loss parameter: the
+    module routes it to its own optimizer group.
+
+    For one output channel this equals upstream's per-signal-group
+    weighting. With several channels, upstream learns a pair of scales per
+    group, whereas this wrapper learns one scale per named component of the
+    wrapped loss.
+
+    Args:
+        base_loss_cls: Dotted path of a profile/count loss that uses the
+            count pseudocount (the BPNet/MSE-multinomial family).
+        base_loss_args: Constructor arguments for the wrapped loss.
+        components: Names of the wrapped loss's components to weight.
+        initial_sigma: Optional starting scale per component.
+        freeze_grad_threshold: Gradient threshold for freezing ``sigma``.
+        freeze_component: Component whose scale gradient is tested.
+            Defaults to the first component.
+        count_pseudocount: Forwarded to the wrapped loss.
+    """
+
+    uses_count_pseudocount: bool = True
+
+    def __init__(
+        self,
+        base_loss_cls: str = "cerberus.models.bpnet.BPNetLoss",
+        base_loss_args: dict[str, Any] | None = None,
+        components: tuple[str, ...] | list[str] = ("profile_loss", "count_loss"),
+        initial_sigma: dict[str, float] | None = None,
+        freeze_grad_threshold: float | None = 1.0,
+        freeze_component: str | None = None,
+        count_pseudocount: float = 1.0,
+    ) -> None:
+        super().__init__()
+        base_cls = import_class(base_loss_cls)
+        if not getattr(base_cls, "uses_count_pseudocount", False):
+            raise ValueError(
+                "UncertaintyWeightedLoss wraps profile/count losses that use the "
+                f"count pseudocount; {base_loss_cls} does not"
+            )
+        self.base = base_cls(
+            **{"count_pseudocount": count_pseudocount, **(base_loss_args or {})}
+        )
+        self.components = tuple(components)
+        if not self.components or len(set(self.components)) != len(self.components):
+            raise ValueError("components must be a non-empty list of unique names")
+        initial = dict(initial_sigma or {})
+        unknown = set(initial) - set(self.components)
+        if unknown:
+            raise ValueError(f"initial_sigma names unknown components: {sorted(unknown)}")
+        if any(value <= 0 for value in initial.values()):
+            raise ValueError("initial_sigma values must be positive")
+        self.sigma = nn.Parameter(
+            torch.tensor([float(initial.get(name, 1.0)) for name in self.components])
+        )
+        self.freeze_grad_threshold = freeze_grad_threshold
+        self.freeze_component = freeze_component or self.components[0]
+        if self.freeze_component not in self.components:
+            raise ValueError(f"freeze_component {self.freeze_component!r} is not weighted")
+        self._last_grad: torch.Tensor | None = None
+
+    def loss_components(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> dict[str, torch.Tensor]:
+        """Wrapped components plus the current scale of each (detached)."""
+        components = dict(self.base.loss_components(outputs, targets, **kwargs))
+        missing = [name for name in self.components if name not in components]
+        if missing:
+            raise KeyError(f"Wrapped loss does not return components {missing}")
+        for name, sigma in zip(self.components, self.sigma.detach(), strict=True):
+            components[f"sigma_{name}"] = sigma
+        return components
+
+    def forward(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> torch.Tensor:
+        components = self.base.loss_components(outputs, targets, **kwargs)
+        values = torch.stack([components[name] for name in self.components])
+        loss = (values / (2.0 * self.sigma**2)).sum()
+        if self.sigma.requires_grad:
+            loss = loss + (torch.log(self.sigma) ** 2).sum()
+        return add_regularization(loss, components)
+
+    def on_after_backward(self) -> None:
+        """Record the gradient of ``sigma`` from the latest backward pass."""
+        if self.sigma.grad is not None:
+            self._last_grad = self.sigma.grad.detach().clone()
+
+    def on_train_epoch_end(self) -> None:
+        """Freeze ``sigma`` once its last gradient is small (upstream rule)."""
+        grad, self._last_grad = self._last_grad, None
+        if (
+            self.freeze_grad_threshold is None
+            or not self.sigma.requires_grad
+            or grad is None
+        ):
+            return
+        index = self.components.index(self.freeze_component)
+        if grad[index].abs() < self.freeze_grad_threshold:
+            self.sigma.requires_grad_(False)

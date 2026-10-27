@@ -17,6 +17,7 @@ from .bpnet import (
     MultitaskBPNetSoftmaxKLLoss,
     OneVsRestBPNetMetricCollection,
 )
+from .cherimoya_native import CherimoyaNative
 from .chrombpnet import ChromBPNet, MultitaskChromBPNet
 from .dalmatian import Dalmatian
 from .deeppbmc import DeepPBMC, DeepPBMCMetricCollection
@@ -41,6 +42,7 @@ __all__ = [
     "MultitaskBPNetOneVsRestLoss",
     "MultitaskBPNetSoftmaxKLLoss",
     "OneVsRestBPNetMetricCollection",
+    "CherimoyaNative",
     "ChromBPNet",
     "MultitaskChromBPNet",
     "Dalmatian",
