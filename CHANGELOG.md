@@ -27,6 +27,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pulls back.
 
 ### Added
+- **ChromBPNet accessibility architecture selector**: `ChromBPNet` and
+  `MultitaskChromBPNet` take `accessibility_cls` (dotted path or class;
+  default `cerberus.models.bpnet.BPNet`).
+  - Pomeranian, CherimoyaNative or another profile/count model can sit behind
+    the same shared, frozen BPNet bias via configuration.
+  - The BPNet defaults apply only to a BPNet branch.
+  - `predict_total_count=False` is pinned only for classes that take it.
+  - `accessibility_l2` is rejected for non-BPNet branches.
+  - New `ChromBPNet.accessibility_log_counts(x)` returns the bias-free
+    branch output.
+  - Default construction and state-dict keys are unchanged. Checkpoints from
+    the experiments' swapped-branch `BiasPomeranian` load strictly.
 - **Pomeranian gate and normalization switches**: `PGCBlock(gate=..., norm=...)`,
   `ConvNeXtV2Block(norm=...)` and `Pomeranian`/`PomeranianK5`
   `gate`, `norm`, `stem_norm` and `stem_grn` arguments make each component

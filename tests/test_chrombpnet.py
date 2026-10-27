@@ -10,7 +10,7 @@ in the stage-2 trainer's deferred work, not here.
 """
 
 import logging
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import torch
@@ -212,7 +212,7 @@ def test_chrombpnet_accessibility_l2_is_convolution_only_and_enters_loss():
     output = model(torch.randn(2, 4, 128))
     expected = coefficient * model.accessibility_model.iconv.weight.square().sum()  # type: ignore[union-attr]
     tower_penalty = torch.zeros_like(expected)
-    for layer in model.accessibility_model.res_layers:
+    for layer in cast(BPNet, model.accessibility_model).res_layers:
         assert isinstance(layer, DilatedResidualBlock)
         tower_penalty = tower_penalty + layer.conv.weight.square().sum()
     expected = expected + coefficient * tower_penalty
@@ -386,7 +386,7 @@ def test_chrombpnet_default_constructor_uses_module_defaults():
     assert model.accessibility_model.iconv.weight.shape[0] == 512  # type: ignore[union-attr]
     assert model.bias_model.iconv.weight.shape[0] == 128  # type: ignore[union-attr]
     # Tower depth.
-    assert len(model.accessibility_model.res_layers) == 8
+    assert len(cast(BPNet, model.accessibility_model).res_layers) == 8
     assert len(model.bias_model.res_layers) == 1 * 4
 
 
@@ -400,7 +400,7 @@ def test_chrombpnet_user_args_override_defaults():
     )
     assert model.accessibility_model.iconv.weight.shape[0] == 16  # type: ignore[union-attr]
     assert model.bias_model.iconv.weight.shape[0] == 8  # type: ignore[union-attr]
-    assert len(model.accessibility_model.res_layers) == 3
+    assert len(cast(BPNet, model.accessibility_model).res_layers) == 3
     assert len(model.bias_model.res_layers) == 2
 
 
@@ -1066,3 +1066,101 @@ def test_multitask_chrombpnet_importable_from_class_path():
     cls = import_class("cerberus.models.chrombpnet.MultitaskChromBPNet")
     assert cls is MultitaskChromBPNet
     assert _cerberus_models.MultitaskChromBPNet is MultitaskChromBPNet
+
+
+# ---------------------------------------------------------------------------
+# accessibility_cls -- non-BPNet accessibility branches behind the same bias.
+# ---------------------------------------------------------------------------
+
+_POMERANIAN = "cerberus.models.pomeranian.Pomeranian"
+_CHERIMOYA = "cerberus.models.cherimoya_native.CherimoyaNative"
+
+
+def test_chrombpnet_pomeranian_accessibility_branch():
+    from cerberus.models.pomeranian import Pomeranian
+
+    model = MultitaskChromBPNet(
+        output_channels=["a", "b"],
+        accessibility_cls=_POMERANIAN,
+        accessibility_args={"norm": "group"},
+        bias_args=_multitask_args(filters=4),
+    )
+    branch = model.accessibility_model
+    assert isinstance(branch, Pomeranian)
+    # BPNet defaults (filters=512, activation, ...) are not applied to other
+    # classes: Pomeranian keeps its own default width.
+    assert all(layer.dim == 64 for layer in branch.layers)  # type: ignore[union-attr]
+    assert all(layer.norm_type == "group" for layer in branch.layers)  # type: ignore[union-attr]
+    # MultitaskChromBPNet pins one count head per task.
+    assert branch.predict_total_count is False
+    x = torch.randn(2, 4, 2114)
+    out = model(x)
+    assert out.logits.shape == (2, 2, 1000) and out.log_counts.shape == (2, 2)
+    assert set(model.state_dict()) == {
+        *(f"accessibility_model.{k}" for k in branch.state_dict()),
+        *(f"bias_model.{k}" for k in model.bias_model.state_dict()),
+        "bias_logcount_offset",
+    }
+
+
+def test_chrombpnet_accessibility_cls_matches_swapped_branch():
+    """The selector reproduces the swap-after-construction pattern exactly."""
+    from cerberus.models.pomeranian import Pomeranian
+
+    kwargs: dict[str, Any] = dict(output_channels=["a", "b"], shared_bias=True, bias_args=_multitask_args())
+    selected = ChromBPNet(
+        accessibility_cls=Pomeranian,
+        accessibility_args={"filters": 8, "predict_total_count": False},
+        **kwargs,
+    ).eval()
+    swapped = ChromBPNet(accessibility_args=_multitask_args(), **kwargs)
+    swapped.accessibility_model = Pomeranian(
+        input_len=2114, output_len=1000, output_channels=["a", "b"], filters=8, predict_total_count=False
+    )
+    swapped.load_state_dict(selected.state_dict())
+    x = torch.randn(1, 4, 2114)
+    assert torch.equal(selected(x).log_counts, swapped.eval()(x).log_counts)
+
+
+def test_chrombpnet_cherimoya_accessibility_branch():
+    model = MultitaskChromBPNet(
+        input_len=128,
+        output_len=64,
+        output_channels=["a", "b", "c"],
+        accessibility_cls=_CHERIMOYA,
+        # CherimoyaNative has no predict_total_count; it is not injected.
+        accessibility_args={"n_filters": 8, "n_layers": 2},
+        bias_args=_multitask_args(filters=4),
+    )
+    x = torch.randn(2, 4, 128)
+    out = model(x)
+    assert out.logits.shape == (2, 3, 64) and out.log_counts.shape == (2, 3)
+    acc = model.accessibility_log_counts(x)
+    torch.testing.assert_close(acc, model.accessibility_model(x).log_counts)
+    bias = model.bias_model(x).log_counts + model.bias_logcount_offset
+    torch.testing.assert_close(out.log_counts, torch.logaddexp(acc, bias.expand_as(acc)))
+
+
+def test_chrombpnet_accessibility_log_counts_applies_count_mode():
+    model = ChromBPNet(
+        input_len=64,
+        output_len=32,
+        accessibility_args=_multitask_args(),
+        bias_args=_multitask_args(),
+        accessibility_count_mode="softplus_mean",
+    )
+    x = torch.randn(1, 4, 64)
+    raw = model.accessibility_model(x).log_counts
+    torch.testing.assert_close(
+        model.accessibility_log_counts(x), torch.log(nn.functional.softplus(raw) * 32 + 1.0)
+    )
+
+
+def test_chrombpnet_accessibility_l2_requires_bpnet_branch():
+    with pytest.raises(ValueError, match="accessibility_l2"):
+        ChromBPNet(accessibility_cls=_POMERANIAN, accessibility_l2=1e-3, bias_args=_multitask_args())
+
+
+def test_chrombpnet_rejects_non_module_accessibility_cls():
+    with pytest.raises(TypeError, match="accessibility_cls"):
+        ChromBPNet(accessibility_cls="cerberus.models.chrombpnet.estimate_bias_logcount_offset")

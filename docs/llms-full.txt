@@ -2793,7 +2793,7 @@ A lightweight, efficient model (~150k params) mirroring BPNet's valid-padding pa
     model = Pomeranian(filters=128, expansion=2, gate=False, norm="group")
     ```
 
-    The same keys work in `model_args` and in Dalmatian's `signal_args`. `cerberus.layers.make_channel_norm` and `apply_channel_norm` build and apply these normalizations for other `(B, C, L)` blocks.
+    The same keys work in `model_args` and in Dalmatian's `signal_args`. `cerberus.layers.make_channel_norm` and `apply_channel_norm` build and apply these normalizations for other `(B, C, L)` blocks. Behind a shared frozen bias, use `ChromBPNet(accessibility_cls="cerberus.models.pomeranian.Pomeranian", accessibility_args={...})` ([details](#other-accessibility-architectures)).
 *   **Variants**:
     *   **Pomeranian** (Default): Uses Kernel=9 and Dilation=64 (max). Best for hardware efficiency and modeling large motifs.
     *   **PomeranianK5**: Uses Kernel=5 and Dilation=128 (max). Traditional small-kernel approach.
@@ -3762,7 +3762,7 @@ BPNet/MSE-multinomial family.
 **Implementation**: `cerberus.models.ChromBPNet`
 **Source**: `src/cerberus/models/chrombpnet.py`
 
-Bias-factorized ATAC model composed of two `BPNet` sub-networks following the chrombpnet-pytorch architecture. Returns a plain `ProfileCountOutput` so it plugs into the standard Cerberus loss / metric / prediction infrastructure (unlike `Dalmatian`, which uses the decomposed `FactorizedProfileCountOutput` for gradient routing).
+Bias-factorized ATAC model composed of two `BPNet` sub-networks following the chrombpnet-pytorch architecture (the accessibility branch can be another architecture; see [below](#other-accessibility-architectures)). Returns a plain `ProfileCountOutput` so it plugs into the standard Cerberus loss / metric / prediction infrastructure (unlike `Dalmatian`, which uses the decomposed `FactorizedProfileCountOutput` for gradient routing).
 
 ### Key Features
 
@@ -3773,6 +3773,36 @@ Bias-factorized ATAC model composed of two `BPNet` sub-networks following the ch
     - `"profile_and_counts"` (default, reference behaviour): `torch.logaddexp(acc.log_counts, bias.log_counts + bias_logcount_offset)` — numerically stable form of `log(exp(acc) + exp(bias_offset))`.
     - `"profile_only"`: bias contributes only to profile logits; the final log-counts come entirely from the accessibility branch. Matches bpAI-TAC's treatment of Tn5 bias as a local profile-shape effect rather than a count signal. `bias_logcount_offset` becomes a no-op in this mode; the trainer logs a warning and skips offset estimation if `--adjust-bias-logcounts` is also set.
 - **`bias_logcount_offset`**: non-trainable scalar buffer added to the bias branch's log-count predictions before `logaddexp` combination (only when `bias_count_mode="profile_and_counts"`). Mirrors the chrombpnet-pytorch bias-count calibration step. Update in place via `model.bias_logcount_offset.fill_(value)`.
+- **`accessibility_log_counts(x)`**: the accessibility branch's per-task log counts alone (after the `accessibility_count_mode` conversion), so attributions can exclude the Tn5 bias branch.
+
+### Other accessibility architectures
+
+`accessibility_cls` selects the accessibility branch's class, as a dotted path (config-friendly) or the class itself; the default is `"cerberus.models.bpnet.BPNet"`. Any Cerberus profile/count model whose constructor takes the shared `input_len`/`output_len`/`output_bin_size`/`input_channels`/`output_channels` arguments works, for example `Pomeranian` or `CherimoyaNative`. This puts a different accessibility architecture behind the *same* frozen bias, count composition and data, so an architecture comparison changes one component only.
+
+- `accessibility_args` are that class's own constructor arguments. The BPNet defaults (`filters=512`, `n_dilated_layers=8`, ...) are applied only to a BPNet branch.
+- `MultitaskChromBPNet` pins `predict_total_count=False` only for classes that take it; `CherimoyaNative` always predicts one count per task.
+- `accessibility_l2` penalizes BPNet convolutions and is rejected for other classes.
+- State-dict keys are `accessibility_model.<branch keys>`, `bias_model.*` and `bias_logcount_offset`, so a model built by assigning a Pomeranian to `accessibility_model` after construction loads unchanged.
+
+```python
+model_config = ModelConfig(
+    name="BiasPomeranian_A1",
+    model_cls="cerberus.models.chrombpnet.MultitaskChromBPNet",
+    model_args={
+        "input_len": 2114,
+        "output_len": 1000,
+        "output_channels": ["B_cell", "CD14_monocyte", "CD4_T_cell"],
+        "accessibility_cls": "cerberus.models.pomeranian.Pomeranian",
+        # Gated PGC tower with one GroupNorm scale per sequence (the A1 arm).
+        "accessibility_args": {"filters": 128, "expansion": 2, "norm": "group"},
+        "bias_args": {"filters": 128, "n_dilated_layers": 4},
+    },
+    # ... loss/metrics as for MultitaskChromBPNet; load and freeze the shared bias:
+    pretrained=[PretrainedConfig(weights_path="bias/model.pt", source=None, target="bias_model")],
+    freeze=[FreezeSpec(pattern="bias_model", eval_mode=True)],
+    count_pseudocount=1.0,
+)
+```
 
 ### Reference-equivalent training settings
 

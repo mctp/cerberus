@@ -1,12 +1,14 @@
 """
 ChromBPNet: BPNet-based bias-factorized ATAC model.
 
-Composes two BPNet sub-networks (accessibility + bias).  Profiles
-combine by logit addition; counts combine by ``logaddexp``.  Matches
-the forward semantics of the reference chrombpnet-pytorch
+Composes an accessibility sub-network (BPNet by default, any Cerberus
+profile/count model via ``accessibility_cls``) with a BPNet bias branch.
+Profiles combine by logit addition; counts combine by ``logaddexp``.
+Matches the forward semantics of the reference chrombpnet-pytorch
 implementation.
 """
 
+import inspect
 import logging
 from collections.abc import Iterable
 from typing import Any, cast
@@ -18,6 +20,7 @@ import torch.nn.functional as F
 from cerberus.layers import DilatedResidualBlock
 from cerberus.models.bpnet import BPNet
 from cerberus.output import ProfileCountOutput
+from cerberus.utils import import_class
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +30,8 @@ logger = logging.getLogger(__name__)
 # ``compute_shrinkage`` and similar helpers can be derived from the same
 # constants the constructor consumes.  Mirrors the reference
 # chrombpnet-pytorch architecture (filters=512/128, n_layers=8/4).
+# ``_ACCESSIBILITY_DEFAULTS`` applies only when the accessibility branch is a
+# BPNet; other ``accessibility_cls`` choices use their own defaults.
 _ACCESSIBILITY_DEFAULTS: dict[str, Any] = {
     "filters": 512,
     "n_dilated_layers": 8,
@@ -50,6 +55,25 @@ _BIAS_DEFAULTS: dict[str, Any] = {
     "weight_norm": False,
     "residual_architecture": "residual_post-activation_conv",
 }
+
+
+_DEFAULT_ACCESSIBILITY_CLS = "cerberus.models.bpnet.BPNet"
+
+
+def _resolve_model_class(cls: str | type[nn.Module]) -> type[nn.Module]:
+    """Return ``cls`` itself or the class named by its dotted path."""
+    resolved = import_class(cls) if isinstance(cls, str) else cls
+    if not (isinstance(resolved, type) and issubclass(resolved, nn.Module)):
+        raise TypeError(f"accessibility_cls must name an nn.Module class, got {cls!r}")
+    return resolved
+
+
+def _accepts_keyword(cls: type, name: str) -> bool:
+    """Whether ``cls(...)`` accepts the keyword argument ``name``."""
+    parameters = inspect.signature(cls).parameters
+    return name in parameters or any(
+        p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters.values()
+    )
 
 
 def _resolve_branch_shapes(
@@ -88,7 +112,12 @@ class ChromBPNet(nn.Module):
 
     Architecture (mirrors the reference chrombpnet-pytorch design):
     - Accessibility branch: large :class:`BPNet` (``filters=512``,
-      ``n_dilated_layers=8``).  Learns regulatory grammar.
+      ``n_dilated_layers=8``) by default.  Learns regulatory grammar.
+      ``accessibility_cls`` swaps in any other profile/count model (e.g.
+      :class:`~cerberus.models.pomeranian.Pomeranian` or
+      :class:`~cerberus.models.cherimoya_native.CherimoyaNative`) behind
+      the same bias branch, so the accessibility architecture can be
+      compared with the bias, count composition and data held fixed.
     - Bias branch: smaller :class:`BPNet` (``filters=128``,
       ``n_dilated_layers=4``).  Captures Tn5 enzymatic sequence
       preference; typically loaded pre-trained and frozen via
@@ -133,11 +162,19 @@ class ChromBPNet(nn.Module):
             one-hot (``["A", "C", "G", "T"]``).
         output_channels (list[str]): Output track names. Default
             ``["signal"]`` (single-channel ATAC).
-        accessibility_args (dict[str, Any] | None): Optional overrides
-            for the accessibility :class:`BPNet` constructor.  Shared
-            kwargs (``input_len``, ``output_len``, ``output_bin_size``,
-            ``input_channels``, ``output_channels``) are injected
-            automatically and override any user-supplied duplicates.
+        accessibility_cls (str | type[nn.Module]): Class of the
+            accessibility branch, as a dotted path (config-friendly) or the
+            class itself. It must accept the shared kwargs below and return
+            a :class:`ProfileCountOutput` with per-channel ``log_counts``
+            (or a single total). Default: ``"cerberus.models.bpnet.BPNet"``.
+        accessibility_args (dict[str, Any] | None): Optional constructor
+            arguments for the accessibility branch.  For a BPNet branch
+            they override the module defaults (``filters=512``,
+            ``n_dilated_layers=8``, ...); other classes start from their own
+            defaults.  Shared kwargs (``input_len``, ``output_len``,
+            ``output_bin_size``, ``input_channels``, ``output_channels``)
+            are injected automatically and override any user-supplied
+            duplicates.
         bias_args (dict[str, Any] | None): Optional overrides for the
             bias :class:`BPNet`.  Same semantics as
             ``accessibility_args``.
@@ -161,12 +198,28 @@ class ChromBPNet(nn.Module):
         count_pseudocount (float): Pseudocount used only for the
             ``softplus_mean`` conversion. It must match the loss's count
             pseudocount. Default: ``1.0``.
+        accessibility_l2 (float): Coefficient of an L2 penalty on the
+            accessibility BPNet's convolution weights (``iconv`` and the
+            dilated convolutions), matching DeepPBMC. Only defined for a
+            BPNet accessibility branch. Default: ``0.0``.
         shared_bias (bool): If ``True``, the bias branch is built with
             ``output_channels=["bias"]`` (one channel) and broadcast
             across the accessibility branch's channels at forward time.
             Required to compose a single Tn5-bias model with a
             multi-task accessibility branch (see
             :class:`MultitaskChromBPNet`).  Default: ``False``.
+
+    Example::
+
+        # Pomeranian accessibility behind the shared, frozen BPNet bias
+        model = ChromBPNet(
+            output_channels=["B_cell", "CD14_monocyte"],
+            shared_bias=True,
+            accessibility_cls="cerberus.models.pomeranian.Pomeranian",
+            accessibility_args={"filters": 128, "expansion": 2,
+                                "predict_total_count": False, "norm": "group"},
+            bias_args={"n_dilated_layers": 4},
+        )
     """
 
     def __init__(
@@ -184,6 +237,7 @@ class ChromBPNet(nn.Module):
         count_pseudocount: float = 1.0,
         accessibility_l2: float = 0.0,
         shared_bias: bool = False,
+        accessibility_cls: str | type[nn.Module] = _DEFAULT_ACCESSIBILITY_CLS,
     ):
         super().__init__()
         allowed_bias_count_modes = {"profile_and_counts", "profile_only"}
@@ -208,14 +262,23 @@ class ChromBPNet(nn.Module):
         if output_channels is None:
             output_channels = ["signal"]
 
+        accessibility_class = _resolve_model_class(accessibility_cls)
+        accessibility_is_bpnet = issubclass(accessibility_class, BPNet)
+        if accessibility_l2 > 0 and not accessibility_is_bpnet:
+            raise ValueError(
+                "accessibility_l2 penalizes the BPNet accessibility convolutions "
+                f"and is not defined for {accessibility_class.__name__}"
+            )
+
         # Build sub-model kwargs: start from user overrides, then apply
         # ChromBPNet defaults via setdefault (so user values win), then inject
         # shared params via update (so they override duplicates, matching the
-        # Dalmatian pattern).
+        # Dalmatian pattern).  The BPNet defaults apply to a BPNet branch only.
         acc_kw: dict[str, Any] = dict(accessibility_args) if accessibility_args else {}
         bias_kw: dict[str, Any] = dict(bias_args) if bias_args else {}
-        for key, value in _ACCESSIBILITY_DEFAULTS.items():
-            acc_kw.setdefault(key, value)
+        if accessibility_is_bpnet:
+            for key, value in _ACCESSIBILITY_DEFAULTS.items():
+                acc_kw.setdefault(key, value)
         for key, value in _BIAS_DEFAULTS.items():
             bias_kw.setdefault(key, value)
 
@@ -240,7 +303,7 @@ class ChromBPNet(nn.Module):
         self.count_pseudocount = float(count_pseudocount)
         self.accessibility_l2 = float(accessibility_l2)
         self.output_len = output_len
-        self.accessibility_model = BPNet(**acc_kw)
+        self.accessibility_model = accessibility_class(**acc_kw)
         self.bias_model = BPNet(**bias_kw)
 
         # register_buffer (not Parameter) keeps the offset non-trainable while
@@ -254,9 +317,10 @@ class ChromBPNet(nn.Module):
         acc_params = sum(p.numel() for p in self.accessibility_model.parameters())
         bias_params = sum(p.numel() for p in self.bias_model.parameters())
         logger.info(
-            "ChromBPNet initialized: accessibility_model=%s params, "
+            "ChromBPNet initialized: accessibility_model=%s (%s params), "
             "bias_model=%s params, total=%s params, bias_logcount_offset=%.4f, "
             "bias_count_mode=%s, accessibility_count_mode=%s, shared_bias=%s",
+            accessibility_class.__name__,
             f"{acc_params:,}",
             f"{bias_params:,}",
             f"{acc_params + bias_params:,}",
@@ -270,8 +334,9 @@ class ChromBPNet(nn.Module):
         """Return convolution-only accessibility L2, matching DeepPBMC."""
         if self.accessibility_l2 == 0:
             return None
-        penalty = self.accessibility_model.iconv.weight.square().sum()
-        for module in self.accessibility_model.res_layers:
+        accessibility = cast(BPNet, self.accessibility_model)
+        penalty = accessibility.iconv.weight.square().sum()
+        for module in accessibility.res_layers:
             layer = cast(DilatedResidualBlock, module)
             penalty = penalty + layer.conv.weight.square().sum()
         return self.accessibility_l2 * penalty
@@ -283,6 +348,15 @@ class ChromBPNet(nn.Module):
 
         predicted_means = F.softplus(raw_counts)
         return torch.log(predicted_means * self.output_len + self.count_pseudocount)
+
+    def accessibility_log_counts(self, x: torch.Tensor) -> torch.Tensor:
+        """Accessibility-branch log counts ``(B, C)``, without the bias branch.
+
+        The values are in the same log-total contract as the combined
+        ``log_counts`` (after :attr:`accessibility_count_mode` conversion),
+        so they can be explained separately from the Tn5 bias.
+        """
+        return self._accessibility_log_counts(self.accessibility_model(x).log_counts)
 
     def forward(self, x) -> ProfileCountOutput:
         """
@@ -366,8 +440,11 @@ class MultitaskChromBPNet(ChromBPNet):
     Args:
         input_len, output_len, output_bin_size, input_channels,
         accessibility_args, bias_args, bias_logcount_offset, bias_count_mode,
-        accessibility_count_mode, count_pseudocount: forwarded to
-            :class:`ChromBPNet`.
+        accessibility_count_mode, count_pseudocount, accessibility_l2,
+        accessibility_cls: forwarded to :class:`ChromBPNet`.
+            ``predict_total_count=False`` is pinned only for accessibility
+            classes that take that argument; others (e.g.
+            ``CherimoyaNative``) already predict one count per task.
         output_channels (list[str]): Task names; must contain at least
             two entries.
 
@@ -389,6 +466,7 @@ class MultitaskChromBPNet(ChromBPNet):
         accessibility_count_mode: str = "log_counts",
         count_pseudocount: float = 1.0,
         accessibility_l2: float = 0.0,
+        accessibility_cls: str | type[nn.Module] = _DEFAULT_ACCESSIBILITY_CLS,
     ):
         if output_channels is None or len(output_channels) < 2:
             raise ValueError(
@@ -409,7 +487,8 @@ class MultitaskChromBPNet(ChromBPNet):
                 "and uses False so each task has its own count head.",
                 caller_acc_count_mode,
             )
-        acc_kw["predict_total_count"] = False
+        if _accepts_keyword(_resolve_model_class(accessibility_cls), "predict_total_count"):
+            acc_kw["predict_total_count"] = False
 
         # A one-channel bias model has identical state-dict shapes with either
         # count mode, but predict_total_count=True documents the stage-1 bias
@@ -437,6 +516,7 @@ class MultitaskChromBPNet(ChromBPNet):
             count_pseudocount=count_pseudocount,
             accessibility_l2=accessibility_l2,
             shared_bias=True,
+            accessibility_cls=accessibility_cls,
         )
 
 
