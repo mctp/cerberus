@@ -1,0 +1,163 @@
+# Interpretation (`cerberus.interpret`)
+
+`cerberus.interpret` scores how a model's condition-specific predictions can be
+explained. It divides the work in two:
+
+- **Estimators are called, not rewritten.** For PyTorch models, gradients and
+  Integrated Gradients come from [Captum](https://captum.ai), and DeepLIFT-SHAP,
+  in-silico mutagenesis (ISM) and dinucleotide shuffles from
+  [tangermeme](https://github.com/jmschrei/tangermeme). Both are optional
+  dependencies: `pip install -e .[extras]`.
+- **The protocol is defined here.** That covers what is attributed (a
+  condition or a contrast), the reference set shared by every model, the checks
+  a map must pass, the edit-panel metrics and the genomic-block bootstrap
+  intervals.
+
+Models outside PyTorch (for example a JAX model, or one behind a prediction API)
+connect through a small backend protocol, so they are scored with the same
+metrics.
+
+## What is attributed
+
+| Object | Output | Use |
+|---|---|---|
+| `LogCountsReadout(model, branch)` | `(B, T)` per-condition log counts | `branch="accessibility"` explains a bias-factorized model without its Tn5 bias branch (`ChromBPNet.accessibility_log_counts`) |
+| `readout_weights(target, n_tasks, mode)` | `(T,)` weights | `"absolute"`: the target; `"mean_ovr"`: target minus the mean of the others |
+| `WeightedReadout(readout, weights)` | `(B,)` | the scalar handed to Captum and tangermeme |
+
+`cerberus.attribution.AttributionTarget` ([Scalar attribution targets](usage.md#scalar-attribution-targets))
+covers profile-bin and pairwise-delta targets on the combined output.
+`LogCountsReadout` plus a weight vector covers any linear contrast of
+per-condition log counts, including on the accessibility branch.
+
+## Estimators
+
+| Function | Computed by | Returns |
+|---|---|---|
+| `saliency(readout, x, weights)` | Captum `Saliency(abs=False)` | raw gradient, all four bases |
+| `input_x_gradient(readout, x, weights)` | Captum `InputXGradient` | gradient at the observed base |
+| `expected_integrated_gradients(backend, x, references, weights, steps, quadrature, engine)` | Captum `IntegratedGradients(multiply_by_inputs=False)`, one call per reference chunk | `ExpectedIG` (complete allocation, hypothetical scores, residual) |
+| `deep_lift_shap(readout, x, weights, references=..., hypothetical=...)` | tangermeme `deep_lift_shap` | observed-base or hypothetical scores |
+| `ism(readout, x, weights, start, end)` | tangermeme `saturation_mutagenesis(raw_outputs=True)` | readout change of every substitution (not tangermeme's z-scored aggregate) |
+| `dinucleotide_references(x, n, seed)` | tangermeme `ersatz.dinucleotide_shuffle` | `(n, 4, L)` references |
+| `shuffled_references(x, n, seed)` | NumPy (the PBMC benchmark's generator) | `(n, 4, L)` mononucleotide shuffles |
+| `estimator_versions()` | `importlib.metadata` | installed Captum and tangermeme versions, to store with results |
+
+`x` is one-hot DNA `(4, L)` or a batch `(N, 4, L)`; arrays go in and come out
+as NumPy.
+
+```python
+from cerberus import interpret as ci
+
+readout = ci.LogCountsReadout(model, "accessibility")        # exclude the Tn5 bias
+w = ci.readout_weights(target=2, n_tasks=7, mode="mean_ovr")  # condition 2 vs the rest
+
+grad = ci.saliency(readout, x, w)
+dls = ci.deep_lift_shap(readout, x, w, references=ci.dinucleotide_references(x, 20, seed=0))
+
+backend = ci.ReadoutBackend(readout, device="cuda")
+eig = ci.expected_integrated_gradients(backend, x, ci.shuffled_references(x, 25, seed=0), w, steps=25)
+print(eig.engine, eig.scaled_residual)                       # "captum 0.9.0", completeness error
+```
+
+**Expected IG engines.** `engine="captum"` (the default for a PyTorch
+`ReadoutBackend`) integrates with Captum. `engine="backend"` integrates the
+backend's own gradients with the same nodes. Use it for any
+`GradientBackend` (the default for non-PyTorch backends), or to reproduce the
+PBMC benchmark records bit for bit. On PyTorch models the two engines agree
+to float32 precision, which the test suite checks.
+
+**Captum's trapezoid weights.** In Captum 0.9.0, `riemann_trapezoid` weights
+each of its `n` nodes on `[0, 1]` by `1/n`, with the two ends halved. The
+weights therefore sum to `(n − 1)/n`, and completeness falls short by `1/n`:
+4% at 26 nodes, 1% at 101. The Captum engine rescales by `n/(n − 1)`, which
+gives the trapezoid rule exactly. A test fails if a Captum release changes
+this convention. Gauss-Legendre weights are used unchanged.
+
+**DeepLIFT-SHAP conservation.** tangermeme raises when attributions do not sum
+to the readout difference within `warning_threshold`. This happens when a
+model uses an operation that has no DeepLIFT rule. Register the operation with
+`additional_nonlinear_ops`, or use Expected IG instead.
+
+## Models outside PyTorch
+
+A backend is any object with `batch_size` and the methods below:
+
+| Protocol | Methods | What it can be scored on |
+|---|---|---|
+| `ForwardBackend` | `predict(values) -> (N, T)` | occlusion and random-window rows of the edit panel |
+| `GradientBackend` | `predict`, `gradient(values, weights) -> (N, 4, L)` | everything, with Expected IG from `engine="backend"` |
+
+`ReadoutBackend(readout, device, batch_size)` is the PyTorch implementation.
+A JAX model implements `gradient` with `jax.grad` of `weights @ readout`. A
+model behind an API implements `predict` only.
+
+## Checks every map must pass
+
+Calling a standard estimator does not make its settings right for a given
+model. These checks belong to the protocol:
+
+| Check | Function | Fails when |
+|---|---|---|
+| Completeness | `ExpectedIG.relative_residual`, `scaled_residual` | the allocation does not sum to the readout difference (too few steps) |
+| Step convergence | `step_convergence(backend, x, refs, w, steps=(25, 100))` | coarse and fine integration choose different positions (`map_r`) |
+| Reference convergence | `reference_convergence(backend, x, refs_a, refs_b, w)` | the map depends on which references were drawn |
+| Sign balance | `contribution_offset(scores, x)` | a map-wide offset (`offset_sd`) would push TF-MoDISco toward one sign |
+
+`map_agreement(a, b, x)` compares two maps on their observed-base
+contributions, the quantity windows and seqlets are called on. Centering scores
+over bases does not remove a contribution offset. It shifts the mean, so
+`contribution_offset` reports the offset rather than correcting it.
+
+## Edit-panel metrics
+
+The edit panel asks two questions of one locus:
+
+- **Selectivity.** Does shuffling the window that occlusion picks lower the
+  target condition more than every other condition?
+- **Readability.** Does the window that a gradient method picks do as well?
+
+`make_edit_bank(x, seed)` fixes the edits before any model is run: 50
+windows of 20 bp tiling the central 1,000 bp, each shuffled 8 times, and 32
+SNV positions with all three alternatives. `score_locus` runs a backend on
+every edit. `evaluate_locus` chooses one window per method on the first four
+shuffle repeats and scores it on the other four. `interpret_locus` does all of
+this for one locus.
+
+| Method | Window chosen by |
+|---|---|
+| `"occlusion"` | largest readout drop on the selection repeats (outputs only) |
+| `"input_gradient"` | summed, base-centered readout gradient (gradient backends) |
+| `"expected_ig"`, `"path_gradient"` | Expected IG hypothetical scores, centered mean path gradient |
+| `"random"` | a seeded control window |
+| any key of `attributions=` | that `(4, L)` map, e.g. `deep_lift_shap(..., hypothetical=True)` |
+
+Each row reports `preferential_drop_10pct`, `worst_rest_margin`,
+`random_adjusted_drop` and `heldout_window_percentile`. The input-gradient row
+adds SNV and 20-bp window Taylor fidelity (`snv_taylor_metrics`,
+`window_taylor_additivity`). The Expected IG row adds `scaled_ig_residual` and
+`ig_engine`.
+
+```python
+rows = [
+    row
+    for locus in panel                       # chosen by observed specificity, never by a model
+    for row in ci.interpret_locus(
+        backend, locus.x, locus.target, seed=20260930 + locus.index,
+        metadata={"locus": locus.index, "block": f"{locus.chrom}:{locus.start // 1_000_000}"},
+    )
+]
+```
+
+With `seed = 20260930 + locus index`, 25 references, 100 trapezoid steps and
+`engine="backend"`, `interpret_locus` reproduces the PBMC interpretation
+benchmark. The research write-up and worked example of that benchmark are kept
+with the experiments that produced it, not in this library.
+
+## Across loci
+
+`block_bootstrap_mean`, `block_bootstrap_ratio`, `paired_difference` (model A
+minus model B on the same loci) and `retrieval_ratio` (grad/EIG) resample
+genomic blocks, for example 1-Mb bins, so nearby loci are not treated as
+independent. The intervals cover locus sampling, not variation between
+training seeds.

@@ -50,7 +50,7 @@ A lightweight, efficient model (~150k params) mirroring BPNet's valid-padding pa
     model = Pomeranian(filters=128, expansion=2, gate=False, norm="group")
     ```
 
-    The same keys work in `model_args` and in Dalmatian's `signal_args`. `cerberus.layers.make_channel_norm` and `apply_channel_norm` build and apply these normalizations for other `(B, C, L)` blocks. Behind a shared frozen bias, use `ChromBPNet(accessibility_cls="cerberus.models.pomeranian.Pomeranian", accessibility_args={...})` ([details](#other-accessibility-architectures)).
+    The same keys work in `model_args` and in Dalmatian's `signal_args`. `cerberus.layers.make_channel_norm` and `apply_channel_norm` build and apply these normalizations for other `(B, C, L)` blocks. Behind a shared frozen bias, use `ChromBPNet(accessibility_cls="cerberus.models.pomeranian.Pomeranian", accessibility_args={...})` ([details](#other-accessibility-architectures)). [Interpretation](interpret.md) shows how to measure what each switch does to condition-specific attribution.
 *   **Variants**:
     *   **Pomeranian** (Default): Uses Kernel=9 and Dilation=64 (max). Best for hardware efficiency and modeling large motifs.
     *   **PomeranianK5**: Uses Kernel=5 and Dilation=128 (max). Traditional small-kernel approach.
@@ -1030,7 +1030,7 @@ Bias-factorized ATAC model composed of two `BPNet` sub-networks following the ch
     - `"profile_and_counts"` (default, reference behaviour): `torch.logaddexp(acc.log_counts, bias.log_counts + bias_logcount_offset)` — numerically stable form of `log(exp(acc) + exp(bias_offset))`.
     - `"profile_only"`: bias contributes only to profile logits; the final log-counts come entirely from the accessibility branch. Matches bpAI-TAC's treatment of Tn5 bias as a local profile-shape effect rather than a count signal. `bias_logcount_offset` becomes a no-op in this mode; the trainer logs a warning and skips offset estimation if `--adjust-bias-logcounts` is also set.
 - **`bias_logcount_offset`**: non-trainable scalar buffer added to the bias branch's log-count predictions before `logaddexp` combination (only when `bias_count_mode="profile_and_counts"`). Mirrors the chrombpnet-pytorch bias-count calibration step. Update in place via `model.bias_logcount_offset.fill_(value)`.
-- **`accessibility_log_counts(x)`**: the accessibility branch's per-task log counts alone (after the `accessibility_count_mode` conversion), so attributions can exclude the Tn5 bias branch.
+- **`accessibility_log_counts(x)`**: the accessibility branch's per-task log counts alone (after the `accessibility_count_mode` conversion), so attributions can exclude the Tn5 bias branch (see [`LogCountsReadout`](interpret.md#what-is-attributed)).
 
 ### Other accessibility architectures
 

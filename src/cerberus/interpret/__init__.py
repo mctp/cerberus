@@ -1,0 +1,139 @@
+"""Condition-specific interpretation: estimators called from Captum and tangermeme, the protocol defined here.
+
+- **Estimators are called, not rewritten.** For PyTorch models, gradients and
+  Integrated Gradients come from Captum (:func:`saliency`,
+  :func:`input_x_gradient`, :func:`expected_integrated_gradients`), and
+  DeepLIFT-SHAP, in-silico mutagenesis and dinucleotide shuffles from
+  tangermeme (:func:`deep_lift_shap`, :func:`ism`,
+  :func:`dinucleotide_references`). Both are optional dependencies
+  (``pip install -e .[extras]``); :func:`estimator_versions` records which
+  versions produced a result.
+- **The protocol is defined here**: what is attributed
+  (:class:`LogCountsReadout`, :func:`readout_weights`,
+  :class:`WeightedReadout`), the reference set shared by every model
+  (:func:`shuffled_references`), the checks a map must pass (completeness
+  residual, :func:`step_convergence`, :func:`reference_convergence`,
+  :func:`contribution_offset`), the edit-panel metrics
+  (:func:`interpret_locus`) and genomic-block bootstrap intervals
+  (:func:`block_bootstrap_mean`, :func:`paired_difference`,
+  :func:`retrieval_ratio`).
+- **Models outside PyTorch** (JAX, a prediction API) plug in through
+  :class:`ForwardBackend` and :class:`GradientBackend`. Expected IG then
+  integrates the backend's own gradients (``engine="backend"``), which agrees
+  with Captum on PyTorch models for the same nodes and references; a
+  forward-only backend gets the occlusion metrics.
+"""
+
+from cerberus.interpret.backend import (
+    ForwardBackend,
+    GradientBackend,
+    ReadoutBackend,
+    has_gradient,
+    jacobian,
+)
+from cerberus.interpret.checks import (
+    contribution_offset,
+    map_agreement,
+    reference_convergence,
+    step_convergence,
+)
+from cerberus.interpret.edit_panel import (
+    EditBank,
+    LocusResponses,
+    evaluate_locus,
+    input_gradient_scores,
+    interpret_locus,
+    make_edit_bank,
+    random_window,
+    score_locus,
+    selectivity_metrics,
+    snv_taylor_metrics,
+    window_attribution_scores,
+    window_choice_metrics,
+    window_log_drops,
+    window_taylor_additivity,
+)
+from cerberus.interpret.estimators import (
+    ExpectedIG,
+    IGEngine,
+    Quadrature,
+    deep_lift_shap,
+    estimator_versions,
+    expected_integrated_gradients,
+    input_x_gradient,
+    ism,
+    saliency,
+)
+from cerberus.interpret.readout import (
+    READOUT_MODES,
+    LogCountsReadout,
+    ReadoutMode,
+    WeightedReadout,
+    readout_weights,
+)
+from cerberus.interpret.references import dinucleotide_references, shuffled_references
+from cerberus.interpret.stats import (
+    DEFAULT_BOOTSTRAP_SEED,
+    block_bootstrap_mean,
+    block_bootstrap_ratio,
+    correlation,
+    paired_difference,
+    percentile,
+    retrieval_ratio,
+)
+
+__all__ = [
+    # What is attributed
+    "LogCountsReadout",
+    "WeightedReadout",
+    "readout_weights",
+    "ReadoutMode",
+    "READOUT_MODES",
+    # Model access
+    "ForwardBackend",
+    "GradientBackend",
+    "ReadoutBackend",
+    "has_gradient",
+    "jacobian",
+    # References
+    "shuffled_references",
+    "dinucleotide_references",
+    # Estimators
+    "saliency",
+    "input_x_gradient",
+    "expected_integrated_gradients",
+    "ExpectedIG",
+    "IGEngine",
+    "Quadrature",
+    "deep_lift_shap",
+    "ism",
+    "estimator_versions",
+    # Checks
+    "map_agreement",
+    "step_convergence",
+    "reference_convergence",
+    "contribution_offset",
+    # Edit panel
+    "EditBank",
+    "LocusResponses",
+    "make_edit_bank",
+    "random_window",
+    "score_locus",
+    "input_gradient_scores",
+    "window_attribution_scores",
+    "window_log_drops",
+    "selectivity_metrics",
+    "window_choice_metrics",
+    "snv_taylor_metrics",
+    "window_taylor_additivity",
+    "evaluate_locus",
+    "interpret_locus",
+    # Across loci
+    "DEFAULT_BOOTSTRAP_SEED",
+    "correlation",
+    "percentile",
+    "block_bootstrap_mean",
+    "block_bootstrap_ratio",
+    "paired_difference",
+    "retrieval_ratio",
+]

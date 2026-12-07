@@ -841,6 +841,15 @@ Notes:
 4. `tools/run_tfmodisco.py` can consume any compatible attribution NPZ, not just outputs from `tools/export_tfmodisco_inputs.py`.
 5. `modisco motifs` expects NPZ key `arr_0`; export scripts should write NPZ in that format.
 
+### Interpretation metrics and estimators
+
+`cerberus.interpret` calls Captum (gradients, Integrated Gradients) and
+tangermeme (DeepLIFT-SHAP, ISM, dinucleotide shuffles) on a condition or
+contrast readout. It adds the checks a map must pass (completeness, step and
+reference convergence, sign offset) and edit-panel metrics that separate model
+selectivity (occlusion) from gradient readability. See
+[Interpretation](interpret.md).
+
 ## Model Interpretation (TPCAV)
 
 `tools/run_tpcav.py` is a thin Cerberus adapter around the upstream

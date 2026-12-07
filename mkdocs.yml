@@ -80,6 +80,7 @@ nav:
     - Core Components: components.md
     - Prediction: prediction.md
     - Variant Effect Prediction: variants.md
+    - Interpretation: interpret.md
     - Multi-GPU: multi_gpu.md
   - Contributing:
     - Developing: developing.md

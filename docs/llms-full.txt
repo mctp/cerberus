@@ -923,6 +923,15 @@ Notes:
 4. `tools/run_tfmodisco.py` can consume any compatible attribution NPZ, not just outputs from `tools/export_tfmodisco_inputs.py`.
 5. `modisco motifs` expects NPZ key `arr_0`; export scripts should write NPZ in that format.
 
+### Interpretation metrics and estimators
+
+`cerberus.interpret` calls Captum (gradients, Integrated Gradients) and
+tangermeme (DeepLIFT-SHAP, ISM, dinucleotide shuffles) on a condition or
+contrast readout. It adds the checks a map must pass (completeness, step and
+reference convergence, sign offset) and edit-panel metrics that separate model
+selectivity (occlusion) from gradient readability. See
+[Interpretation](interpret.md).
+
 ## Model Interpretation (TPCAV)
 
 `tools/run_tpcav.py` is a thin Cerberus adapter around the upstream
@@ -2603,6 +2612,172 @@ python tools/score_motif_insertions.py \
 
 Outputs a detail TSV (one row per `interval × motif × head`) plus a summary TSV with per-motif/head mean, median, IQR, fraction-above-zero, and Wilcoxon signed-rank p-value.
 
+## Interpretation  [interpret.md]
+
+# Interpretation (`cerberus.interpret`)
+
+`cerberus.interpret` scores how a model's condition-specific predictions can be
+explained. It divides the work in two:
+
+- **Estimators are called, not rewritten.** For PyTorch models, gradients and
+  Integrated Gradients come from [Captum](https://captum.ai), and DeepLIFT-SHAP,
+  in-silico mutagenesis (ISM) and dinucleotide shuffles from
+  [tangermeme](https://github.com/jmschrei/tangermeme). Both are optional
+  dependencies: `pip install -e .[extras]`.
+- **The protocol is defined here.** That covers what is attributed (a
+  condition or a contrast), the reference set shared by every model, the checks
+  a map must pass, the edit-panel metrics and the genomic-block bootstrap
+  intervals.
+
+Models outside PyTorch (for example a JAX model, or one behind a prediction API)
+connect through a small backend protocol, so they are scored with the same
+metrics.
+
+## What is attributed
+
+| Object | Output | Use |
+|---|---|---|
+| `LogCountsReadout(model, branch)` | `(B, T)` per-condition log counts | `branch="accessibility"` explains a bias-factorized model without its Tn5 bias branch (`ChromBPNet.accessibility_log_counts`) |
+| `readout_weights(target, n_tasks, mode)` | `(T,)` weights | `"absolute"`: the target; `"mean_ovr"`: target minus the mean of the others |
+| `WeightedReadout(readout, weights)` | `(B,)` | the scalar handed to Captum and tangermeme |
+
+`cerberus.attribution.AttributionTarget` ([Scalar attribution targets](usage.md#scalar-attribution-targets))
+covers profile-bin and pairwise-delta targets on the combined output.
+`LogCountsReadout` plus a weight vector covers any linear contrast of
+per-condition log counts, including on the accessibility branch.
+
+## Estimators
+
+| Function | Computed by | Returns |
+|---|---|---|
+| `saliency(readout, x, weights)` | Captum `Saliency(abs=False)` | raw gradient, all four bases |
+| `input_x_gradient(readout, x, weights)` | Captum `InputXGradient` | gradient at the observed base |
+| `expected_integrated_gradients(backend, x, references, weights, steps, quadrature, engine)` | Captum `IntegratedGradients(multiply_by_inputs=False)`, one call per reference chunk | `ExpectedIG` (complete allocation, hypothetical scores, residual) |
+| `deep_lift_shap(readout, x, weights, references=..., hypothetical=...)` | tangermeme `deep_lift_shap` | observed-base or hypothetical scores |
+| `ism(readout, x, weights, start, end)` | tangermeme `saturation_mutagenesis(raw_outputs=True)` | readout change of every substitution (not tangermeme's z-scored aggregate) |
+| `dinucleotide_references(x, n, seed)` | tangermeme `ersatz.dinucleotide_shuffle` | `(n, 4, L)` references |
+| `shuffled_references(x, n, seed)` | NumPy (the PBMC benchmark's generator) | `(n, 4, L)` mononucleotide shuffles |
+| `estimator_versions()` | `importlib.metadata` | installed Captum and tangermeme versions, to store with results |
+
+`x` is one-hot DNA `(4, L)` or a batch `(N, 4, L)`; arrays go in and come out
+as NumPy.
+
+```python
+from cerberus import interpret as ci
+
+readout = ci.LogCountsReadout(model, "accessibility")        # exclude the Tn5 bias
+w = ci.readout_weights(target=2, n_tasks=7, mode="mean_ovr")  # condition 2 vs the rest
+
+grad = ci.saliency(readout, x, w)
+dls = ci.deep_lift_shap(readout, x, w, references=ci.dinucleotide_references(x, 20, seed=0))
+
+backend = ci.ReadoutBackend(readout, device="cuda")
+eig = ci.expected_integrated_gradients(backend, x, ci.shuffled_references(x, 25, seed=0), w, steps=25)
+print(eig.engine, eig.scaled_residual)                       # "captum 0.9.0", completeness error
+```
+
+**Expected IG engines.** `engine="captum"` (the default for a PyTorch
+`ReadoutBackend`) integrates with Captum. `engine="backend"` integrates the
+backend's own gradients with the same nodes. Use it for any
+`GradientBackend` (the default for non-PyTorch backends), or to reproduce the
+PBMC benchmark records bit for bit. On PyTorch models the two engines agree
+to float32 precision, which the test suite checks.
+
+**Captum's trapezoid weights.** In Captum 0.9.0, `riemann_trapezoid` weights
+each of its `n` nodes on `[0, 1]` by `1/n`, with the two ends halved. The
+weights therefore sum to `(n − 1)/n`, and completeness falls short by `1/n`:
+4% at 26 nodes, 1% at 101. The Captum engine rescales by `n/(n − 1)`, which
+gives the trapezoid rule exactly. A test fails if a Captum release changes
+this convention. Gauss-Legendre weights are used unchanged.
+
+**DeepLIFT-SHAP conservation.** tangermeme raises when attributions do not sum
+to the readout difference within `warning_threshold`. This happens when a
+model uses an operation that has no DeepLIFT rule. Register the operation with
+`additional_nonlinear_ops`, or use Expected IG instead.
+
+## Models outside PyTorch
+
+A backend is any object with `batch_size` and the methods below:
+
+| Protocol | Methods | What it can be scored on |
+|---|---|---|
+| `ForwardBackend` | `predict(values) -> (N, T)` | occlusion and random-window rows of the edit panel |
+| `GradientBackend` | `predict`, `gradient(values, weights) -> (N, 4, L)` | everything, with Expected IG from `engine="backend"` |
+
+`ReadoutBackend(readout, device, batch_size)` is the PyTorch implementation.
+A JAX model implements `gradient` with `jax.grad` of `weights @ readout`. A
+model behind an API implements `predict` only.
+
+## Checks every map must pass
+
+Calling a standard estimator does not make its settings right for a given
+model. These checks belong to the protocol:
+
+| Check | Function | Fails when |
+|---|---|---|
+| Completeness | `ExpectedIG.relative_residual`, `scaled_residual` | the allocation does not sum to the readout difference (too few steps) |
+| Step convergence | `step_convergence(backend, x, refs, w, steps=(25, 100))` | coarse and fine integration choose different positions (`map_r`) |
+| Reference convergence | `reference_convergence(backend, x, refs_a, refs_b, w)` | the map depends on which references were drawn |
+| Sign balance | `contribution_offset(scores, x)` | a map-wide offset (`offset_sd`) would push TF-MoDISco toward one sign |
+
+`map_agreement(a, b, x)` compares two maps on their observed-base
+contributions, the quantity windows and seqlets are called on. Centering scores
+over bases does not remove a contribution offset. It shifts the mean, so
+`contribution_offset` reports the offset rather than correcting it.
+
+## Edit-panel metrics
+
+The edit panel asks two questions of one locus:
+
+- **Selectivity.** Does shuffling the window that occlusion picks lower the
+  target condition more than every other condition?
+- **Readability.** Does the window that a gradient method picks do as well?
+
+`make_edit_bank(x, seed)` fixes the edits before any model is run: 50
+windows of 20 bp tiling the central 1,000 bp, each shuffled 8 times, and 32
+SNV positions with all three alternatives. `score_locus` runs a backend on
+every edit. `evaluate_locus` chooses one window per method on the first four
+shuffle repeats and scores it on the other four. `interpret_locus` does all of
+this for one locus.
+
+| Method | Window chosen by |
+|---|---|
+| `"occlusion"` | largest readout drop on the selection repeats (outputs only) |
+| `"input_gradient"` | summed, base-centered readout gradient (gradient backends) |
+| `"expected_ig"`, `"path_gradient"` | Expected IG hypothetical scores, centered mean path gradient |
+| `"random"` | a seeded control window |
+| any key of `attributions=` | that `(4, L)` map, e.g. `deep_lift_shap(..., hypothetical=True)` |
+
+Each row reports `preferential_drop_10pct`, `worst_rest_margin`,
+`random_adjusted_drop` and `heldout_window_percentile`. The input-gradient row
+adds SNV and 20-bp window Taylor fidelity (`snv_taylor_metrics`,
+`window_taylor_additivity`). The Expected IG row adds `scaled_ig_residual` and
+`ig_engine`.
+
+```python
+rows = [
+    row
+    for locus in panel                       # chosen by observed specificity, never by a model
+    for row in ci.interpret_locus(
+        backend, locus.x, locus.target, seed=20260930 + locus.index,
+        metadata={"locus": locus.index, "block": f"{locus.chrom}:{locus.start // 1_000_000}"},
+    )
+]
+```
+
+With `seed = 20260930 + locus index`, 25 references, 100 trapezoid steps and
+`engine="backend"`, `interpret_locus` reproduces the PBMC interpretation
+benchmark. The research write-up and worked example of that benchmark are kept
+with the experiments that produced it, not in this library.
+
+## Across loci
+
+`block_bootstrap_mean`, `block_bootstrap_ratio`, `paired_difference` (model A
+minus model B on the same loci) and `retrieval_ratio` (grad/EIG) resample
+genomic blocks, for example 1-Mb bins, so nearby loci are not treated as
+independent. The intervals cover locus sampling, not variation between
+training seeds.
+
 ## Multi-GPU  [multi_gpu.md]
 
 # Multi-GPU Support
@@ -2793,7 +2968,7 @@ A lightweight, efficient model (~150k params) mirroring BPNet's valid-padding pa
     model = Pomeranian(filters=128, expansion=2, gate=False, norm="group")
     ```
 
-    The same keys work in `model_args` and in Dalmatian's `signal_args`. `cerberus.layers.make_channel_norm` and `apply_channel_norm` build and apply these normalizations for other `(B, C, L)` blocks. Behind a shared frozen bias, use `ChromBPNet(accessibility_cls="cerberus.models.pomeranian.Pomeranian", accessibility_args={...})` ([details](#other-accessibility-architectures)).
+    The same keys work in `model_args` and in Dalmatian's `signal_args`. `cerberus.layers.make_channel_norm` and `apply_channel_norm` build and apply these normalizations for other `(B, C, L)` blocks. Behind a shared frozen bias, use `ChromBPNet(accessibility_cls="cerberus.models.pomeranian.Pomeranian", accessibility_args={...})` ([details](#other-accessibility-architectures)). [Interpretation](interpret.md) shows how to measure what each switch does to condition-specific attribution.
 *   **Variants**:
     *   **Pomeranian** (Default): Uses Kernel=9 and Dilation=64 (max). Best for hardware efficiency and modeling large motifs.
     *   **PomeranianK5**: Uses Kernel=5 and Dilation=128 (max). Traditional small-kernel approach.
@@ -3773,7 +3948,7 @@ Bias-factorized ATAC model composed of two `BPNet` sub-networks following the ch
     - `"profile_and_counts"` (default, reference behaviour): `torch.logaddexp(acc.log_counts, bias.log_counts + bias_logcount_offset)` — numerically stable form of `log(exp(acc) + exp(bias_offset))`.
     - `"profile_only"`: bias contributes only to profile logits; the final log-counts come entirely from the accessibility branch. Matches bpAI-TAC's treatment of Tn5 bias as a local profile-shape effect rather than a count signal. `bias_logcount_offset` becomes a no-op in this mode; the trainer logs a warning and skips offset estimation if `--adjust-bias-logcounts` is also set.
 - **`bias_logcount_offset`**: non-trainable scalar buffer added to the bias branch's log-count predictions before `logaddexp` combination (only when `bias_count_mode="profile_and_counts"`). Mirrors the chrombpnet-pytorch bias-count calibration step. Update in place via `model.bias_logcount_offset.fill_(value)`.
-- **`accessibility_log_counts(x)`**: the accessibility branch's per-task log counts alone (after the `accessibility_count_mode` conversion), so attributions can exclude the Tn5 bias branch.
+- **`accessibility_log_counts(x)`**: the accessibility branch's per-task log counts alone (after the `accessibility_count_mode` conversion), so attributions can exclude the Tn5 bias branch (see [`LogCountsReadout`](interpret.md#what-is-attributed)).
 
 ### Other accessibility architectures
 
@@ -4513,6 +4688,34 @@ from .genome import (
     create_mouse_genome_config,
     fold_bed_path,
 )
+from .interpret import (
+    EditBank,
+    ExpectedIG,
+    ForwardBackend,
+    GradientBackend,
+    LocusResponses,
+    LogCountsReadout,
+    ReadoutBackend,
+    WeightedReadout,
+    block_bootstrap_mean,
+    block_bootstrap_ratio,
+    contribution_offset,
+    dinucleotide_references,
+    estimator_versions,
+    evaluate_locus,
+    expected_integrated_gradients,
+    interpret_locus,
+    make_edit_bank,
+    map_agreement,
+    paired_difference,
+    readout_weights,
+    reference_convergence,
+    retrieval_ratio,
+    score_locus,
+    shuffled_references,
+    step_convergence,
+    window_taylor_additivity,
+)
 from .interval import Interval, load_intervals_bed, write_intervals_bed
 from .layers import one_vs_rest_contrast
 from .logging import setup_logging
@@ -4608,6 +4811,34 @@ __all__ = [
     "compute_ism_attributions",
     "compute_taylor_ism_attributions",
     "mean_center_attributions",
+    # Interpretation (see cerberus.interpret; saliency, input_x_gradient,
+    # deep_lift_shap and ism stay in that namespace)
+    "LogCountsReadout",
+    "WeightedReadout",
+    "readout_weights",
+    "ForwardBackend",
+    "GradientBackend",
+    "ReadoutBackend",
+    "shuffled_references",
+    "dinucleotide_references",
+    "expected_integrated_gradients",
+    "ExpectedIG",
+    "estimator_versions",
+    "map_agreement",
+    "step_convergence",
+    "reference_convergence",
+    "contribution_offset",
+    "EditBank",
+    "LocusResponses",
+    "make_edit_bank",
+    "score_locus",
+    "evaluate_locus",
+    "interpret_locus",
+    "window_taylor_additivity",
+    "block_bootstrap_mean",
+    "block_bootstrap_ratio",
+    "paired_difference",
+    "retrieval_ratio",
     # Variant scoring
     "VariantResult",
     "score_variants",
@@ -14675,6 +14906,1693 @@ class CheriBlock(nn.Module):
         h = self.activation(h)
         h = nn.functional.conv1d(h, self.linear2.weight.unsqueeze(-1))
         return x + h * self.residual_scale
+
+## src/cerberus/interpret/__init__.py
+
+"""Condition-specific interpretation: estimators called from Captum and tangermeme, the protocol defined here.
+
+- **Estimators are called, not rewritten.** For PyTorch models, gradients and
+  Integrated Gradients come from Captum (:func:`saliency`,
+  :func:`input_x_gradient`, :func:`expected_integrated_gradients`), and
+  DeepLIFT-SHAP, in-silico mutagenesis and dinucleotide shuffles from
+  tangermeme (:func:`deep_lift_shap`, :func:`ism`,
+  :func:`dinucleotide_references`). Both are optional dependencies
+  (``pip install -e .[extras]``); :func:`estimator_versions` records which
+  versions produced a result.
+- **The protocol is defined here**: what is attributed
+  (:class:`LogCountsReadout`, :func:`readout_weights`,
+  :class:`WeightedReadout`), the reference set shared by every model
+  (:func:`shuffled_references`), the checks a map must pass (completeness
+  residual, :func:`step_convergence`, :func:`reference_convergence`,
+  :func:`contribution_offset`), the edit-panel metrics
+  (:func:`interpret_locus`) and genomic-block bootstrap intervals
+  (:func:`block_bootstrap_mean`, :func:`paired_difference`,
+  :func:`retrieval_ratio`).
+- **Models outside PyTorch** (JAX, a prediction API) plug in through
+  :class:`ForwardBackend` and :class:`GradientBackend`. Expected IG then
+  integrates the backend's own gradients (``engine="backend"``), which agrees
+  with Captum on PyTorch models for the same nodes and references; a
+  forward-only backend gets the occlusion metrics.
+"""
+
+from cerberus.interpret.backend import (
+    ForwardBackend,
+    GradientBackend,
+    ReadoutBackend,
+    has_gradient,
+    jacobian,
+)
+from cerberus.interpret.checks import (
+    contribution_offset,
+    map_agreement,
+    reference_convergence,
+    step_convergence,
+)
+from cerberus.interpret.edit_panel import (
+    EditBank,
+    LocusResponses,
+    evaluate_locus,
+    input_gradient_scores,
+    interpret_locus,
+    make_edit_bank,
+    random_window,
+    score_locus,
+    selectivity_metrics,
+    snv_taylor_metrics,
+    window_attribution_scores,
+    window_choice_metrics,
+    window_log_drops,
+    window_taylor_additivity,
+)
+from cerberus.interpret.estimators import (
+    ExpectedIG,
+    IGEngine,
+    Quadrature,
+    deep_lift_shap,
+    estimator_versions,
+    expected_integrated_gradients,
+    input_x_gradient,
+    ism,
+    saliency,
+)
+from cerberus.interpret.readout import (
+    READOUT_MODES,
+    LogCountsReadout,
+    ReadoutMode,
+    WeightedReadout,
+    readout_weights,
+)
+from cerberus.interpret.references import dinucleotide_references, shuffled_references
+from cerberus.interpret.stats import (
+    DEFAULT_BOOTSTRAP_SEED,
+    block_bootstrap_mean,
+    block_bootstrap_ratio,
+    correlation,
+    paired_difference,
+    percentile,
+    retrieval_ratio,
+)
+
+__all__ = [
+    # What is attributed
+    "LogCountsReadout",
+    "WeightedReadout",
+    "readout_weights",
+    "ReadoutMode",
+    "READOUT_MODES",
+    # Model access
+    "ForwardBackend",
+    "GradientBackend",
+    "ReadoutBackend",
+    "has_gradient",
+    "jacobian",
+    # References
+    "shuffled_references",
+    "dinucleotide_references",
+    # Estimators
+    "saliency",
+    "input_x_gradient",
+    "expected_integrated_gradients",
+    "ExpectedIG",
+    "IGEngine",
+    "Quadrature",
+    "deep_lift_shap",
+    "ism",
+    "estimator_versions",
+    # Checks
+    "map_agreement",
+    "step_convergence",
+    "reference_convergence",
+    "contribution_offset",
+    # Edit panel
+    "EditBank",
+    "LocusResponses",
+    "make_edit_bank",
+    "random_window",
+    "score_locus",
+    "input_gradient_scores",
+    "window_attribution_scores",
+    "window_log_drops",
+    "selectivity_metrics",
+    "window_choice_metrics",
+    "snv_taylor_metrics",
+    "window_taylor_additivity",
+    "evaluate_locus",
+    "interpret_locus",
+    # Across loci
+    "DEFAULT_BOOTSTRAP_SEED",
+    "correlation",
+    "percentile",
+    "block_bootstrap_mean",
+    "block_bootstrap_ratio",
+    "paired_difference",
+    "retrieval_ratio",
+]
+
+## src/cerberus/interpret/readout.py
+
+"""What is attributed: per-condition log counts and weighted readouts of them."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+import numpy as np
+import torch
+
+ReadoutMode = Literal["absolute", "mean_ovr"]
+READOUT_MODES: tuple[ReadoutMode, ...] = ("absolute", "mean_ovr")
+
+
+class LogCountsReadout(torch.nn.Module):
+    """Per-condition log counts ``(B, T)`` of a Cerberus model.
+
+    Args:
+        model: A model returning :class:`~cerberus.output.ProfileCountOutput`.
+        branch: ``"total"`` explains ``model(x).log_counts``.
+            ``"accessibility"`` explains a bias-factorized model's
+            accessibility branch alone
+            (:meth:`cerberus.models.chrombpnet.ChromBPNet.accessibility_log_counts`),
+            excluding the Tn5 bias branch.
+    """
+
+    def __init__(
+        self,
+        model: torch.nn.Module,
+        branch: Literal["total", "accessibility"] = "total",
+    ) -> None:
+        super().__init__()
+        if branch not in ("total", "accessibility"):
+            raise ValueError(f"branch must be 'total' or 'accessibility', got {branch!r}")
+        if branch == "accessibility" and not hasattr(model, "accessibility_log_counts"):
+            raise ValueError(
+                f"{type(model).__name__} has no accessibility branch; use branch='total'"
+            )
+        self.model = model
+        self.branch = branch
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if self.branch == "accessibility":
+            return self.model.accessibility_log_counts(x)  # type: ignore[operator]
+        return self.model(x).log_counts
+
+
+def readout_weights(target: int, n_tasks: int, mode: ReadoutMode = "absolute") -> np.ndarray:
+    """Condition weights of a readout: one-hot, or target minus mean of the rest."""
+    if not 0 <= target < n_tasks:
+        raise ValueError(f"target={target} is out of range for {n_tasks} conditions")
+    weights = np.zeros(n_tasks, dtype=np.float32)
+    if mode == "mean_ovr":
+        if n_tasks < 2:
+            raise ValueError("mean_ovr readout requires at least two conditions")
+        weights.fill(-1 / (n_tasks - 1))
+    elif mode != "absolute":
+        raise ValueError(f"Unknown readout mode {mode!r}; expected one of {READOUT_MODES}")
+    weights[target] = 1
+    return weights
+
+
+class WeightedReadout(torch.nn.Module):
+    """One scalar per sequence, ``sum_t weights[t] * readout(x)[:, t]``, shape ``(B,)``.
+
+    This is the module handed to Captum and tangermeme: they attribute one
+    scalar per sequence, and ``weights`` (e.g. :func:`readout_weights`)
+    decides which condition or contrast that scalar is.
+
+    Args:
+        readout: Maps ``(B, 4, L)`` to ``(B, T)``, e.g. :class:`LogCountsReadout`.
+        weights: ``(T,)`` condition weights.
+    """
+
+    weights: torch.Tensor
+
+    def __init__(self, readout: torch.nn.Module, weights: np.ndarray | torch.Tensor) -> None:
+        super().__init__()
+        w = torch.as_tensor(np.asarray(weights, dtype=np.float32))
+        if w.ndim != 1:
+            raise ValueError(f"weights must be a vector, got shape {tuple(w.shape)}")
+        self.readout = readout
+        self.register_buffer("weights", w)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return (self.readout(x) * self.weights).sum(-1)
+
+## src/cerberus/interpret/backend.py
+
+"""Model access for the interpretation protocol.
+
+The edit panel and Expected IG talk to a model only through a backend:
+
+- :class:`ForwardBackend` (``predict``) is enough for occlusion metrics, so a
+  model behind a prediction API can be scored.
+- :class:`GradientBackend` (``predict`` and ``gradient``) adds input
+  gradients, Taylor fidelity and Expected IG, e.g. a JAX model.
+- :class:`ReadoutBackend` is the PyTorch implementation. With it, Expected IG
+  is computed by Captum.
+"""
+
+from __future__ import annotations
+
+from typing import Protocol, runtime_checkable
+
+import numpy as np
+import torch
+
+
+@runtime_checkable
+class ForwardBackend(Protocol):
+    """Batched readout predictions ``(N, 4, L) -> (N, T)``, NumPy in and out."""
+
+    batch_size: int
+
+    def predict(self, values: np.ndarray) -> np.ndarray: ...
+
+
+@runtime_checkable
+class GradientBackend(ForwardBackend, Protocol):
+    """A :class:`ForwardBackend` that also returns input gradients.
+
+    ``gradient(values, weights)`` is the gradient of
+    ``sum_t weights[t] * readout_t`` with respect to each input ``(N, 4, L)``.
+    """
+
+    def gradient(self, values: np.ndarray, weights: np.ndarray) -> np.ndarray: ...
+
+
+def has_gradient(backend: ForwardBackend) -> bool:
+    """Whether ``backend`` provides input gradients."""
+    return callable(getattr(backend, "gradient", None))
+
+
+def jacobian(backend: GradientBackend, x: np.ndarray, n_tasks: int) -> np.ndarray:
+    """Per-condition input gradients ``(T, 4, L)`` at one sequence ``(4, L)``."""
+    eye = np.eye(n_tasks, dtype=np.float32)
+    return np.stack([backend.gradient(x[None], eye[t])[0] for t in range(n_tasks)])
+
+
+class ReadoutBackend:
+    """PyTorch :class:`GradientBackend` around a readout module.
+
+    The readout must map ``(B, 4, L)`` float inputs to ``(B, T)``. The
+    module is put in eval mode (and moved to ``device`` when given).
+
+    Args:
+        readout: E.g. a :class:`~cerberus.interpret.LogCountsReadout`.
+        device: Device for the forward passes. Default: the readout's
+            parameter device, or CPU.
+        batch_size: Sequences per forward pass (also the path-gradient batch
+            of :func:`~cerberus.interpret.expected_integrated_gradients`).
+            Default: 32.
+    """
+
+    def __init__(
+        self,
+        readout: torch.nn.Module,
+        device: torch.device | str | None = None,
+        batch_size: int = 32,
+    ) -> None:
+        if batch_size < 1:
+            raise ValueError("batch_size must be >= 1")
+        self.device = module_device(readout) if device is None else torch.device(device)
+        self.model = readout.to(self.device).eval()
+        self.batch_size = batch_size
+
+    def predict(self, values: np.ndarray) -> np.ndarray:
+        """Readout values ``(N, T)`` for inputs ``(N, 4, L)``, in batches."""
+        outputs = []
+        with torch.no_grad():
+            for start in range(0, len(values), self.batch_size):
+                x = torch.as_tensor(values[start : start + self.batch_size], device=self.device)
+                outputs.append(self.model(x).float().cpu().numpy())
+        return np.concatenate(outputs)
+
+    def gradient(self, values: np.ndarray, weights: np.ndarray) -> np.ndarray:
+        """Input gradient of ``sum_t weights[t] * readout_t`` for each input."""
+        x = torch.as_tensor(values, device=self.device).requires_grad_(True)
+        w = torch.as_tensor(weights, device=self.device)
+        with torch.enable_grad():
+            score = (self.model(x) * w).sum()
+            (grad,) = torch.autograd.grad(score, x)
+        return grad.detach().float().cpu().numpy()
+
+    def jacobian(self, x: np.ndarray, n_tasks: int) -> np.ndarray:
+        """Per-condition input gradients ``(T, 4, L)`` at one sequence ``(4, L)``."""
+        return jacobian(self, x, n_tasks)
+
+
+def module_device(module: torch.nn.Module) -> torch.device:
+    """Device of ``module``'s first parameter, or CPU when it has none."""
+    parameter = next(module.parameters(), None)
+    return parameter.device if parameter is not None else torch.device("cpu")
+
+## src/cerberus/interpret/references.py
+
+"""Reference sequences for path attributions.
+
+Every model in a comparison must be explained against the same references, so
+the reference set is part of the protocol: it is drawn from a seed before any
+model is loaded.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import torch
+
+from cerberus.interpret.stats import DEFAULT_BOOTSTRAP_SEED
+
+
+def shuffled_references(
+    x: np.ndarray,
+    n: int = 25,
+    seed: int = DEFAULT_BOOTSTRAP_SEED,
+    central_width: int = 2048,
+) -> np.ndarray:
+    """Mononucleotide-shuffled references ``(n, 4, L)`` for Expected IG.
+
+    The central ``min(L, central_width)`` bp and the flanks are permuted
+    separately, so 2,048- and 2,114-bp models share the central
+    permutations. The PBMC interpretation benchmark uses
+    ``seed = 20260930 + locus index``; this generator reproduces its
+    references exactly.
+    """
+    rng = np.random.default_rng(seed)
+    length = x.shape[1]
+    width = min(length, central_width)
+    left = (length - width) // 2
+    center = np.stack([rng.permutation(width) + left for _ in range(n)])
+    flanks = np.r_[np.arange(left), np.arange(left + width, length)]
+    references = []
+    for permutation in center:
+        ref = x.copy()
+        ref[:, left : left + width] = x[:, permutation]
+        if len(flanks):
+            ref[:, flanks] = x[:, rng.permutation(flanks)]
+        references.append(ref)
+    return np.stack(references)
+
+
+def dinucleotide_references(x: np.ndarray, n: int = 20, seed: int = 0) -> np.ndarray:
+    """Dinucleotide-shuffled references ``(n, 4, L)`` from tangermeme.
+
+    Calls :func:`tangermeme.ersatz.dinucleotide_shuffle`, the reference
+    generator of tangermeme's DeepLIFT-SHAP, so the same references can be
+    used for Expected IG and DeepLIFT-SHAP.
+
+    Args:
+        x: One-hot DNA ``(4, L)``.
+        n: Number of references.
+        seed: ``random_state`` passed to tangermeme.
+    """
+    try:
+        from tangermeme.ersatz import dinucleotide_shuffle  # pyright: ignore[reportMissingImports]
+    except ImportError as exc:  # pragma: no cover - exercised only without extras
+        raise ImportError(
+            "tangermeme is required for dinucleotide_references; "
+            "install with: pip install tangermeme (or pip install -e .[extras])"
+        ) from exc
+    shuffled = dinucleotide_shuffle(torch.as_tensor(np.asarray(x, dtype=np.float32)[None]), n=n, random_state=seed)
+    return shuffled[0].numpy().astype(np.float32)
+
+## src/cerberus/interpret/estimators.py
+
+"""Attribution estimators.
+
+For PyTorch models the estimators are called, not rewritten: input gradients
+and Integrated Gradients come from Captum, DeepLIFT-SHAP and in-silico
+mutagenesis from tangermeme. The functions here only adapt the inputs (one
+scalar readout per sequence, NumPy in and out) and record which library
+produced a result (:func:`estimator_versions`, :attr:`ExpectedIG.engine`).
+
+Models outside PyTorch (JAX, a prediction API) cannot use either library. For
+them :func:`expected_integrated_gradients` integrates the gradients of a
+:class:`~cerberus.interpret.GradientBackend` itself (``engine="backend"``).
+On PyTorch models that implementation agrees with Captum to float32 precision
+for the same quadrature nodes and references, which the test suite checks.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from importlib.metadata import PackageNotFoundError, version
+from typing import Any, Literal
+
+import numpy as np
+import torch
+
+from cerberus.interpret.backend import GradientBackend, ReadoutBackend, has_gradient, module_device
+from cerberus.interpret.readout import WeightedReadout
+
+Quadrature = Literal["trapezoid", "gausslegendre"]
+IGEngine = Literal["auto", "captum", "backend"]
+
+_CAPTUM_METHODS: dict[str, str] = {"trapezoid": "riemann_trapezoid", "gausslegendre": "gausslegendre"}
+
+
+def estimator_versions() -> dict[str, str | None]:
+    """Installed versions of the estimator libraries (``None`` when absent).
+
+    Store this with attribution results: an estimator's defaults and
+    conventions can change between releases.
+    """
+    versions: dict[str, str | None] = {}
+    for package in ("captum", "tangermeme"):
+        try:
+            versions[package] = version(package)
+        except PackageNotFoundError:
+            versions[package] = None
+    return versions
+
+
+def _import_captum() -> Any:
+    try:
+        import captum.attr
+    except ImportError as exc:  # pragma: no cover - exercised only without extras
+        raise ImportError(
+            "captum is required for this estimator; install with: pip install captum "
+            "(or pip install -e .[extras])"
+        ) from exc
+    return captum.attr
+
+
+def _tangermeme_missing() -> ImportError:  # pragma: no cover - exercised only without extras
+    return ImportError(
+        "tangermeme is required for this estimator; install with: pip install tangermeme "
+        "(or pip install -e .[extras])"
+    )
+
+
+def _as_batch(x: np.ndarray) -> tuple[np.ndarray, bool]:
+    """``(N, 4, L)`` float32 array and whether the input was a single ``(4, L)``."""
+    x = np.asarray(x, dtype=np.float32)
+    if x.ndim == 2:
+        return x[None], True
+    if x.ndim == 3:
+        return x, False
+    raise ValueError(f"Expected one-hot DNA of shape (4, L) or (N, 4, L), got {x.shape}")
+
+
+def _scalar_target(
+    readout: torch.nn.Module, weights: np.ndarray, device: torch.device | str | None
+) -> tuple[WeightedReadout, torch.device]:
+    """The weighted readout in eval mode on ``device`` (default: the readout's)."""
+    target_device = module_device(readout) if device is None else torch.device(device)
+    target = WeightedReadout(readout, weights).to(target_device).eval()
+    return target, target_device
+
+
+@contextmanager
+def _tangermeme_device(device: torch.device) -> Iterator[str]:
+    """Device name for tangermeme, which needs a bare type (``"cpu"``, ``"cuda"``).
+
+    tangermeme passes its ``device`` to ``torch.autocast(device_type=...)``,
+    which rejects ``"cuda:1"``. The CUDA index is set as the current device
+    instead, so ``"cuda"`` resolves to it.
+    """
+    if device.type == "cuda" and device.index is not None:
+        with torch.cuda.device(device.index):
+            yield device.type
+    else:
+        yield device.type
+
+
+class _Column(torch.nn.Module):
+    """``(B,)`` to ``(B, 1)``: tangermeme indexes the last output dimension."""
+
+    def __init__(self, module: torch.nn.Module) -> None:
+        super().__init__()
+        self.module = module
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.module(x)[:, None]
+
+
+# --------------------------------------------------------------------------
+# Gradients (Captum)
+# --------------------------------------------------------------------------
+
+
+def saliency(
+    readout: torch.nn.Module,
+    x: np.ndarray,
+    weights: np.ndarray,
+    *,
+    device: torch.device | str | None = None,
+) -> np.ndarray:
+    """Input gradient of the weighted readout, by Captum ``Saliency(abs=False)``.
+
+    Args:
+        readout: Maps ``(B, 4, L)`` to ``(B, T)``, e.g.
+            :class:`~cerberus.interpret.LogCountsReadout`. Put in eval mode.
+        x: One-hot DNA ``(4, L)`` or ``(N, 4, L)``.
+        weights: ``(T,)`` condition weights (:func:`~cerberus.interpret.readout_weights`).
+        device: Default: the readout's parameter device.
+
+    Returns:
+        Raw gradients with the shape of ``x`` (all four bases, not centered).
+    """
+    attr = _import_captum()
+    batch, single = _as_batch(x)
+    target, target_device = _scalar_target(readout, weights, device)
+    inputs = torch.as_tensor(batch, device=target_device).requires_grad_(True)
+    scores = attr.Saliency(target).attribute(inputs, abs=False)
+    result = scores.detach().float().cpu().numpy()
+    return result[0] if single else result
+
+
+def input_x_gradient(
+    readout: torch.nn.Module,
+    x: np.ndarray,
+    weights: np.ndarray,
+    *,
+    device: torch.device | str | None = None,
+) -> np.ndarray:
+    """Gradient times input of the weighted readout, by Captum ``InputXGradient``.
+
+    Same arguments as :func:`saliency`. For one-hot ``x`` the result is the
+    observed-base gradient (zero at the other three bases).
+    """
+    attr = _import_captum()
+    batch, single = _as_batch(x)
+    target, target_device = _scalar_target(readout, weights, device)
+    inputs = torch.as_tensor(batch, device=target_device).requires_grad_(True)
+    scores = attr.InputXGradient(target).attribute(inputs)
+    result = scores.detach().float().cpu().numpy()
+    return result[0] if single else result
+
+
+# --------------------------------------------------------------------------
+# Expected Integrated Gradients (Captum, or a gradient backend)
+# --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ExpectedIG:
+    """Result of :func:`expected_integrated_gradients` for one readout.
+
+    Attributes:
+        expected_ig: ``(4, L)`` complete IG allocation, averaged over
+            references; sums to ``difference`` up to ``residual``.
+        hypothetical_ig: ``(4, L)`` hypothetical-base scores whose
+            observed-base projection equals ``expected_ig`` summed over bases
+            (TF-MoDISco input; used to choose windows).
+        path_centered: ``(4, L)`` mean path gradient, centered over bases.
+        mean_gradient: ``(4, L)`` mean path gradient (no input factor).
+        difference: Readout at ``x`` minus the mean readout of the references.
+        residual: ``expected_ig.sum() - difference`` (completeness error).
+        relative_residual: ``|residual| / max(|difference|, 1e-3)``.
+        engine: What integrated the gradients: ``"captum <version>"`` or
+            ``"backend"``.
+    """
+
+    expected_ig: np.ndarray
+    hypothetical_ig: np.ndarray
+    path_centered: np.ndarray
+    mean_gradient: np.ndarray
+    difference: float
+    residual: float
+    relative_residual: float
+    engine: str = "backend"
+
+    @property
+    def scaled_residual(self) -> float:
+        """``|residual| / (1 + |difference|)``, the benchmark's acceptance scale."""
+        return abs(self.residual) / (1 + abs(self.difference))
+
+
+def _backend_path_integrals(
+    backend: GradientBackend,
+    x: np.ndarray,
+    references: np.ndarray,
+    weights: np.ndarray,
+    steps: int,
+    quadrature: Quadrature,
+) -> np.ndarray:
+    """Per-reference integral of the path gradient ``(R, 4, L)`` from backend gradients."""
+    if quadrature == "trapezoid":
+        alpha = np.linspace(0, 1, steps + 1, dtype=np.float32)
+        integration_weights = np.full(steps + 1, 1 / steps, dtype=np.float32)
+        integration_weights[[0, -1]] *= 0.5
+    else:
+        nodes, node_weights = np.polynomial.legendre.leggauss(steps)
+        alpha = ((nodes + 1) / 2).astype(np.float32)
+        integration_weights = (node_weights / 2).astype(np.float32)
+    paths = references[:, None] + alpha[None, :, None, None] * (x[None, None] - references[:, None])
+    paths = paths.reshape(-1, *x.shape)
+    gradients = []
+    for start in range(0, len(paths), backend.batch_size):
+        g = backend.gradient(paths[start : start + backend.batch_size], weights)
+        if not np.isfinite(g).all():
+            raise ValueError("Nonfinite input gradient")
+        gradients.append(g)
+    gradients = np.concatenate(gradients).reshape(len(references), len(alpha), *x.shape)
+    return np.einsum("raij,a->rij", gradients, integration_weights)
+
+
+def _captum_path_integrals(
+    backend: ReadoutBackend,
+    x: np.ndarray,
+    references: np.ndarray,
+    weights: np.ndarray,
+    steps: int,
+    quadrature: Quadrature,
+) -> np.ndarray:
+    """Per-reference integral of the path gradient ``(R, 4, L)`` from Captum IG.
+
+    ``IntegratedGradients(multiply_by_inputs=False)`` returns the integrated
+    gradient without the ``(x - reference)`` factor. Captum's trapezoid rule
+    counts nodes, so ``steps`` intervals are ``steps + 1`` Captum steps.
+
+    Captum's ``riemann_trapezoid`` (checked in 0.9.0) weights each of its
+    ``n`` nodes on ``[0, 1]`` by ``1/n`` with the two ends halved, so the
+    weights sum to ``(n - 1)/n`` instead of 1 and completeness falls short
+    by ``1/n``. The result is rescaled by ``n/(n - 1)``, which turns those
+    weights into the trapezoid rule exactly; the parity test against the
+    backend implementation fails if Captum changes this convention.
+    Gauss-Legendre weights are used as Captum returns them.
+
+    References are sent in chunks of at most ``backend.batch_size`` so each
+    Captum call fits its internal batch.
+    """
+    attr = _import_captum()
+    target = WeightedReadout(backend.model, weights).to(backend.device).eval()
+    ig = attr.IntegratedGradients(target, multiply_by_inputs=False)
+    n_steps = steps + 1 if quadrature == "trapezoid" else steps
+    chunk = min(len(references), backend.batch_size)
+    integrals = []
+    for start in range(0, len(references), chunk):
+        refs = torch.as_tensor(references[start : start + chunk], device=backend.device)
+        inputs = torch.as_tensor(x, device=backend.device).expand_as(refs).contiguous()
+        result = ig.attribute(
+            inputs,
+            baselines=refs,
+            n_steps=n_steps,
+            method=_CAPTUM_METHODS[quadrature],
+            internal_batch_size=backend.batch_size,
+        )
+        integrals.append(result.detach().float().cpu().numpy())
+    integrals_array = np.concatenate(integrals)
+    if quadrature == "trapezoid":
+        integrals_array = integrals_array * np.float32(n_steps / (n_steps - 1))
+    if not np.isfinite(integrals_array).all():
+        raise ValueError("Nonfinite input gradient")
+    return integrals_array
+
+
+def expected_integrated_gradients(
+    backend: GradientBackend,
+    x: np.ndarray,
+    references: np.ndarray,
+    weights: np.ndarray,
+    steps: int = 25,
+    quadrature: Quadrature = "trapezoid",
+    engine: IGEngine = "auto",
+) -> ExpectedIG:
+    """Expected Integrated Gradients of ``weights @ readout`` from ``references``.
+
+    Each reference is integrated separately (``steps`` intervals, trapezoid
+    or Gauss-Legendre nodes) before forming its allocation
+    ``integral * (x - reference)``; allocations are then averaged. With one
+    reference this is ordinary Integrated Gradients from that baseline.
+    Check ``relative_residual`` (or ``scaled_residual``) and
+    :func:`~cerberus.interpret.step_convergence` to choose ``steps``.
+
+    Args:
+        backend: A :class:`~cerberus.interpret.ReadoutBackend` (PyTorch) or
+            any :class:`~cerberus.interpret.GradientBackend`; its
+            ``batch_size`` sets the path batch.
+        x: One-hot DNA ``(4, L)``.
+        references: ``(R, 4, L)``, e.g. :func:`~cerberus.interpret.shuffled_references`.
+        weights: ``(T,)`` readout weights (:func:`~cerberus.interpret.readout_weights`).
+        steps: Integration intervals (trapezoid) or nodes (Gauss-Legendre).
+        quadrature: ``"trapezoid"`` or ``"gausslegendre"``.
+        engine: ``"captum"`` integrates with Captum (PyTorch backends only);
+            ``"backend"`` with the backend's own gradients (any engine; this
+            reproduces the PBMC benchmark bit for bit); ``"auto"`` picks
+            Captum for a :class:`~cerberus.interpret.ReadoutBackend` and the
+            backend otherwise.
+    """
+    x = np.asarray(x, dtype=np.float32)
+    references = np.asarray(references, dtype=np.float32)
+    weights = np.asarray(weights, dtype=np.float32)
+    if x.ndim != 2 or references.ndim != 3 or references.shape[1:] != x.shape or steps < 1:
+        raise ValueError("Invalid DNA/reference shapes or integration steps")
+    if quadrature not in _CAPTUM_METHODS:
+        raise ValueError(f"Unknown quadrature: {quadrature}")
+    if engine == "auto":
+        engine = "captum" if isinstance(backend, ReadoutBackend) else "backend"
+    if engine == "captum":
+        if not isinstance(backend, ReadoutBackend):
+            raise TypeError("engine='captum' needs a PyTorch ReadoutBackend")
+        per_reference = _captum_path_integrals(backend, x, references, weights, steps, quadrature)
+        label = f"captum {estimator_versions()['captum']}"
+    elif engine == "backend":
+        if not has_gradient(backend):
+            raise TypeError(f"{type(backend).__name__} has no gradient(); Expected IG needs a GradientBackend")
+        per_reference = _backend_path_integrals(backend, x, references, weights, steps, quadrature)
+        label = "backend"
+    else:
+        raise ValueError(f"Unknown engine {engine!r}; expected 'auto', 'captum' or 'backend'")
+    mean_gradient = per_reference.mean(axis=0)
+    allocations = (per_reference * (x[None] - references)).mean(axis=0)
+    # Hypothetical base substitution against each reference; the observed-base
+    # projection sums to the same total as the complete allocation above.
+    reference_projection = (per_reference * references).sum(axis=1).mean(axis=0)
+    hypothetical = mean_gradient - reference_projection[None]
+    centered = mean_gradient - mean_gradient.mean(axis=0, keepdims=True)
+    endpoints = backend.predict(np.concatenate([x[None], references])) @ weights
+    difference = float(endpoints[0] - endpoints[1:].mean())
+    residual = float(allocations.sum(dtype=np.float64) - difference)
+    return ExpectedIG(
+        expected_ig=allocations,
+        hypothetical_ig=hypothetical,
+        path_centered=centered,
+        mean_gradient=mean_gradient,
+        difference=difference,
+        residual=residual,
+        relative_residual=abs(residual) / max(abs(difference), 1e-3),
+        engine=label,
+    )
+
+
+# --------------------------------------------------------------------------
+# DeepLIFT-SHAP and in-silico mutagenesis (tangermeme)
+# --------------------------------------------------------------------------
+
+
+def deep_lift_shap(
+    readout: torch.nn.Module,
+    x: np.ndarray,
+    weights: np.ndarray,
+    *,
+    references: np.ndarray | None = None,
+    n_shuffles: int = 20,
+    seed: int = 0,
+    hypothetical: bool = False,
+    batch_size: int = 32,
+    device: torch.device | str | None = None,
+    warning_threshold: float = 1e-3,
+    additional_nonlinear_ops: dict | None = None,
+) -> np.ndarray:
+    """DeepLIFT-SHAP of the weighted readout, by :func:`tangermeme.deep_lift_shap.deep_lift_shap`.
+
+    tangermeme checks conservation (attributions sum to the readout
+    difference from the references) and raises when the convergence delta
+    exceeds ``warning_threshold``. That happens when the model uses an
+    operation DeepLIFT has no rule for (gating, normalization, functional
+    activations); register such modules with ``additional_nonlinear_ops`` or
+    use :func:`expected_integrated_gradients` instead.
+
+    Args:
+        readout: Maps ``(B, 4, L)`` to ``(B, T)``. Put in eval mode.
+        x: One-hot DNA ``(4, L)`` or ``(N, 4, L)``.
+        weights: ``(T,)`` condition weights.
+        references: ``(R, 4, L)`` shared by every sequence, or
+            ``(N, R, 4, L)``. Default: ``n_shuffles`` dinucleotide shuffles
+            drawn by tangermeme with ``random_state=seed``.
+        n_shuffles: References per sequence when ``references`` is None.
+        seed: ``random_state`` for the default references.
+        hypothetical: Return hypothetical scores for all four bases (the
+            TF-MoDISco input) instead of observed-base attributions.
+        batch_size: Sequence-reference pairs per pass.
+        device: Default: the readout's parameter device.
+        warning_threshold: Largest accepted convergence delta.
+        additional_nonlinear_ops: Passed to tangermeme.
+    """
+    try:
+        from tangermeme.deep_lift_shap import deep_lift_shap as tangermeme_deep_lift_shap  # pyright: ignore[reportMissingImports]
+    except ImportError as exc:  # pragma: no cover - exercised only without extras
+        raise _tangermeme_missing() from exc
+    batch, single = _as_batch(x)
+    target, target_device = _scalar_target(readout, weights, device)
+    if references is None:
+        reference_arg: Any = None
+    else:
+        refs = np.asarray(references, dtype=np.float32)
+        if refs.ndim == 3:
+            refs = np.broadcast_to(refs[None], (len(batch), *refs.shape))
+        if refs.ndim != 4 or refs.shape[0] != len(batch) or refs.shape[2:] != batch.shape[1:]:
+            raise ValueError(f"references must be (R, 4, L) or (N, R, 4, L), got {np.shape(references)}")
+        reference_arg = torch.from_numpy(np.array(refs, dtype=np.float32, copy=True))
+        n_shuffles = refs.shape[1]
+    kwargs: dict[str, Any] = {} if reference_arg is None else {"references": reference_arg}
+    with _tangermeme_device(target_device) as device_name:
+        scores = tangermeme_deep_lift_shap(
+            _Column(target),
+            torch.as_tensor(batch),
+            target=0,
+            batch_size=batch_size,
+            n_shuffles=n_shuffles,
+            hypothetical=hypothetical,
+            warning_threshold=warning_threshold,
+            additional_nonlinear_ops=additional_nonlinear_ops,
+            device=device_name,
+            random_state=seed,
+            **kwargs,
+        )
+    result = scores.detach().float().cpu().numpy()
+    return result[0] if single else result
+
+
+def ism(
+    readout: torch.nn.Module,
+    x: np.ndarray,
+    weights: np.ndarray,
+    *,
+    start: int = 0,
+    end: int | None = None,
+    batch_size: int = 32,
+    device: torch.device | str | None = None,
+) -> np.ndarray:
+    """Readout change of every single-base substitution, by tangermeme's saturation mutagenesis.
+
+    Calls :func:`tangermeme.saturation_mutagenesis.saturation_mutagenesis`
+    with ``raw_outputs=True`` and returns the plain differences, not
+    tangermeme's default z-scored aggregate.
+
+    Args:
+        readout: Maps ``(B, 4, L)`` to ``(B, T)``. Put in eval mode.
+        x: One-hot DNA ``(4, L)`` or ``(N, 4, L)``.
+        weights: ``(T,)`` condition weights.
+        start: First mutated position.
+        end: One past the last mutated position. Default: the sequence end.
+        batch_size: Sequences per forward pass.
+        device: Default: the readout's parameter device.
+
+    Returns:
+        ``(4, L)`` (or ``(N, 4, L)``): entry ``[b, p]`` is the weighted
+        readout with base ``b`` at position ``p`` minus the native readout.
+        Zero at the observed base and outside ``[start, end)``.
+    """
+    try:
+        from tangermeme.saturation_mutagenesis import saturation_mutagenesis  # pyright: ignore[reportMissingImports]
+    except ImportError as exc:  # pragma: no cover - exercised only without extras
+        raise _tangermeme_missing() from exc
+    batch, single = _as_batch(x)
+    length = batch.shape[-1]
+    end = length if end is None else end
+    if not 0 <= start < end <= length:
+        raise ValueError(f"Need 0 <= start < end <= {length}, got start={start}, end={end}")
+    target, target_device = _scalar_target(readout, weights, device)
+    with _tangermeme_device(target_device) as device_name:
+        native, mutated = saturation_mutagenesis(
+            _Column(target),
+            torch.as_tensor(batch),
+            start=start,
+            end=end,
+            batch_size=batch_size,
+            raw_outputs=True,
+            device=device_name,
+        )
+    native_np = native.detach().float().cpu().numpy()[:, 0]
+    mutated_np = mutated.detach().float().cpu().numpy()[..., 0]
+    result = np.zeros_like(batch)
+    result[:, :, start:end] = mutated_np - native_np[:, None, None]
+    result[batch.astype(bool)] = 0.0
+    return result[0] if single else result
+
+## src/cerberus/interpret/checks.py
+
+"""Checks an attribution map must pass before it is used.
+
+Calling a standard estimator does not make its settings right for a given
+model. These checks belong to the protocol, not to the estimator:
+
+- completeness: :attr:`ExpectedIG.relative_residual` / ``scaled_residual``;
+- step convergence: :func:`step_convergence` (same references, more steps);
+- reference convergence: :func:`reference_convergence` (an independent
+  reference set);
+- sign balance: :func:`contribution_offset` (a map-wide offset that skews
+  TF-MoDISco toward one sign).
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from cerberus.interpret.backend import GradientBackend
+from cerberus.interpret.estimators import IGEngine, Quadrature, expected_integrated_gradients
+from cerberus.interpret.stats import correlation
+
+
+def map_agreement(a: np.ndarray, b: np.ndarray, x: np.ndarray | None = None) -> float:
+    """Pearson correlation between two attribution maps.
+
+    With ``x`` (one-hot, broadcastable to the maps) the maps are first
+    reduced to observed-base contributions ``sum_b map[b, p] * x[b, p]``,
+    the quantity windows and seqlets are called on.
+    """
+    u = np.asarray(a, dtype=float)
+    v = np.asarray(b, dtype=float)
+    if u.shape != v.shape:
+        raise ValueError(f"Maps differ in shape: {u.shape} vs {v.shape}")
+    if x is not None:
+        u = (u * x).sum(-2)
+        v = (v * x).sum(-2)
+    return correlation(u, v)
+
+
+def step_convergence(
+    backend: GradientBackend,
+    x: np.ndarray,
+    references: np.ndarray,
+    weights: np.ndarray,
+    steps: tuple[int, int] = (25, 100),
+    quadrature: Quadrature = "trapezoid",
+    engine: IGEngine = "auto",
+) -> dict[str, float]:
+    """Expected IG at two step counts with the same references.
+
+    Returns ``map_r`` (:func:`map_agreement` of the observed-base
+    projections of the hypothetical scores) and the scaled completeness
+    residual at each step count. A low ``map_r`` means the coarse
+    integration changes which positions carry the attribution.
+    """
+    low, high = steps
+    if not 0 < low < high:
+        raise ValueError(f"steps must be increasing positive integers, got {steps}")
+    coarse = expected_integrated_gradients(backend, x, references, weights, low, quadrature, engine)
+    fine = expected_integrated_gradients(backend, x, references, weights, high, quadrature, engine)
+    return dict(
+        steps_low=float(low),
+        steps_high=float(high),
+        map_r=map_agreement(coarse.hypothetical_ig, fine.hypothetical_ig, np.asarray(x)),
+        scaled_residual_low=coarse.scaled_residual,
+        scaled_residual_high=fine.scaled_residual,
+    )
+
+
+def reference_convergence(
+    backend: GradientBackend,
+    x: np.ndarray,
+    references_a: np.ndarray,
+    references_b: np.ndarray,
+    weights: np.ndarray,
+    steps: int = 25,
+    quadrature: Quadrature = "trapezoid",
+    engine: IGEngine = "auto",
+) -> dict[str, float]:
+    """Expected IG from two independent reference sets at the same steps.
+
+    Returns ``map_r`` (observed-base projections of the hypothetical
+    scores) and each set's readout difference. A low ``map_r`` means the
+    map depends on which references were drawn, so more references are
+    needed before reading it.
+    """
+    a = expected_integrated_gradients(backend, x, references_a, weights, steps, quadrature, engine)
+    b = expected_integrated_gradients(backend, x, references_b, weights, steps, quadrature, engine)
+    return dict(
+        map_r=map_agreement(a.hypothetical_ig, b.hypothetical_ig, np.asarray(x)),
+        difference_a=a.difference,
+        difference_b=b.difference,
+        scaled_residual_a=a.scaled_residual,
+        scaled_residual_b=b.scaled_residual,
+    )
+
+
+def contribution_offset(scores: np.ndarray, x: np.ndarray) -> dict[str, float]:
+    """Map-wide offset of observed-base contributions.
+
+    ``proj = sum_b scores[..., b, p] * x[..., b, p]`` is pooled over all
+    positions (and loci, for ``(N, 4, L)`` input). Returns its ``mean``,
+    ``sd`` and ``offset_sd = mean / sd``. A large ``|offset_sd|`` means one
+    sign dominates the map, e.g. a reference-projection field left in
+    hypothetical scores, and TF-MoDISco will then call mostly one sign.
+
+    Centering the scores over bases does not remove the offset: for one-hot
+    ``x`` it subtracts the per-position base mean from ``proj``, which
+    shifts the mean rather than zeroing it. Report the statistic; compare
+    maps with and without the suspected field instead of centering.
+    """
+    proj = (np.asarray(scores, dtype=float) * np.asarray(x, dtype=float)).sum(-2).ravel()
+    mean = float(proj.mean())
+    sd = float(proj.std())
+    return dict(mean=mean, sd=sd, offset_sd=mean / sd if sd > 0 else float("nan"))
+
+## src/cerberus/interpret/edit_panel.py
+
+"""Edit-panel metrics: does a model's condition-specific prediction rest on sequence an attribution finds?
+
+They separate two questions that a single motif atlas conflates:
+
+- **Model selectivity**: does shuffling the window chosen by *occlusion*
+  (no gradients involved) lower the target condition more than the others?
+- **Gradient readability**: does the window chosen by the *input gradient*
+  (or Expected IG) do as well as occlusion?
+
+Workflow for one locus ``x`` (one-hot ``(4, L)``), given a backend:
+
+1. :func:`make_edit_bank` freezes, before any inference, 20-bp
+   mononucleotide shuffles tiling the central 1,000 bp (8 repeats each) and
+   all three alternatives at 32 random positions. Randomness depends only on
+   ``seed``, so every model sees the same edits.
+2. :func:`score_locus` evaluates the backend on the native sequence and
+   every edit, and takes the per-condition input Jacobian when the backend
+   has gradients.
+3. :func:`~cerberus.interpret.expected_integrated_gradients` (optional)
+   integrates gradients from :func:`~cerberus.interpret.shuffled_references`.
+4. :func:`evaluate_locus` chooses one window per method (occlusion on the
+   first half of the shuffle repeats, gradient methods on their summed
+   observed-base scores) and scores every choice on the held-out repeats:
+   preferential drop, worst off-target margin, random-adjusted drop and more.
+   The input-gradient row also carries single-SNV and 20-bp window Taylor
+   fidelity (:func:`snv_taylor_metrics`, :func:`window_taylor_additivity`).
+
+:func:`interpret_locus` runs steps 1-4. A forward-only backend (e.g. a model
+behind a prediction API) gets the occlusion and random rows only.
+
+Conventions:
+
+- Model outputs are per-condition log counts ``(B, T)``. "Drop" is native
+  minus edited log count.
+- A readout combines conditions with weights ``w``
+  (:func:`~cerberus.interpret.readout_weights`).
+- All perturbation metrics describe the frozen predictor, not measured
+  biology.
+- The edit bank, reference draws and control window follow the PBMC
+  interpretation benchmark, so its records can be reproduced
+  (``engine="backend"``).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+
+from cerberus.attribution import N_NUCLEOTIDES
+from cerberus.interpret.backend import ForwardBackend, GradientBackend, has_gradient, jacobian
+from cerberus.interpret.estimators import IGEngine, expected_integrated_gradients
+from cerberus.interpret.readout import READOUT_MODES, ReadoutMode, readout_weights
+from cerberus.interpret.references import shuffled_references
+from cerberus.interpret.stats import correlation, percentile
+
+
+@dataclass(frozen=True)
+class EditBank:
+    """Model-independent edits of one locus (see :func:`make_edit_bank`).
+
+    Attributes:
+        windows: ``(n_windows * n_repeats, 4, L)`` window shuffles, window
+            major (``windows[j * n_repeats + r]``).
+        snvs: ``(3 * n_snv_positions, 4, L)`` single-base substitutions.
+        window_starts: ``(n_windows,)`` first position of each window.
+        snv_positions: ``(n_snv_positions,)`` sorted substituted positions.
+        snv_alternatives: ``(3 * n_snv_positions,)`` substituted base index,
+            three per position in ``snv_positions`` order.
+        n_repeats: Shuffles per window.
+        width: Window width in bp.
+        central_start: First position of the scored central region.
+        central_width: Width of the scored central region.
+    """
+
+    windows: np.ndarray
+    snvs: np.ndarray
+    window_starts: np.ndarray
+    snv_positions: np.ndarray
+    snv_alternatives: np.ndarray
+    n_repeats: int
+    width: int
+    central_start: int
+    central_width: int
+
+    @property
+    def n_windows(self) -> int:
+        return len(self.window_starts)
+
+
+def _check_one_hot(x: np.ndarray) -> None:
+    if x.ndim != 2 or x.shape[0] != N_NUCLEOTIDES:
+        raise ValueError(f"Expected one-hot DNA of shape (4, L), got {x.shape}")
+    if not np.all(x.sum(0) == 1):
+        raise ValueError("Every position must be one of A/C/G/T; undefined bases need an explicit edit policy")
+
+
+def make_edit_bank(
+    x: np.ndarray,
+    seed: int,
+    *,
+    width: int = 20,
+    central_width: int = 1000,
+    n_repeats: int = 8,
+    n_snv_positions: int = 32,
+) -> EditBank:
+    """Freeze window shuffles and SNVs for one locus before any inference.
+
+    The central ``central_width`` bp are tiled by non-overlapping windows of
+    ``width`` bp. Each window is shuffled ``n_repeats`` times with the same
+    ``n_repeats`` permutations for every window (mononucleotide shuffles:
+    composition is kept). ``n_snv_positions`` positions are sampled without
+    replacement from the central region and mutated to all three
+    alternatives. All randomness comes from ``numpy.random.default_rng(seed)``.
+
+    With the defaults and ``seed = 20260930 + locus index`` this is the edit
+    bank of the PBMC interpretation benchmark.
+
+    Args:
+        x: One-hot DNA ``(4, L)``; every position must be defined.
+        seed: Seed of the locus's edits.
+        width: Window width. Must divide ``central_width``.
+        central_width: Width of the scored, centered region.
+        n_repeats: Shuffles per window.
+        n_snv_positions: SNV positions.
+    """
+    _check_one_hot(x)
+    x = np.asarray(x, dtype=np.float32)
+    length = x.shape[1]
+    if central_width > length or central_width % width:
+        raise ValueError("central_width must fit the sequence and be a multiple of width")
+    left = (length - central_width) // 2
+    starts = left + np.arange(central_width // width) * width
+    rng = np.random.default_rng(seed)
+    perms = np.stack([rng.permutation(width) for _ in range(n_repeats)])
+    windows = np.repeat(x[None], len(starts) * n_repeats, axis=0)
+    for j, start in enumerate(starts):
+        for r, perm in enumerate(perms):
+            windows[j * n_repeats + r, :, start : start + width] = x[:, start + perm]
+    positions = np.sort(rng.choice(np.arange(left, left + central_width), n_snv_positions, replace=False))
+    observed = x.argmax(0)
+    alternatives = np.array([a for p in positions for a in range(N_NUCLEOTIDES) if a != observed[p]])
+    snvs = np.repeat(x[None], len(alternatives), axis=0)
+    for j, (pos, alt) in enumerate(zip(np.repeat(positions, 3), alternatives, strict=True)):
+        snvs[j, :, pos] = 0
+        snvs[j, alt, pos] = 1
+    return EditBank(
+        windows=windows,
+        snvs=snvs,
+        window_starts=starts,
+        snv_positions=positions,
+        snv_alternatives=alternatives,
+        n_repeats=n_repeats,
+        width=width,
+        central_start=left,
+        central_width=central_width,
+    )
+
+
+def random_window(seed: int, n_windows: int) -> int:
+    """Index of the random control window (the benchmark draws it with ``seed + 31``)."""
+    return int(np.random.default_rng(seed + 31).integers(n_windows))
+
+
+@dataclass(frozen=True)
+class LocusResponses:
+    """A readout's responses to one locus and its edit bank.
+
+    Attributes:
+        x: One-hot DNA ``(4, L)``.
+        wt: Native-sequence readout ``(T,)``.
+        rc_wt: Readout of the reverse complement ``(T,)`` (strand check).
+        window_pred: ``(n_windows, n_repeats, T)`` readout of each shuffle.
+        snv_pred: ``(3 * n_snv_positions, T)`` readout of each SNV.
+        jacobian: ``(T, 4, L)`` per-condition input gradient at ``x``, or
+            None for a forward-only backend.
+    """
+
+    x: np.ndarray
+    wt: np.ndarray
+    rc_wt: np.ndarray
+    window_pred: np.ndarray
+    snv_pred: np.ndarray
+    jacobian: np.ndarray | None
+
+    @property
+    def n_tasks(self) -> int:
+        return len(self.wt)
+
+
+def score_locus(backend: ForwardBackend, x: np.ndarray, bank: EditBank) -> LocusResponses:
+    """Evaluate ``backend`` on ``x``, its reverse complement and every edit.
+
+    The Jacobian is taken only when the backend has gradients.
+    """
+    _check_one_hot(x)
+    x = np.asarray(x, dtype=np.float32)
+    predictions = backend.predict(np.concatenate([x[None], x[None, ::-1, ::-1], bank.windows, bank.snvs]))
+    n_window_edits = len(bank.windows)
+    n_tasks = predictions.shape[1]
+    window_pred = predictions[2 : 2 + n_window_edits].reshape(bank.n_windows, bank.n_repeats, n_tasks)
+    jac = jacobian(backend, x, n_tasks) if isinstance(backend, GradientBackend) and has_gradient(backend) else None
+    if not np.isfinite(predictions).all() or (jac is not None and not np.isfinite(jac).all()):
+        raise ValueError("Nonfinite model output or gradient")
+    return LocusResponses(
+        x=x,
+        wt=predictions[0],
+        rc_wt=predictions[1],
+        window_pred=window_pred,
+        snv_pred=predictions[2 + n_window_edits :],
+        jacobian=jac,
+    )
+
+
+def _require_jacobian(responses: LocusResponses) -> np.ndarray:
+    if responses.jacobian is None:
+        raise ValueError("This metric needs input gradients; the responses come from a forward-only backend")
+    return responses.jacobian
+
+
+def input_gradient_scores(jacobian: np.ndarray, weights: np.ndarray) -> np.ndarray:
+    """Readout gradient ``(4, L)``, centered over the four bases at each position."""
+    grad = np.einsum("t,tbl->bl", weights, jacobian)
+    return grad - grad.mean(0, keepdims=True)
+
+
+def window_attribution_scores(scores: np.ndarray, x: np.ndarray, bank: EditBank) -> np.ndarray:
+    """Observed-base attribution summed over each edit-bank window.
+
+    ``scores`` is ``(..., 4, L)``; the result is ``(..., n_windows)``.
+    """
+    left = bank.central_start
+    observed = (scores * x).sum(axis=-2)[..., left : left + bank.central_width]
+    return observed.reshape(*observed.shape[:-1], bank.n_windows, bank.width).sum(-1)
+
+
+def window_log_drops(
+    responses: LocusResponses, n_select: int | None = None
+) -> tuple[np.ndarray, np.ndarray]:
+    """Mean log drop per window and condition on the selection and held-out repeats.
+
+    Returns ``(selection, evaluation)``, each ``(n_windows, T)``: native
+    minus shuffled readout, averaged over the first ``n_select`` repeats
+    (default: half) and over the rest. Occlusion chooses its window on
+    ``selection``; every method is scored on ``evaluation``.
+    """
+    n_repeats = responses.window_pred.shape[1]
+    n_select = n_repeats // 2 if n_select is None else n_select
+    if not 0 < n_select < n_repeats:
+        raise ValueError("n_select must leave at least one repeat on each side")
+    drop = responses.wt.astype(float) - responses.window_pred.astype(float)
+    return drop[:, :n_select].mean(1), drop[:, n_select:].mean(1)
+
+
+def selectivity_metrics(drop: np.ndarray, target: int) -> dict[str, float]:
+    """Condition selectivity of one edit's per-condition log drop ``(T,)``.
+
+    - ``target_log_drop``, ``mean_rest_log_drop``, ``mean_ovr_drop``
+      (target minus mean of the others).
+    - ``worst_rest_margin``: target drop minus the largest off-target drop;
+      positive when no other condition drops more.
+    - ``preferential_drop_10pct``: 1 if the target falls by at least 10%
+      (``1 - exp(-drop) >= 0.1``) and by more than any other condition.
+    - ``target_fraction_drop``: ``1 - exp(-target drop)``.
+
+    Fractions are relative to the predicted native value (plus pseudocount),
+    not measured accessibility. Off-target metrics are NaN for one condition.
+    """
+    drop = np.asarray(drop, dtype=float)
+    fraction = -np.expm1(-drop)
+    if len(drop) < 2:
+        nan = float("nan")
+        return dict(target_log_drop=float(drop[target]), mean_rest_log_drop=nan, mean_ovr_drop=nan,
+                    worst_rest_margin=nan, preferential_drop_10pct=nan,
+                    target_fraction_drop=float(fraction[target]))
+    rest = np.delete(drop, target)
+    return dict(
+        target_log_drop=float(drop[target]),
+        mean_rest_log_drop=float(rest.mean()),
+        mean_ovr_drop=float(drop[target] - rest.mean()),
+        worst_rest_margin=float(drop[target] - rest.max()),
+        preferential_drop_10pct=float(
+            fraction[target] >= 0.1 and fraction[target] > np.delete(fraction, target).max()
+        ),
+        target_fraction_drop=float(fraction[target]),
+    )
+
+
+def window_choice_metrics(
+    evaluation: np.ndarray,
+    chosen: int,
+    target: int,
+    weights: np.ndarray,
+    control_window: int,
+) -> dict[str, float]:
+    """Held-out effect of shuffling window ``chosen`` (from :func:`window_log_drops`).
+
+    Adds to :func:`selectivity_metrics` the readout drop of the chosen window,
+    its gain over the random ``control_window`` (``random_adjusted_drop``)
+    and its percentile among all windows.
+    """
+    effects = evaluation @ weights
+    return dict(
+        window=int(chosen),
+        **selectivity_metrics(evaluation[chosen], target),
+        readout_drop=float(effects[chosen]),
+        random_adjusted_drop=float(effects[chosen] - effects[control_window]),
+        heldout_window_percentile=percentile(effects[chosen], effects),
+    )
+
+
+def snv_taylor_metrics(responses: LocusResponses, bank: EditBank, weights: np.ndarray) -> dict[str, float]:
+    """How well the native gradient predicts single-SNV effects on the readout.
+
+    The first-order prediction of substituting base ``a`` at ``p`` is
+    ``g[a, p] - g[ref, p]``. Returns Pearson, Spearman, the normalized MSE
+    (``mean((true - approx)**2) / mean(true**2)``) and the RMS true effect.
+    """
+    jac = _require_jacobian(responses)
+    positions = np.repeat(bank.snv_positions, 3)
+    bases = responses.x.argmax(0)[positions]
+    taylor = (jac[:, bank.snv_alternatives, positions] - jac[:, bases, positions]).T
+    true = (responses.snv_pred.astype(float) - responses.wt.astype(float)) @ weights
+    approx = taylor @ weights
+    denom = float(np.mean(true**2))
+    return dict(
+        snv_taylor_pearson=correlation(true, approx),
+        snv_taylor_spearman=correlation(true, approx, rank=True),
+        snv_taylor_nmse=float(np.mean((true - approx) ** 2) / denom) if denom > 1e-12 else float("nan"),
+        snv_effect_rms=float(np.sqrt(denom)),
+    )
+
+
+def window_taylor_additivity(
+    responses: LocusResponses,
+    bank: EditBank,
+    weights: np.ndarray,
+    n_select: int | None = None,
+    top_k: int = 5,
+) -> dict[str, float]:
+    """First-order (gradient) prediction of each window shuffle's effect.
+
+    For window ``j`` the prediction is ``-sum g . (x_shuffled - x)``,
+    averaged over the held-out repeats, and the truth is the held-out mean
+    log drop, both on the ``weights`` readout. Single-SNV fidelity
+    (:func:`snv_taylor_metrics`) tests one-base linearity; this tests
+    whether motif-scale effects are additive over bases.
+
+    - ``window_taylor_spearman``: rank agreement over windows.
+    - ``window_taylor_slope``: slope of the prediction regressed on the
+      truth. 1 for an additive model; below 1 when the gradient
+      underestimates multi-base effects (saturation or cooperativity at the
+      native sequence); above 1 when it overestimates them.
+    - ``top5_taylor_fraction``: predicted over true drop of the ``top_k``
+      windows with the largest true drop.
+    """
+    n_repeats = responses.window_pred.shape[1]
+    n_select = n_repeats // 2 if n_select is None else n_select
+    jac = _require_jacobian(responses).astype(float)
+    x = responses.x
+    windows = bank.windows.reshape(bank.n_windows, bank.n_repeats, *x.shape)[:, n_select:]
+    taylor = np.asarray(np.einsum("tcl,wrcl->wrt", jac, windows - x[None, None]), dtype=float).mean(1)
+    _, true = window_log_drops(responses, n_select)
+    t = np.asarray(true @ weights, dtype=float)
+    p = -np.asarray(taylor @ weights, dtype=float)
+    top = np.argsort(-t)[:top_k]
+    return dict(
+        window_taylor_spearman=correlation(p, t, rank=True),
+        window_taylor_slope=float(np.cov(p, t)[0, 1] / np.var(t, ddof=1)),
+        top5_taylor_fraction=float(p[top].sum() / t[top].sum()),
+    )
+
+
+def evaluate_locus(
+    responses: LocusResponses,
+    bank: EditBank,
+    target: int,
+    mode: ReadoutMode,
+    control_window: int,
+    attributions: Mapping[str, np.ndarray] | None = None,
+    n_select: int | None = None,
+) -> list[dict[str, Any]]:
+    """Score each method's chosen window on the held-out shuffles of one locus.
+
+    Methods:
+
+    - ``"occlusion"``: the window with the largest readout drop on the
+      selection repeats. Uses only model outputs, so it measures what the
+      model function itself makes selective.
+    - ``"input_gradient"`` (gradient backends only): the window with the
+      largest summed observed-base centered readout gradient. Its row also
+      has SNV and window Taylor fidelity and ``gradient_window_spearman``
+      (window score vs held-out effect).
+    - ``"random"``: ``control_window``, a model-independent baseline.
+    - Each entry of ``attributions`` (``(4, L)`` scores for this readout,
+      e.g. ``{"expected_ig": result.hypothetical_ig}``): the window with
+      the largest summed observed-base score.
+
+    Returns one row per method with :func:`window_choice_metrics` values.
+    """
+    weights = readout_weights(target, responses.n_tasks, mode)
+    selection, evaluation = window_log_drops(responses, n_select)
+    chosen: dict[str, int] = {}
+    gradient_windows = None
+    if responses.jacobian is not None:
+        gradient = input_gradient_scores(responses.jacobian, weights)
+        gradient_windows = window_attribution_scores(gradient, responses.x, bank)
+        chosen["input_gradient"] = int(gradient_windows.argmax())
+    chosen["occlusion"] = int((selection @ weights).argmax())
+    chosen["random"] = int(control_window)
+    reserved = {"input_gradient", "occlusion", "random"}
+    for method, scores in (attributions or {}).items():
+        if method in reserved or method in chosen:
+            raise ValueError(f"Attribution name {method!r} is reserved")
+        chosen[method] = int(window_attribution_scores(scores, responses.x, bank).argmax())
+    rows = []
+    for method, window in chosen.items():
+        row: dict[str, Any] = dict(mode=mode, method=method)
+        row.update(window_choice_metrics(evaluation, window, target, weights, control_window))
+        if method == "input_gradient" and gradient_windows is not None:
+            row.update(snv_taylor_metrics(responses, bank, weights))
+            row["gradient_window_spearman"] = correlation(gradient_windows, evaluation @ weights, rank=True)
+            row.update(window_taylor_additivity(responses, bank, weights, n_select))
+        rows.append(row)
+    return rows
+
+
+def interpret_locus(
+    backend: ForwardBackend,
+    x: np.ndarray,
+    target: int,
+    seed: int,
+    *,
+    modes: Sequence[ReadoutMode] = READOUT_MODES,
+    expected_ig: bool = True,
+    n_references: int = 25,
+    steps: int = 100,
+    engine: IGEngine = "auto",
+    metadata: Mapping[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Edit-panel rows for one locus: every readout mode and method.
+
+    Builds the edit bank from ``seed``, scores it, optionally adds Expected
+    IG (``"expected_ig"``: hypothetical scores; ``"path_gradient"``: centered
+    mean path gradient) from :func:`~cerberus.interpret.shuffled_references`
+    with the same ``seed``, and draws the random control window from
+    ``seed + 31``. With ``seed = 20260930 + locus index``, 25 references,
+    100 trapezoid steps and ``engine="backend"`` this is the PBMC benchmark
+    protocol, bit for bit.
+
+    Args:
+        backend: Readout backend. Expected IG and the input-gradient row
+            need a :class:`~cerberus.interpret.GradientBackend`; a
+            forward-only backend needs ``expected_ig=False``.
+        x: One-hot DNA ``(4, L)``.
+        target: Index of the condition the locus is specific to.
+        seed: Seed of the edits, references and control window.
+        modes: Readout modes to evaluate.
+        expected_ig: Also compute Expected IG (``len(modes) * n_references
+            * (steps + 1)`` gradient evaluations).
+        n_references: Shuffled references for Expected IG.
+        steps: Trapezoid intervals for Expected IG.
+        engine: Expected IG engine (see
+            :func:`~cerberus.interpret.expected_integrated_gradients`).
+        metadata: Copied into every row (e.g. ``locus``, ``block``, ``model``).
+    """
+    if expected_ig and not has_gradient(backend):
+        raise ValueError(f"{type(backend).__name__} has no gradient(); pass expected_ig=False")
+    x = np.asarray(x, dtype=np.float32)
+    bank = make_edit_bank(x, seed)
+    responses = score_locus(backend, x, bank)
+    control = random_window(seed, bank.n_windows)
+    references = shuffled_references(x, n_references, seed=seed) if expected_ig else None
+    rows: list[dict[str, Any]] = []
+    for mode in modes:
+        attributions: dict[str, np.ndarray] = {}
+        extra: dict[str, Any] = {}
+        if references is not None and isinstance(backend, GradientBackend):
+            weights = readout_weights(target, responses.n_tasks, mode)
+            result = expected_integrated_gradients(backend, x, references, weights, steps, engine=engine)
+            attributions = {"expected_ig": result.hypothetical_ig, "path_gradient": result.path_centered}
+            extra = dict(scaled_ig_residual=result.scaled_residual, ig_engine=result.engine)
+        for row in evaluate_locus(responses, bank, target, mode, control, attributions):
+            if row["method"] == "expected_ig":
+                row.update(extra)
+            rows.append({**(metadata or {}), "target": target, **row})
+    return rows
+
+## src/cerberus/interpret/stats.py
+
+"""Correlations and genomic-block bootstrap intervals across loci."""
+
+from __future__ import annotations
+
+from collections.abc import Hashable, Iterable, Mapping, Sequence
+from typing import Any
+
+import numpy as np
+
+DEFAULT_BOOTSTRAP_SEED = 20260930
+"""Base seed of the PBMC interpretation benchmark, so intervals reproduce."""
+
+
+def _average_ranks(values: np.ndarray) -> np.ndarray:
+    """Ranks from 1, ties sharing their average rank (``scipy.stats.rankdata``)."""
+    order = np.argsort(values, kind="mergesort")
+    ordered = values[order]
+    group = np.cumsum(np.r_[True, ordered[1:] != ordered[:-1]]) - 1
+    counts = np.bincount(group)
+    ends = np.cumsum(counts)
+    ranks = np.empty(len(values), dtype=float)
+    ranks[order] = (ends - (counts - 1) / 2)[group]
+    return ranks
+
+
+def correlation(a: Iterable[float] | np.ndarray, b: Iterable[float] | np.ndarray, rank: bool = False) -> float:
+    """Pearson (or, with ``rank=True``, Spearman) correlation; NaN if constant."""
+    u = np.asarray(a, dtype=float).ravel()
+    v = np.asarray(b, dtype=float).ravel()
+    if len(u) != len(v) or not np.isfinite(u).all() or not np.isfinite(v).all():
+        raise ValueError("Invalid paired vectors")
+    if rank:
+        u, v = _average_ranks(u), _average_ranks(v)
+    u, v = u - u.mean(), v - v.mean()
+    denominator = np.linalg.norm(u) * np.linalg.norm(v)
+    return float(u @ v / denominator) if denominator > 1e-15 else float("nan")
+
+
+def percentile(value: float, candidates: np.ndarray) -> float:
+    """Mid-rank percentile of ``value`` among ``candidates`` (ties count half)."""
+    candidates = np.asarray(candidates)
+    return float(((candidates < value).sum() + 0.5 * (candidates == value).sum()) / len(candidates))
+
+
+def block_bootstrap_mean(
+    values: Sequence[float] | np.ndarray,
+    blocks: Sequence[Hashable] | np.ndarray,
+    repeats: int = 2000,
+    seed: int = DEFAULT_BOOTSTRAP_SEED,
+) -> dict[str, float]:
+    """Mean with a 95% interval from resampling genomic blocks.
+
+    Whole blocks (e.g. 1-Mb bins ``"chr1:12"``) are resampled with
+    replacement, keeping every locus of a block, so nearby loci are not
+    treated as independent. Non-finite values are dropped first. The
+    interval covers locus sampling only, not training-seed variability.
+
+    Returns ``mean``, ``low``, ``high``, ``n`` and ``n_blocks``.
+    """
+    values = np.asarray(values, dtype=float)
+    blocks = np.asarray(blocks)
+    valid = np.isfinite(values)
+    values, blocks = values[valid], blocks[valid]
+    if not len(values):
+        nan = float("nan")
+        return dict(mean=nan, low=nan, high=nan, n=0, n_blocks=0)
+    _, ids = np.unique(blocks, return_inverse=True)
+    n = ids.max() + 1
+    totals = np.bincount(ids, weights=values, minlength=n)
+    counts = np.bincount(ids, minlength=n)
+    sampled = np.random.default_rng(seed).integers(n, size=(repeats, n))
+    boot = totals[sampled].sum(1) / counts[sampled].sum(1)
+    return dict(
+        mean=float(values.mean()),
+        low=float(np.quantile(boot, 0.025)),
+        high=float(np.quantile(boot, 0.975)),
+        n=len(values),
+        n_blocks=int(n),
+    )
+
+
+def block_bootstrap_ratio(
+    numerator: Sequence[float] | np.ndarray,
+    denominator: Sequence[float] | np.ndarray,
+    blocks: Sequence[Hashable] | np.ndarray,
+    repeats: int = 2000,
+    seed: int = DEFAULT_BOOTSTRAP_SEED,
+) -> dict[str, float]:
+    """Ratio of means over the same loci with a block-bootstrap 95% interval."""
+    num = np.asarray(numerator, dtype=float)
+    den = np.asarray(denominator, dtype=float)
+    _, ids = np.unique(np.asarray(blocks), return_inverse=True)
+    n = ids.max() + 1
+    a, b = np.bincount(ids, num, n), np.bincount(ids, den, n)
+    sampled = np.random.default_rng(seed).integers(n, size=(repeats, n))
+    boot = a[sampled].sum(1) / b[sampled].sum(1)
+    return dict(
+        ratio=float(a.sum() / b.sum()),
+        low=float(np.quantile(boot, 0.025)),
+        high=float(np.quantile(boot, 0.975)),
+    )
+
+
+def _rows_by_locus(
+    rows: Iterable[Mapping[str, Any]], method: str, mode: str, key: str
+) -> dict[Hashable, Mapping[str, Any]]:
+    selected: dict[Hashable, Mapping[str, Any]] = {}
+    for row in rows:
+        if row["method"] == method and row["mode"] == mode:
+            if row[key] in selected:
+                raise ValueError(f"Duplicate {key}={row[key]!r} for {method}/{mode}")
+            selected[row[key]] = row
+    return selected
+
+
+def paired_difference(
+    rows_a: Iterable[Mapping[str, Any]],
+    rows_b: Iterable[Mapping[str, Any]],
+    metric: str,
+    method: str,
+    mode: str,
+    key: str = "locus",
+    block: str = "block",
+) -> dict[str, float]:
+    """Mean per-locus difference ``a - b`` of ``metric`` with a block interval.
+
+    ``rows_a`` and ``rows_b`` are :func:`~cerberus.interpret.interpret_locus`
+    rows of two models on the same panel, paired on ``key``. This is the
+    comparison that isolates one component: two models differing only in
+    that component.
+    """
+    a = _rows_by_locus(rows_a, method, mode, key)
+    b = _rows_by_locus(rows_b, method, mode, key)
+    common = sorted(set(a) & set(b), key=str)
+    return block_bootstrap_mean(
+        [a[k][metric] - b[k][metric] for k in common], [a[k][block] for k in common]
+    )
+
+
+def retrieval_ratio(
+    rows: Iterable[Mapping[str, Any]],
+    mode: str,
+    method: str = "input_gradient",
+    reference: str = "expected_ig",
+    metric: str = "random_adjusted_drop",
+    key: str = "locus",
+    block: str = "block",
+) -> dict[str, float]:
+    """Edit gain of ``method`` relative to ``reference`` on the same loci.
+
+    The default is the grad/EIG ratio: the mean random-adjusted drop of the
+    input-gradient window over that of the Expected IG window. Near 1, the
+    local gradient finds what path integration finds; well below 1, reading
+    the model needs integration (or the gradient is unreliable).
+    """
+    rows = list(rows)
+    a = _rows_by_locus(rows, method, mode, key)
+    b = _rows_by_locus(rows, reference, mode, key)
+    common = [k for k in sorted(set(a) & set(b), key=str)
+              if np.isfinite(a[k][metric]) and np.isfinite(b[k][metric])]
+    if not common:
+        raise ValueError(f"No loci with both {method} and {reference} for mode {mode!r}")
+    return dict(
+        **block_bootstrap_ratio(
+            [a[k][metric] for k in common], [b[k][metric] for k in common], [a[k][block] for k in common]
+        ),
+        n=len(common),
+    )
 
 ## src/cerberus/model_ensemble.py
 

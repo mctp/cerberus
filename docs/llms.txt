@@ -14,6 +14,7 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 - [Samplers](https://mctp.github.io/cerberus/samplers/)
 - [Core Components](https://mctp.github.io/cerberus/components/)
 - [Prediction](https://mctp.github.io/cerberus/prediction/)
+- [Interpretation](https://mctp.github.io/cerberus/interpret/)
 - [Multi-GPU](https://mctp.github.io/cerberus/multi_gpu/)
 - [Maintaining Docs](https://mctp.github.io/cerberus/contributing/)
 - [Models](https://mctp.github.io/cerberus/models/)
@@ -210,6 +211,69 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 - **`class DilatedResidualBlock(nn.Module)`** — Dilated Residual Block for BPNet.
 - **`class SimpleResidualBlock(nn.Module)`** — Conv1d + ReLU residual block with valid padding.
 - **`class CheriBlock(nn.Module)`** — Cherimoya's Cheri block, written in plain PyTorch on ``(B, C, L)`` input.
+
+### `cerberus.interpret.readout`
+
+- **`class LogCountsReadout`** — Per-condition log counts ``(B, T)`` of a Cerberus model.
+- **`readout_weights()`** — Condition weights of a readout: one-hot, or target minus mean of the rest.
+- **`class WeightedReadout`** — One scalar per sequence, ``sum_t weights[t] * readout(x)[:, t]``, shape ``(B,)``.
+
+### `cerberus.interpret.backend`
+
+- **`class ForwardBackend(Protocol)`** — Batched readout predictions ``(N, 4, L) -> (N, T)``, NumPy in and out.
+- **`class GradientBackend(ForwardBackend, Protocol)`** — A :class:`ForwardBackend` that also returns input gradients.
+- **`has_gradient()`** — Whether ``backend`` provides input gradients.
+- **`jacobian()`** — Per-condition input gradients ``(T, 4, L)`` at one sequence ``(4, L)``.
+- **`class ReadoutBackend`** — PyTorch :class:`GradientBackend` around a readout module.
+- **`module_device()`** — Device of ``module``'s first parameter, or CPU when it has none.
+
+### `cerberus.interpret.references`
+
+- **`shuffled_references()`** — Mononucleotide-shuffled references ``(n, 4, L)`` for Expected IG.
+- **`dinucleotide_references()`** — Dinucleotide-shuffled references ``(n, 4, L)`` from tangermeme.
+
+### `cerberus.interpret.estimators`
+
+- **`estimator_versions()`** — Installed versions of the estimator libraries (``None`` when absent).
+- **`saliency()`** — Input gradient of the weighted readout, by Captum ``Saliency(abs=False)``.
+- **`input_x_gradient()`** — Gradient times input of the weighted readout, by Captum ``InputXGradient``.
+- **`class ExpectedIG`** — Result of :func:`expected_integrated_gradients` for one readout.
+- **`expected_integrated_gradients()`** — Expected Integrated Gradients of ``weights @ readout`` from ``references``.
+- **`deep_lift_shap()`** — DeepLIFT-SHAP of the weighted readout, by :func:`tangermeme.deep_lift_shap.deep_lift_shap`.
+- **`ism()`** — Readout change of every single-base substitution, by tangermeme's saturation mutagenesis.
+
+### `cerberus.interpret.checks`
+
+- **`map_agreement()`** — Pearson correlation between two attribution maps.
+- **`step_convergence()`** — Expected IG at two step counts with the same references.
+- **`reference_convergence()`** — Expected IG from two independent reference sets at the same steps.
+- **`contribution_offset()`** — Map-wide offset of observed-base contributions.
+
+### `cerberus.interpret.edit_panel`
+
+- **`class EditBank`** — Model-independent edits of one locus (see :func:`make_edit_bank`).
+- **`make_edit_bank()`** — Freeze window shuffles and SNVs for one locus before any inference.
+- **`random_window()`** — Index of the random control window (the benchmark draws it with ``seed + 31``).
+- **`class LocusResponses`** — A readout's responses to one locus and its edit bank.
+- **`score_locus()`** — Evaluate ``backend`` on ``x``, its reverse complement and every edit.
+- **`input_gradient_scores()`** — Readout gradient ``(4, L)``, centered over the four bases at each position.
+- **`window_attribution_scores()`** — Observed-base attribution summed over each edit-bank window.
+- **`window_log_drops()`** — Mean log drop per window and condition on the selection and held-out repeats.
+- **`selectivity_metrics()`** — Condition selectivity of one edit's per-condition log drop ``(T,)``.
+- **`window_choice_metrics()`** — Held-out effect of shuffling window ``chosen`` (from :func:`window_log_drops`).
+- **`snv_taylor_metrics()`** — How well the native gradient predicts single-SNV effects on the readout.
+- **`window_taylor_additivity()`** — First-order (gradient) prediction of each window shuffle's effect.
+- **`evaluate_locus()`** — Score each method's chosen window on the held-out shuffles of one locus.
+- **`interpret_locus()`** — Edit-panel rows for one locus: every readout mode and method.
+
+### `cerberus.interpret.stats`
+
+- **`correlation()`** — Pearson (or, with ``rank=True``, Spearman) correlation; NaN if constant.
+- **`percentile()`** — Mid-rank percentile of ``value`` among ``candidates`` (ties count half).
+- **`block_bootstrap_mean()`** — Mean with a 95% interval from resampling genomic blocks.
+- **`block_bootstrap_ratio()`** — Ratio of means over the same loci with a block-bootstrap 95% interval.
+- **`paired_difference()`** — Mean per-locus difference ``a - b`` of ``metric`` with a block interval.
+- **`retrieval_ratio()`** — Edit gain of ``method`` relative to ``reference`` on the same loci.
 
 ### `cerberus.model_ensemble`
 

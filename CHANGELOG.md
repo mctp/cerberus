@@ -27,6 +27,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pulls back.
 
 ### Added
+- **Interpretation layer (`cerberus.interpret`)**: estimators are called from
+  Captum and tangermeme; the protocol around them is defined here (see
+  `docs/interpret.md`).
+  - Estimators: `saliency` and `input_x_gradient` (Captum),
+    `expected_integrated_gradients` (Captum `IntegratedGradients`, or the
+    backend's own gradients for non-PyTorch models), `deep_lift_shap` and
+    `ism` (tangermeme), `dinucleotide_references` (tangermeme) and
+    `shuffled_references`. `estimator_versions` records the library versions.
+  - Captum 0.9.0's `riemann_trapezoid` weights sum to `(n - 1)/n`; the Captum
+    engine rescales them to the trapezoid rule, and a test fails if Captum
+    changes the convention.
+  - What is attributed: `LogCountsReadout` (total or accessibility branch),
+    `readout_weights` (absolute, mean one-vs-rest) and `WeightedReadout`.
+  - Backends: `ForwardBackend` (predictions only, e.g. a model behind an API),
+    `GradientBackend` (e.g. JAX) and the PyTorch `ReadoutBackend`.
+  - Checks: `step_convergence`, `reference_convergence`,
+    `contribution_offset`, `map_agreement`, plus the completeness residual
+    on `ExpectedIG`.
+  - Edit panel: `make_edit_bank`, `score_locus`, `evaluate_locus` and
+    `interpret_locus` separate occlusion selectivity from gradient
+    readability; a forward-only backend gets the occlusion rows.
+    `block_bootstrap_mean`, `paired_difference` and `retrieval_ratio`
+    summarize loci with genomic-block bootstrap intervals. With
+    `engine="backend"` the edit panel reproduces the PBMC interpretation
+    benchmark bit for bit.
+  - `tangermeme>=1.0.3` added to the `extras` dependencies.
 - **ChromBPNet accessibility architecture selector**: `ChromBPNet` and
   `MultitaskChromBPNet` take `accessibility_cls` (dotted path or class;
   default `cerberus.models.bpnet.BPNet`).

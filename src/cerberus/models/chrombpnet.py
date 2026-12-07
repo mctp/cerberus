@@ -354,7 +354,8 @@ class ChromBPNet(nn.Module):
 
         The values are in the same log-total contract as the combined
         ``log_counts`` (after :attr:`accessibility_count_mode` conversion),
-        so they can be explained separately from the Tn5 bias.
+        so they can be explained separately from the Tn5 bias, e.g. by
+        :class:`cerberus.interpret.LogCountsReadout`.
         """
         return self._accessibility_log_counts(self.accessibility_model(x).log_counts)
 
