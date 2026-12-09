@@ -6,6 +6,7 @@ from .attribution import (
     mean_center_attributions,
     resolve_ism_span,
 )
+from .components import COMPONENTS, Component
 from .config import (
     CerberusConfig,
     DataConfig,
@@ -117,6 +118,9 @@ __all__ = [
     "FlattenedConcordanceCorrCoef",
     "one_vs_rest_contrast",
     "OneVsRestLogCountsMetrics",
+    # Experiment components (helpers in cerberus.components)
+    "Component",
+    "COMPONENTS",
     # Config
     "GenomeConfig",
     "DataConfig",

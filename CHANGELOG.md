@@ -27,6 +27,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pulls back.
 
 ### Added
+- **Experiment components (`cerberus.components`)**: the nine components a
+  run is described by (architecture, task structure, Tn5 bias, objective,
+  recipe, pretraining, readout, attribution, seed) and an ordered table
+  that maps every configuration key to one of them, to `protocol` (data,
+  genome, split) or to `record` (names, provenance, logging). The table
+  covers saved library configurations and the normalized run configuration
+  (`cerberus.run_config/0`) used for runs trained outside
+  `train_single`. `unmapped()` lists keys the table misses, `describe()`
+  groups a configuration by component, and `diff()` plus `label()` report
+  whether two runs differ in one component or are confounded. A key that
+  fixes several components at once (`model_cls`) is never reported as a
+  single-component change.
 - **Interpretation layer (`cerberus.interpret`)**: estimators are called from
   Captum and tangermeme; the protocol around them is defined here (see
   `docs/interpret.md`).

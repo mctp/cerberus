@@ -39,6 +39,41 @@ new_cerberus = cerberus_config.model_copy(
 )
 ```
 
+## Experiment components
+
+`cerberus.components` assigns every configuration key to one of nine experiment components, so two runs
+can be compared component by component.
+
+| Component | Options |
+|---|---|
+| `architecture` | CNN, Pomeranian (`norm`: rms or group), Cherimoya; AlphaGenome 1 fine-tuning (adapter) |
+| `task_structure` | shared trunk with one head per task, FiLM, independent (N single-task models stacked) |
+| `tn5_bias` | none, frozen, profile_only |
+| `objective` | profile + count, plus any combination of terms (softmax KL, cosine, PCA or lineage weighting) |
+| `recipe` | optimizer, schedule, Base/Fine stages, checkpoint selection rule, augmentation |
+| `pretraining` | scratch, initialized from a checkpoint |
+| `readout` | absolute, one-vs-rest, pairwise, lineage, PCA (chosen at score time) |
+| `attribution` | saliency, Integrated Gradients, Expected IG, ISM, occlusion, DeepLIFT-SHAP (score time) |
+| `seed` | random seed |
+
+Keys that are not a component go to `protocol` (data, genome, split: a difference means the runs are not
+on the same benchmark) or `record` (names, provenance, logging; ignored when comparing).
+
+```python
+from cerberus.components import describe, diff, label, unmapped
+
+assert unmapped(config_a) == []        # every key has a component
+describe(config_a)["objective"]        # {'model_config.loss_args.alpha': 14.57, ...}
+label(diff(config_a, config_b))        # 'single component: architecture'
+                                       # 'confounded: architecture + recipe'
+```
+
+Configurations are plain nested dicts: a saved `*_config.json` / `hparams.yaml`, or a normalized run
+configuration (`"schema": "cerberus.run_config/0"`) for runs trained outside `train_single`. A key no rule
+covers makes `describe` and `diff` raise, so a new option has to be assigned a component before it can be
+compared. A key that fixes several components at once, such as `model_config.model_cls` (trunk, task
+structure and bias wrapper), counts as a change to all of them.
+
 ## GenomeConfig
 
 Defines the reference genome and cross-validation strategy.
