@@ -2,6 +2,8 @@ import torch
 import torch.nn as nn
 from torch.nn.utils.parametrizations import weight_norm as _apply_weight_norm
 
+from cerberus.contrast import standard_basis
+
 
 def one_vs_rest_contrast(values: torch.Tensor) -> torch.Tensor:
     """Subtract the mean of the other tasks along the final dimension.
@@ -9,11 +11,13 @@ def one_vs_rest_contrast(values: torch.Tensor) -> torch.Tensor:
     This differentiable transform preserves floating-point dtype, shape and
     device and has no parameters or checkpoint state. Callers define the input's
     count/log convention; the transform neither normalizes nor detaches it.
+
+    Equivalent to ``ContrastBasis.one_vs_rest(T).project(values)``
+    (:mod:`cerberus.contrast`), which it calls.
     """
     if values.ndim == 0 or values.shape[-1] < 2:
         raise ValueError("one_vs_rest_contrast requires at least two tasks")
-    other_mean = (values.sum(dim=-1, keepdim=True) - values) / (values.shape[-1] - 1)
-    return values - other_mean
+    return standard_basis("one_vs_rest", values.shape[-1]).project(values)
 
 
 NORM_TYPES = ("rms", "group", "none")

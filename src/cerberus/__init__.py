@@ -17,6 +17,7 @@ from .config import (
     SamplerConfig,
     TrainConfig,
 )
+from .contrast import ContrastBasis
 from .datamodule import CerberusDataModule
 from .dataset import CerberusDataset
 from .download import (
@@ -118,6 +119,8 @@ __all__ = [
     "FlattenedConcordanceCorrCoef",
     "one_vs_rest_contrast",
     "OneVsRestLogCountsMetrics",
+    # Contrast bases (cerberus.contrast)
+    "ContrastBasis",
     # Experiment components (helpers in cerberus.components)
     "Component",
     "COMPONENTS",

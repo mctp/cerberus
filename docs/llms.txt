@@ -217,6 +217,7 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 - **`class LogCountsReadout`** — Per-condition log counts ``(B, T)`` of a Cerberus model.
 - **`readout_weights()`** — Condition weights of a readout: one-hot, or target minus mean of the rest.
 - **`class WeightedReadout`** — One scalar per sequence, ``sum_t weights[t] * readout(x)[:, t]``, shape ``(B,)``.
+- **`class ContrastReadout`** — Every row of a :class:`~cerberus.contrast.ContrastBasis`, shape ``(B, K)``.
 
 ### `cerberus.interpret.backend`
 

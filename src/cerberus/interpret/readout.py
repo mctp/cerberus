@@ -7,6 +7,8 @@ from typing import Literal
 import numpy as np
 import torch
 
+from cerberus.contrast import ContrastBasis, standard_basis
+
 ReadoutMode = Literal["absolute", "mean_ovr"]
 READOUT_MODES: tuple[ReadoutMode, ...] = ("absolute", "mean_ovr")
 
@@ -45,18 +47,21 @@ class LogCountsReadout(torch.nn.Module):
 
 
 def readout_weights(target: int, n_tasks: int, mode: ReadoutMode = "absolute") -> np.ndarray:
-    """Condition weights of a readout: one-hot, or target minus mean of the rest."""
+    """Condition weights of a readout: one-hot, or target minus mean of the rest.
+
+    Row ``target`` of :meth:`cerberus.contrast.ContrastBasis.absolute` or
+    :meth:`~cerberus.contrast.ContrastBasis.one_vs_rest`, as float32. For pairwise, lineage, PCA
+    or custom rows use :meth:`ContrastBasis.row` directly.
+    """
     if not 0 <= target < n_tasks:
         raise ValueError(f"target={target} is out of range for {n_tasks} conditions")
-    weights = np.zeros(n_tasks, dtype=np.float32)
     if mode == "mean_ovr":
         if n_tasks < 2:
             raise ValueError("mean_ovr readout requires at least two conditions")
-        weights.fill(-1 / (n_tasks - 1))
     elif mode != "absolute":
         raise ValueError(f"Unknown readout mode {mode!r}; expected one of {READOUT_MODES}")
-    weights[target] = 1
-    return weights
+    basis = standard_basis("one_vs_rest" if mode == "mean_ovr" else "absolute", n_tasks)
+    return basis.weights[target].astype(np.float32)
 
 
 class WeightedReadout(torch.nn.Module):
@@ -83,3 +88,24 @@ class WeightedReadout(torch.nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return (self.readout(x) * self.weights).sum(-1)
+
+
+class ContrastReadout(torch.nn.Module):
+    """Every row of a :class:`~cerberus.contrast.ContrastBasis`, shape ``(B, K)``.
+
+    Args:
+        readout: Maps ``(B, 4, L)`` to ``(B, T)``, e.g. :class:`LogCountsReadout`.
+        basis: Contrast basis over the same ``T`` tasks, in the readout's channel order.
+
+    For one scalar per sequence (what Captum and tangermeme attribute), use
+    ``WeightedReadout(readout, basis.row(name))``.
+    """
+
+    def __init__(self, readout: torch.nn.Module, basis: ContrastBasis) -> None:
+        super().__init__()
+        self.readout = readout
+        self.basis = basis
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.basis.project(self.readout(x))
+

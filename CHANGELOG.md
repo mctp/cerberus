@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for historical reconstruction; no checkpoint migration or compatibility
   adapter is introduced.
 
+### Changed
+- `cerberus.one_vs_rest_contrast` and `cerberus.interpret.readout_weights`
+  now call `ContrastBasis.one_vs_rest` / `ContrastBasis.absolute`. Their
+  outputs are unchanged bit for bit (pinned by tests against the previous
+  formulas).
+
 ### Fixed
 - **`MultitaskBPNetCosineLoss` no longer overflows float32 into NaN**:
   the loss recovers linear counts as `exp(log_counts) - pseudocount`, and
@@ -27,6 +33,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pulls back.
 
 ### Added
+- **Contrast bases (`cerberus.contrast.ContrastBasis`)**: `K` named linear
+  readouts over `T` task outputs as one `(K, T)` weight matrix, with
+  constructors `absolute`, `one_vs_rest`, `pairwise`, `lineage` (shared
+  row plus unit-norm isometric log-ratio balances of a task tree) and
+  `pca` (principal directions of a training target matrix), plus
+  `from_rows` for any user rows. `project()` works on numpy arrays and
+  torch tensors along any axis; `row()`, `subset()`, `is_orthonormal()`
+  and JSON `save()`/`load()` let a fitted basis travel with a run.
+  `cerberus.interpret.ContrastReadout` reads out every row of a basis.
 - **Experiment components (`cerberus.components`)**: the nine components a
   run is described by (architecture, task structure, Tn5 bias, objective,
   recipe, pretraining, readout, attribution, seed) and an ordered table

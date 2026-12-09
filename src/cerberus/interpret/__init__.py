@@ -66,6 +66,7 @@ from cerberus.interpret.estimators import (
 )
 from cerberus.interpret.readout import (
     READOUT_MODES,
+    ContrastReadout,
     LogCountsReadout,
     ReadoutMode,
     WeightedReadout,
@@ -84,6 +85,7 @@ from cerberus.interpret.stats import (
 
 __all__ = [
     # What is attributed
+    "ContrastReadout",
     "LogCountsReadout",
     "WeightedReadout",
     "readout_weights",

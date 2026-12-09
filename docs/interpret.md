@@ -24,11 +24,49 @@ metrics.
 | `LogCountsReadout(model, branch)` | `(B, T)` per-condition log counts | `branch="accessibility"` explains a bias-factorized model without its Tn5 bias branch (`ChromBPNet.accessibility_log_counts`) |
 | `readout_weights(target, n_tasks, mode)` | `(T,)` weights | `"absolute"`: the target; `"mean_ovr"`: target minus the mean of the others |
 | `WeightedReadout(readout, weights)` | `(B,)` | the scalar handed to Captum and tangermeme |
+| `ContrastReadout(readout, basis)` | `(B, K)` | every row of a `ContrastBasis` at once |
 
 `cerberus.attribution.AttributionTarget` ([Scalar attribution targets](usage.md#scalar-attribution-targets))
 covers profile-bin and pairwise-delta targets on the combined output.
 `LogCountsReadout` plus a weight vector covers any linear contrast of
 per-condition log counts, including on the accessibility branch.
+
+### Contrast bases
+
+`cerberus.contrast.ContrastBasis` (also `cerberus.ContrastBasis`) names `K` linear readouts over
+the `T` task outputs and holds their `(K, T)` weight matrix. The same object can weight a loss,
+define a metric and pick an attribution target, so all three use one contrast.
+
+| Constructor | Rows (`K`) | Row `k` |
+|---|---|---|
+| `absolute(tasks)` | `T` | one task |
+| `one_vs_rest(tasks)` | `T` | the task minus the mean of the other tasks |
+| `pairwise(tasks, pairs=None)` | one per pair (all `T(T-1)/2` by default) | `a - b` |
+| `lineage(tasks, splits, shared=True)` | 1 + one per split | `shared`: `1/sqrt(T)` everywhere; each split `(name, left, right)`: the unit-norm balance `sqrt(rs/(r+s)) * (mean(left) - mean(right))` |
+| `pca(tasks, values, n_components=None)` | up to `T` | principal directions of a `(N, T)` target matrix (columns centered), largest variance first |
+| `from_rows(tasks, rows)` | one per given row | any weights, given as `{task: weight}` or a full vector |
+
+```python
+from cerberus import ContrastBasis
+from cerberus.interpret import ContrastReadout, LogCountsReadout, WeightedReadout
+
+basis = ContrastBasis.lineage(cells, [
+    ("lymphoid_vs_myeloid", lymphoid, myeloid),
+    ("CD14_vs_CD16", ["CD14_monocyte"], ["CD16_monocyte"]),
+])
+coordinates = basis.project(log_counts)        # (B, T) -> (B, K); numpy or torch, any axis=
+scalar = WeightedReadout(LogCountsReadout(model), basis.row("CD14_vs_CD16"))
+every_row = ContrastReadout(LogCountsReadout(model), basis)   # (B, K)
+
+pca = ContrastBasis.pca(cells, train_log_counts)   # fit on training loci only
+pca.save(run_dir / "contrast_basis.json")          # and keep it with the run
+```
+
+`K` need not equal `T`. A basis that reweights a loss along its rows should be orthonormal
+(`basis.is_orthonormal()`): the lineage basis of a sequential binary partition and a full PCA
+basis are, one-vs-rest and pairwise rows are not. Absolute, one-vs-rest and pairwise projections
+are computed by indexing and subtraction; `readout_weights` and `cerberus.one_vs_rest_contrast`
+return exactly what they returned before and are now rows and projections of these bases.
 
 ## Estimators
 
