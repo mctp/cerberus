@@ -10,6 +10,7 @@ import numpy as np
 import torch
 
 from cerberus.interval import Interval
+from cerberus.quantity import observed_counts, total_log_counts
 from cerberus.utils import import_class
 
 if TYPE_CHECKING:
@@ -468,16 +469,13 @@ def compute_total_log_counts(
     if isinstance(model_output, ProfileCountOutput):
         log_counts = model_output.log_counts
         if log_counts.ndim == 2 and log_counts.shape[1] > 1:
-            if log_counts_include_pseudocount:
-                # Undo log(x + pseudocount) per channel, sum channels, reapply.
-                total = (
-                    (torch.exp(log_counts.float()) - pseudocount)
-                    .clamp_min(0.0)
-                    .sum(dim=1)
-                )
-                return torch.log(total + pseudocount)
-            else:
-                return torch.logsumexp(log_counts.float(), dim=1)
+            # With a pseudocount: undo log(x + pseudocount) per channel, sum
+            # channels, reapply. Without one: logsumexp.
+            return total_log_counts(
+                log_counts,
+                pseudocount,
+                includes_pseudocount=log_counts_include_pseudocount,
+            )
         else:
             return log_counts.flatten()
 
@@ -690,7 +688,7 @@ def compute_obs_total_log_counts(
     Returns:
         Tensor of shape (B,) with observed total log-counts.
     """
-    obs_total = raw_counts.sum(dim=(1, 2)) * target_scale
+    obs_total = observed_counts(raw_counts, per_task=False) * target_scale
     if log_counts_include_pseudocount:
         return torch.log(obs_total + pseudocount)
     else:

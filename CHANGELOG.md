@@ -37,6 +37,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `QuantityReadout`, and `AttributionTarget` computes its eight reductions
   through `Quantity` and `ContrastBasis`. Outputs and gradients are
   unchanged bit for bit (pinned by tests against the previous formulas).
+- **Losses and metrics take the observed log counts from
+  `cerberus.quantity`.** `log(sum_l targets + pseudocount)` was written out
+  in `MSEMultinomialLoss`, `CoupledMSEMultinomialLoss`, the multi-task BPNet
+  one-vs-rest and softmax-KL losses, `LogCountsMeanSquaredError`,
+  `LogCountsPearsonCorrCoef`, the one-vs-rest metric extractor and
+  `estimate_bias_logcount_offset`; all now call `observed_log_counts`. The
+  total over per-channel log counts (`compute_total_log_counts` and the two
+  log-count metrics) is `total_log_counts`. The two log-count metrics share
+  one private input function instead of two copies. Loss values, gradients
+  and metric values are unchanged bit for bit.
 - `cerberus.one_vs_rest_contrast` and `cerberus.interpret.readout_weights`
   now call `ContrastBasis.one_vs_rest` / `ContrastBasis.absolute`. Their
   outputs are unchanged bit for bit (pinned by tests against the previous

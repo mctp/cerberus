@@ -20,6 +20,7 @@ import torch.nn.functional as F
 from cerberus.layers import DilatedResidualBlock
 from cerberus.models.bpnet import BPNet
 from cerberus.output import ProfileCountOutput
+from cerberus.quantity import observed_log_counts
 from cerberus.utils import import_class
 
 logger = logging.getLogger(__name__)
@@ -629,8 +630,9 @@ def estimate_bias_logcount_offset(
         else:
             pred_total_log_counts = torch.logsumexp(pred_log_counts, dim=1)
 
-        target_total_counts = targets.float().sum(dim=(1, 2))
-        target_total_log_counts = torch.log(target_total_counts + count_pseudocount)
+        target_total_log_counts = observed_log_counts(
+            targets.float(), count_pseudocount, per_task=False
+        )
         deltas.append(target_total_log_counts - pred_total_log_counts)
 
     if was_training:

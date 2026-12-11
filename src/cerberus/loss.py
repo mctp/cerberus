@@ -12,6 +12,7 @@ from cerberus.output import (
     reduce_peak_regression_tensors,
 )
 from cerberus.pseudocount import _log_count_plus_pseudocount
+from cerberus.quantity import observed_log_counts
 from cerberus.samplers import PEAK_INTERVAL_SOURCES
 from cerberus.utils import import_class
 
@@ -463,8 +464,9 @@ class MSEMultinomialLoss(nn.Module):
         pred_log_counts = outputs.log_counts
         profile_loss = self._compute_profile_loss(logits, targets)
         if self.count_per_channel:
-            target_counts = targets.sum(dim=2)  # (B, C)
-            target_log_counts = torch.log(target_counts + self.count_pseudocount)
+            target_log_counts = observed_log_counts(  # (B, C)
+                targets, self.count_pseudocount
+            )
             if pred_log_counts.shape != target_log_counts.shape:
                 raise ValueError(
                     f"count_per_channel=True requires per-channel log_counts "
@@ -474,9 +476,8 @@ class MSEMultinomialLoss(nn.Module):
                 )
             count_loss = F.mse_loss(pred_log_counts, target_log_counts)
         else:
-            target_global_count = targets.sum(dim=(1, 2))
-            target_log_global_count = torch.log(
-                target_global_count + self.count_pseudocount
+            target_log_global_count = observed_log_counts(
+                targets, self.count_pseudocount, per_task=False
             )
             count_loss = F.mse_loss(pred_log_counts.flatten(), target_log_global_count)
         components = {"profile_loss": profile_loss, "count_loss": count_loss}
@@ -527,15 +528,13 @@ class CoupledMSEMultinomialLoss(MSEMultinomialLoss):
         logits = outputs.log_rates
         if self.count_per_channel:
             pred_log_counts = torch.logsumexp(logits.float(), dim=2)
-            target_counts = targets.sum(dim=2)
-            target_log_counts = torch.log(target_counts + self.count_pseudocount)
+            target_log_counts = observed_log_counts(targets, self.count_pseudocount)
             count_loss = F.mse_loss(pred_log_counts, target_log_counts)
         else:
             logits_flat = logits.flatten(start_dim=1)
             pred_log_counts = torch.logsumexp(logits_flat.float(), dim=-1)
-            target_global_count = targets.sum(dim=(1, 2))
-            target_log_global_count = torch.log(
-                target_global_count + self.count_pseudocount
+            target_log_global_count = observed_log_counts(
+                targets, self.count_pseudocount, per_task=False
             )
             count_loss = F.mse_loss(pred_log_counts, target_log_global_count)
         profile_loss = self._compute_profile_loss(logits, targets)

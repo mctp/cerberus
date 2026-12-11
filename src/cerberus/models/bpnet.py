@@ -27,6 +27,7 @@ from cerberus.metrics import (
     OneVsRestLogCountsMetrics,
 )
 from cerberus.output import PeakRegressionOutput, ProfileCountOutput
+from cerberus.quantity import observed_counts, observed_log_counts
 
 
 class BPNet(nn.Module):
@@ -672,7 +673,7 @@ class MultitaskBPNetCosineLoss(MultitaskBPNetLoss):
         log_counts = cast(ProfileCountOutput, outputs).log_counts.float()
 
         # MultitaskBPNetLoss pins log1p_targets=False, so targets are linear.
-        target_counts = targets.float().sum(dim=-1)
+        target_counts = observed_counts(targets.float())
         predicted_counts = _linear_counts(log_counts, self.count_pseudocount)
         similarity = F.cosine_similarity(predicted_counts, target_counts, dim=-1)
         components["cosine_loss"] = (1.0 - similarity).mean()
@@ -947,9 +948,7 @@ class MultitaskBPNetOneVsRestLoss(MultitaskBPNetLoss):
         if log_counts.ndim != 2 or log_counts.shape[-1] != self.num_tasks:
             raise ValueError(f"Expected log_counts shaped (batch, {self.num_tasks})")
         predicted_contrasts = one_vs_rest_contrast(log_counts)
-        target_log_counts = torch.log(
-            targets.float().sum(dim=-1) + self.count_pseudocount
-        )
+        target_log_counts = observed_log_counts(targets.float(), self.count_pseudocount)
         target_contrasts = one_vs_rest_contrast(target_log_counts)
         components["differential_loss"] = F.huber_loss(
             predicted_contrasts,
@@ -1031,9 +1030,7 @@ class MultitaskBPNetSoftmaxKLLoss(MultitaskBPNetLoss):
     ) -> dict[str, torch.Tensor]:
         components = super().loss_components(outputs, targets, **kwargs)
         log_counts = cast(ProfileCountOutput, outputs).log_counts.float()
-        target_log_counts = torch.log(
-            targets.float().sum(dim=-1) + self.count_pseudocount
-        )
+        target_log_counts = observed_log_counts(targets.float(), self.count_pseudocount)
         target_probabilities = F.softmax(
             target_log_counts / self.temperature,
             dim=-1,

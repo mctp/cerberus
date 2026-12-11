@@ -9,6 +9,11 @@ from torchmetrics.wrappers.abstract import WrapperMetric
 from cerberus.layers import one_vs_rest_contrast
 from cerberus.output import ProfileCountOutput, ProfileLogits, ProfileLogRates
 from cerberus.pseudocount import _log_count_plus_pseudocount
+from cerberus.quantity import (
+    observed_log_counts,
+    predicted_log_counts,
+    total_log_counts,
+)
 
 
 def _prepare_multitask_correlation_inputs(
@@ -244,16 +249,17 @@ def _extract_one_vs_rest_log_count_pairs(
             "One-vs-rest log-count metrics require ProfileCountOutput, "
             f"got {type(preds).__name__}"
         )
-    pred_log_counts = preds.log_counts.float()
+    pred_log_counts = preds.log_counts
     if pred_log_counts.ndim != 2 or pred_log_counts.shape[1] != num_tasks:
         raise ValueError(
             "One-vs-rest log-count metrics require predictions shaped "
             f"(B, {num_tasks}), got {tuple(pred_log_counts.shape)}"
         )
-    if not log_counts_include_pseudocount:
-        pred_log_counts = _log_count_plus_pseudocount(
-            pred_log_counts, count_pseudocount
-        )
+    pred_log_counts = predicted_log_counts(
+        pred_log_counts,
+        count_pseudocount,
+        includes_pseudocount=log_counts_include_pseudocount,
+    )
 
     target = target.float()
     if log1p_targets:
@@ -263,7 +269,7 @@ def _extract_one_vs_rest_log_count_pairs(
             "One-vs-rest log-count metrics require targets shaped "
             f"(B, {num_tasks}, L), got {tuple(target.shape)}"
         )
-    target_log_counts = torch.log(target.sum(dim=-1) + count_pseudocount)
+    target_log_counts = observed_log_counts(target, count_pseudocount)
 
     target_contrasts = one_vs_rest_contrast(target_log_counts)
     pred_contrasts = one_vs_rest_contrast(pred_log_counts)
@@ -479,6 +485,59 @@ class ProfileMeanSquaredError(MeanSquaredError):
         super().update(probs, target_probs)
 
 
+def _log_count_pairs(
+    preds: ProfileCountOutput | ProfileLogRates,
+    target: torch.Tensor,
+    *,
+    count_per_channel: bool,
+    log1p_targets: bool,
+    count_pseudocount: float,
+    log_counts_include_pseudocount: bool,
+    metric: str = "",
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Predicted and observed log counts of a batch, per channel or one total per example.
+
+    Shared by :class:`LogCountsMeanSquaredError` and :class:`LogCountsPearsonCorrCoef`.
+    Predictions come from ``log_counts`` or from the logsumexp of ``log_rates``;
+    the observed side is :func:`cerberus.quantity.observed_log_counts`. A total
+    over several per-channel log counts is :func:`cerberus.quantity.total_log_counts`.
+    """
+    if isinstance(preds, ProfileCountOutput):
+        pred_log_counts = preds.log_counts
+        if (
+            not count_per_channel
+            and pred_log_counts.ndim == 2
+            and pred_log_counts.shape[1] > 1
+        ):
+            pred_log_counts = total_log_counts(
+                pred_log_counts,
+                count_pseudocount,
+                includes_pseudocount=log_counts_include_pseudocount,
+            )
+    elif isinstance(preds, ProfileLogRates):
+        if count_per_channel:
+            pred_log_counts = torch.logsumexp(preds.log_rates.float(), dim=2)
+        else:
+            pred_log_counts = torch.logsumexp(
+                preds.log_rates.float().flatten(start_dim=1), dim=-1
+            )
+    else:
+        raise TypeError(f"{metric}requires ProfileCountOutput or ProfileLogRates")
+
+    target = target.float()
+    if log1p_targets:
+        target = torch.expm1(target)
+    target_log_counts = observed_log_counts(
+        target, count_pseudocount, per_task=count_per_channel
+    )
+
+    # Ensure dimensions match (flatten to 1D if global)
+    if not count_per_channel:
+        pred_log_counts = pred_log_counts.flatten()
+        target_log_counts = target_log_counts.flatten()
+    return pred_log_counts, target_log_counts
+
+
 class LogCountsMeanSquaredError(MeanSquaredError):
     """
     Mean Squared Error on Log Counts.
@@ -502,61 +561,17 @@ class LogCountsMeanSquaredError(MeanSquaredError):
         self.count_pseudocount = count_pseudocount
         self.log_counts_include_pseudocount = log_counts_include_pseudocount
 
-    def _aggregate_pred_log_counts(
-        self, preds: ProfileCountOutput | ProfileLogRates
-    ) -> torch.Tensor:
-        """Extract and aggregate predicted log-counts from model output."""
-        if isinstance(preds, ProfileCountOutput):
-            pred_log_counts = preds.log_counts
-            if (
-                not self.count_per_channel
-                and pred_log_counts.ndim == 2
-                and pred_log_counts.shape[1] > 1
-            ):
-                if self.log_counts_include_pseudocount:
-                    # Invert per-channel offset-log, sum, reapply to avoid
-                    # log(total + C*p) that logsumexp would give.
-                    total = (
-                        (torch.exp(pred_log_counts.float()) - self.count_pseudocount)
-                        .clamp_min(0.0)
-                        .sum(dim=1)
-                    )
-                    pred_log_counts = torch.log(total + self.count_pseudocount)
-                else:
-                    pred_log_counts = torch.logsumexp(pred_log_counts.float(), dim=1)
-            return pred_log_counts
-
-        elif isinstance(preds, ProfileLogRates):
-            if self.count_per_channel:
-                return torch.logsumexp(preds.log_rates.float(), dim=2)
-            else:
-                return torch.logsumexp(
-                    preds.log_rates.float().flatten(start_dim=1), dim=-1
-                )
-
-        raise TypeError("requires ProfileCountOutput or ProfileLogRates")
-
     def update(
         self, preds: ProfileCountOutput | ProfileLogRates, target: torch.Tensor
     ) -> None:  # type: ignore[override]
-        pred_log_counts = self._aggregate_pred_log_counts(preds)
-
-        target = target.float()
-        if self.log1p_targets:
-            target = torch.expm1(target)
-
-        if self.count_per_channel:
-            target_counts = target.sum(dim=2)
-            target_log_counts = torch.log(target_counts + self.count_pseudocount)
-        else:
-            target_global_count = target.sum(dim=(1, 2))
-            target_log_counts = torch.log(target_global_count + self.count_pseudocount)
-
-        # Ensure dimensions match (flatten to 1D if global)
-        if not self.count_per_channel:
-            pred_log_counts = pred_log_counts.flatten()
-            target_log_counts = target_log_counts.flatten()
-
+        pred_log_counts, target_log_counts = _log_count_pairs(
+            preds,
+            target,
+            count_per_channel=self.count_per_channel,
+            log1p_targets=self.log1p_targets,
+            count_pseudocount=self.count_pseudocount,
+            log_counts_include_pseudocount=self.log_counts_include_pseudocount,
+        )
         super().update(pred_log_counts, target_log_counts)
 
 
@@ -592,49 +607,15 @@ class LogCountsPearsonCorrCoef(Metric):
     def update(
         self, preds: ProfileCountOutput | ProfileLogRates, target: torch.Tensor
     ) -> None:  # type: ignore[override]
-        if isinstance(preds, ProfileCountOutput):
-            pred_log_counts = preds.log_counts
-            if (
-                not self.count_per_channel
-                and pred_log_counts.ndim == 2
-                and pred_log_counts.shape[1] > 1
-            ):
-                if self.log_counts_include_pseudocount:
-                    total = (
-                        (torch.exp(pred_log_counts.float()) - self.count_pseudocount)
-                        .clamp_min(0.0)
-                        .sum(dim=1)
-                    )
-                    pred_log_counts = torch.log(total + self.count_pseudocount)
-                else:
-                    pred_log_counts = torch.logsumexp(pred_log_counts.float(), dim=1)
-        elif isinstance(preds, ProfileLogRates):
-            if self.count_per_channel:
-                pred_log_counts = torch.logsumexp(preds.log_rates.float(), dim=2)
-            else:
-                pred_log_counts = torch.logsumexp(
-                    preds.log_rates.float().flatten(start_dim=1), dim=-1
-                )
-        else:
-            raise TypeError(
-                "LogCountsPearsonCorrCoef requires ProfileCountOutput or ProfileLogRates"
-            )
-
-        target = target.float()
-        if self.log1p_targets:
-            target = torch.expm1(target)
-
-        if self.count_per_channel:
-            target_counts = target.sum(dim=2)
-            target_log_counts = torch.log(target_counts + self.count_pseudocount)
-        else:
-            target_global_count = target.sum(dim=(1, 2))
-            target_log_counts = torch.log(target_global_count + self.count_pseudocount)
-
-        if not self.count_per_channel:
-            pred_log_counts = pred_log_counts.flatten()
-            target_log_counts = target_log_counts.flatten()
-
+        pred_log_counts, target_log_counts = _log_count_pairs(
+            preds,
+            target,
+            count_per_channel=self.count_per_channel,
+            log1p_targets=self.log1p_targets,
+            count_pseudocount=self.count_pseudocount,
+            log_counts_include_pseudocount=self.log_counts_include_pseudocount,
+            metric="LogCountsPearsonCorrCoef ",
+        )
         self.preds_list.append(pred_log_counts.detach())
         self.targets_list.append(target_log_counts.detach())
 
