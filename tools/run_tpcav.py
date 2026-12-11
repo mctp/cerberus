@@ -12,7 +12,7 @@ from typing import Any
 import torch
 
 from cerberus import setup_logging
-from cerberus.attribution import TARGET_REDUCTIONS
+from cerberus.interpret import TARGET_REDUCTIONS
 from cerberus.model_ensemble import ModelEnsemble
 from cerberus.tpcav import (
     build_tpcav_target_model,

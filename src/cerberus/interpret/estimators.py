@@ -11,6 +11,15 @@ them :func:`expected_integrated_gradients` integrates the gradients of a
 :class:`~cerberus.interpret.GradientBackend` itself (``engine="backend"``).
 On PyTorch models that implementation agrees with Captum to float32 precision
 for the same quadrature nodes and references, which the test suite checks.
+
+Exact and first-order Taylor ISM on a scalar target module
+(:func:`compute_ism_attributions`, :func:`compute_taylor_ism_attributions`)
+and per-position mean centering (:func:`mean_center_attributions`) are
+written here in plain PyTorch: torch tensors in and out, the observed base
+holding ``-mean`` of the four deltas (TF-MoDISco convention). They moved here
+from ``cerberus.attribution``, which still re-exports them. :func:`ism` is
+tangermeme's saturation mutagenesis behind a weighted readout instead, with
+zero at the observed base.
 """
 
 from __future__ import annotations
@@ -29,6 +38,15 @@ from cerberus.interpret.readout import WeightedReadout
 
 Quadrature = Literal["trapezoid", "gausslegendre"]
 IGEngine = Literal["auto", "captum", "backend"]
+
+N_NUCLEOTIDES = 4
+"""Number of DNA nucleotide channels (A, C, G, T) assumed by all attribution
+methods. Inputs must have their first ``N_NUCLEOTIDES`` channels one-hot encode
+DNA; trailing channels (if any) are treated as conditioning and ignored."""
+
+IsmSpan = tuple[int | None, int | None]
+"""Inclusive-start / exclusive-end ISM mutation window. ``None`` on either side
+defaults to the sequence endpoint. ``(None, None)`` → full-length ISM."""
 
 _CAPTUM_METHODS: dict[str, str] = {"trapezoid": "riemann_trapezoid", "gausslegendre": "gausslegendre"}
 
@@ -494,3 +512,188 @@ def ism(
     result[:, :, start:end] = mutated_np - native_np[:, None, None]
     result[batch.astype(bool)] = 0.0
     return result[0] if single else result
+
+
+def resolve_ism_span(seq_len: int, span: IsmSpan) -> tuple[int, int]:
+    """Resolve and validate the inclusive/exclusive ISM mutation window.
+
+    ``span`` is a ``(start, end)`` tuple where either side may be ``None`` to
+    default to the sequence endpoint. ``(None, None)`` → full-length ISM.
+    """
+    start, end = span
+    span_start = 0 if start is None else start
+    span_end = seq_len if end is None else end
+    if not (0 <= span_start < span_end <= seq_len):
+        raise ValueError(
+            f"Invalid ISM span [{span_start}, {span_end}) for input length {seq_len}."
+        )
+    return span_start, span_end
+
+
+def _apply_tf_modisco_ref_override(
+    attrs: torch.Tensor,
+    inputs: torch.Tensor,
+    span_start: int,
+    span_end: int,
+) -> None:
+    """Overwrite the observed-nucleotide channel with ``-mean_j raw_delta_j``.
+
+    Mutates ``attrs`` in place within ``[span_start, span_end)``. Implements
+    the TF-MoDISco ``one_hot * hypothetical_contribs`` convention used by both
+    exact ISM and first-order Taylor ISM: at each position in the span, the
+    reference channel stores the negative mean of the four raw deltas, so that
+    ``one_hot * attrs`` at the reference gives the importance score.
+
+    Assumes ``attrs[:, :, span_start:span_end]`` holds raw deltas with the
+    reference channel equal to zero (the natural output of both ISM and TISM).
+    """
+    ref_bases = inputs[:, :N_NUCLEOTIDES, span_start:span_end].argmax(dim=1)
+    span_view = attrs[:, :, span_start:span_end]
+    mean_in_span = span_view.mean(dim=1, keepdim=True)
+    span_view.scatter_(dim=1, index=ref_bases.unsqueeze(1), src=-mean_in_span)
+
+
+def compute_ism_attributions(
+    target_model: torch.nn.Module,
+    inputs: torch.Tensor,
+    span: IsmSpan,
+) -> torch.Tensor:
+    """Compute single-position ISM deltas as ``(B, 4, L)`` attribution scores.
+
+    ``span`` is a ``(start, end)`` tuple; positions outside the resolved span
+    are left as zeros.  At each mutated position the observed-nucleotide
+    channel is set to the negative per-position mean (TF-MoDISco
+    ``one_hot * hypothetical_contribs`` convention) rather than the raw zero
+    delta.
+    """
+    if inputs.shape[1] < N_NUCLEOTIDES:
+        raise ValueError(
+            f"ISM requires >={N_NUCLEOTIDES} DNA channels in inputs, "
+            f"got shape {tuple(inputs.shape)}"
+        )
+
+    batch_size = inputs.shape[0]
+    seq_len = inputs.shape[-1]
+    span_start, span_end = resolve_ism_span(seq_len, span)
+
+    attrs = torch.zeros(
+        (batch_size, N_NUCLEOTIDES, seq_len), device=inputs.device, dtype=inputs.dtype
+    )
+    rows = torch.arange(batch_size * N_NUCLEOTIDES, device=inputs.device)
+    nuc_idx = torch.arange(N_NUCLEOTIDES, device=inputs.device).repeat(batch_size)
+
+    with torch.no_grad():
+        ref_pred = target_model(inputs).reshape(batch_size)
+        for pos in range(span_start, span_end):
+            mutants = inputs.repeat_interleave(N_NUCLEOTIDES, dim=0)
+            mutants[:, :N_NUCLEOTIDES, pos] = 0.0
+            mutants[rows, nuc_idx, pos] = 1.0
+
+            mut_pred = target_model(mutants).reshape(batch_size, N_NUCLEOTIDES)
+            attrs[:, :, pos] = mut_pred - ref_pred[:, None]
+
+    _apply_tf_modisco_ref_override(attrs, inputs, span_start, span_end)
+    return attrs
+
+
+def compute_taylor_ism_attributions(
+    target_model: torch.nn.Module,
+    inputs: torch.Tensor,
+    span: IsmSpan,
+    *,
+    tf_modisco_format: bool = True,
+) -> torch.Tensor:
+    """First-order Taylor approximation of :func:`compute_ism_attributions`.
+
+    Replaces the ``3 * L`` forward passes of exact ISM with one forward plus
+    one backward pass. Per Sasse et al. 2024 (*iScience*, Eq. 7):
+
+    .. math::
+        \\mathrm{TISM}(l, b) = g[b, l] - g[\\mathrm{ref}(l), l]
+
+    where :math:`g = \\partial f / \\partial x` is the model's input gradient
+    and :math:`\\mathrm{ref}(l)` is the observed base at position :math:`l`.
+    On models whose input-to-target map is linear (e.g. a fixed-weight linear
+    scalar), the returned tensor is bit-identical to
+    :func:`compute_ism_attributions` (verified by test).
+
+    Reference-base gradient :math:`g[\\mathrm{ref}(l), l]` is computed as the
+    dot product ``(g * x).sum(dim=1)``, matching
+    [tism/torch_grad.py::correct_multipliers](../../../s2f-models/repos/TISM/tism/torch_grad.py).
+    This form is bit-identical to ``g.gather(argmax)`` on one-hot inputs and
+    is also well-defined on soft / PWM inputs.
+
+    Input and output contracts are identical to :func:`compute_ism_attributions`:
+
+    * ``inputs`` must have at least ``N_NUCLEOTIDES`` channels; the first
+      ``N_NUCLEOTIDES`` one-hot encode DNA, trailing channels are ignored.
+    * Returned tensor has shape ``(B, N_NUCLEOTIDES, L)`` and matches
+      ``inputs.dtype``.
+    * Positions outside the resolved ``span`` are left as zeros.
+    * When ``tf_modisco_format=True`` (default), the observed-nucleotide
+      channel holds ``-mean_j raw_delta_j`` — the TF-MoDISco
+      ``one_hot * hypothetical_contribs`` convention exact ISM uses.
+    * When ``tf_modisco_format=False``, raw TISM deltas are returned
+      unchanged (reference channel == 0 in span), matching the TISM
+      reference ``output='tism'``.
+
+    The call is wrapped in :func:`torch.enable_grad` so callers nested inside
+    ``@torch.no_grad()`` (common in eval loops) work correctly.
+    """
+    if inputs.shape[1] < N_NUCLEOTIDES:
+        raise ValueError(
+            f"TISM requires >={N_NUCLEOTIDES} DNA channels in inputs, "
+            f"got shape {tuple(inputs.shape)}"
+        )
+
+    batch_size = inputs.shape[0]
+    seq_len = inputs.shape[-1]
+    span_start, span_end = resolve_ism_span(seq_len, span)
+
+    x = inputs.detach().clone().requires_grad_(True)
+
+    with torch.enable_grad():
+        out = target_model(x).reshape(batch_size)
+        # grad_outputs=ones sums outputs across the batch; batch elements are
+        # independent so per-sample gradients are recovered correctly.
+        (grads,) = torch.autograd.grad(
+            out,
+            x,
+            grad_outputs=torch.ones_like(out),
+            create_graph=False,
+            retain_graph=False,
+        )
+
+    dna_grads = grads[:, :N_NUCLEOTIDES, :]
+    grad_ref = (dna_grads * inputs[:, :N_NUCLEOTIDES, :]).sum(dim=1, keepdim=True)
+    raw = dna_grads - grad_ref
+
+    attrs = torch.zeros(
+        (batch_size, N_NUCLEOTIDES, seq_len),
+        device=inputs.device,
+        dtype=inputs.dtype,
+    )
+    attrs[:, :, span_start:span_end] = raw[:, :, span_start:span_end]
+
+    if tf_modisco_format:
+        _apply_tf_modisco_ref_override(attrs, inputs, span_start, span_end)
+
+    return attrs
+
+
+def mean_center_attributions(attrs: np.ndarray) -> np.ndarray:
+    """Subtract the per-position mean across nucleotide channels.
+
+    Applies ``attrs - attrs.mean(axis=1, keepdims=True)`` to a ``(N, 4, L)``
+    attribution tensor. This single operation is equivalent to three
+    well-known formulations in the literature:
+
+    * Majdandzic et al. 2023 off-simplex gradient correction.
+    * Paper ATISM (Sasse et al. 2024, Eq. 8) when applied to raw TISM deltas.
+    * TF-MoDISco hypothetical attributions with uniform 0.25 baseline.
+    """
+    if attrs.ndim != 3:
+        raise ValueError(
+            f"Expected 3D attribution array (N, 4, L), got shape {attrs.shape}"
+        )
+    return attrs - attrs.mean(axis=1, keepdims=True)

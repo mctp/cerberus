@@ -29,7 +29,7 @@ except ImportError:
     sys.path.append("notebooks")
     from paths import get_project_root
 
-from cerberus.attribution import (
+from cerberus.interpret import (
     AttributionTarget,
     compute_ism_attributions,
     compute_taylor_ism_attributions,

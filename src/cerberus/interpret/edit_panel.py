@@ -49,9 +49,8 @@ from typing import Any
 
 import numpy as np
 
-from cerberus.attribution import N_NUCLEOTIDES
 from cerberus.interpret.backend import ForwardBackend, GradientBackend, has_gradient, jacobian
-from cerberus.interpret.estimators import IGEngine, expected_integrated_gradients
+from cerberus.interpret.estimators import N_NUCLEOTIDES, IGEngine, expected_integrated_gradients
 from cerberus.interpret.readout import READOUT_MODES, ReadoutMode, readout_weights
 from cerberus.interpret.references import shuffled_references
 from cerberus.interpret.stats import correlation, percentile

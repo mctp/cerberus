@@ -26,8 +26,9 @@ metrics.
 | `WeightedReadout(readout, weights)` | `(B,)` | the scalar handed to Captum and tangermeme |
 | `ContrastReadout(readout, basis)` | `(B, K)` | every row of a `ContrastBasis` at once |
 
-`cerberus.attribution.AttributionTarget` ([Scalar attribution targets](usage.md#scalar-attribution-targets))
-covers profile-bin and pairwise-delta targets on the combined output.
+`cerberus.interpret.AttributionTarget` ([Scalar attribution targets](usage.md#scalar-attribution-targets))
+covers profile-bin and pairwise-delta targets on the combined output. It lives in
+`cerberus.interpret.readout` with the other readouts; `cerberus.attribution` still re-exports it.
 `LogCountsReadout` plus a weight vector covers any linear contrast of
 per-condition log counts, including on the accessibility branch.
 
@@ -77,9 +78,16 @@ return exactly what they returned before and are now rows and projections of the
 | `expected_integrated_gradients(backend, x, references, weights, steps, quadrature, engine)` | Captum `IntegratedGradients(multiply_by_inputs=False)`, one call per reference chunk | `ExpectedIG` (complete allocation, hypothetical scores, residual) |
 | `deep_lift_shap(readout, x, weights, references=..., hypothetical=...)` | tangermeme `deep_lift_shap` | observed-base or hypothetical scores |
 | `ism(readout, x, weights, start, end)` | tangermeme `saturation_mutagenesis(raw_outputs=True)` | readout change of every substitution (not tangermeme's z-scored aggregate) |
+| `compute_ism_attributions(target_model, inputs, span)` | plain PyTorch, one forward per position | `(B, 4, L)` tensor of substitution deltas; observed base holds `-mean` of the four (TF-MoDISco convention) |
+| `compute_taylor_ism_attributions(target_model, inputs, span, tf_modisco_format)` | plain PyTorch, one forward and one backward | first-order Taylor ISM (Sasse et al. 2024), same layout as exact ISM |
+| `mean_center_attributions(attrs)` | NumPy | `(N, 4, L)` minus the per-position mean over bases |
 | `dinucleotide_references(x, n, seed)` | tangermeme `ersatz.dinucleotide_shuffle` | `(n, 4, L)` references |
 | `shuffled_references(x, n, seed)` | NumPy (the PBMC benchmark's generator) | `(n, 4, L)` mononucleotide shuffles |
 | `estimator_versions()` | `importlib.metadata` | installed Captum and tangermeme versions, to store with results |
+
+The two plain-PyTorch ISM functions take a scalar target module (an `AttributionTarget` or a
+`WeightedReadout`) and torch tensors, and moved here from `cerberus.attribution`, which still
+re-exports them.
 
 `x` is one-hot DNA `(4, L)` or a batch `(N, 4, L)`; arrays go in and come out
 as NumPy.

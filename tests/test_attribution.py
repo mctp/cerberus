@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 import torch
 
-from cerberus.attribution import (
+from cerberus.interpret import (
     N_NUCLEOTIDES,
     TARGET_REDUCTIONS,
     AttributionTarget,
@@ -921,3 +921,13 @@ def test_attribution_target_silently_ignores_unused_fields() -> None:
         window_start=1,
         window_end=3,
     )
+
+
+def test_cerberus_attribution_alias_reexports_moved_objects():
+    """``cerberus.attribution`` keeps working after the move into ``cerberus.interpret``."""
+    import cerberus.attribution as alias
+    from cerberus.interpret import estimators, readout
+
+    for name in alias.__all__:
+        home = readout if name in ("AttributionTarget", "TARGET_REDUCTIONS") else estimators
+        assert getattr(alias, name) is getattr(home, name), name

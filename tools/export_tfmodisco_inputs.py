@@ -32,7 +32,10 @@ import torch
 from torch.utils.data import DataLoader
 
 import cerberus
-from cerberus.attribution import (
+from cerberus.config import CerberusConfig
+from cerberus.datamodule import CerberusDataModule
+from cerberus.dataset import CerberusDataset
+from cerberus.interpret import (
     TARGET_REDUCTIONS,
     AttributionTarget,
     compute_ism_attributions,
@@ -40,9 +43,6 @@ from cerberus.attribution import (
     mean_center_attributions,
     resolve_ism_span,
 )
-from cerberus.config import CerberusConfig
-from cerberus.datamodule import CerberusDataModule
-from cerberus.dataset import CerberusDataset
 from cerberus.model_ensemble import ModelEnsemble
 from cerberus.utils import resolve_device
 

@@ -18,6 +18,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now call `ContrastBasis.one_vs_rest` / `ContrastBasis.absolute`. Their
   outputs are unchanged bit for bit (pinned by tests against the previous
   formulas).
+- **`cerberus.attribution` moved into `cerberus.interpret`, by component**:
+  `AttributionTarget` and `TARGET_REDUCTIONS` (Readout) are in
+  `cerberus.interpret.readout`; `compute_ism_attributions`,
+  `compute_taylor_ism_attributions`, `resolve_ism_span`,
+  `mean_center_attributions`, `N_NUCLEOTIDES` and `IsmSpan` (Attribution)
+  are in `cerberus.interpret.estimators`. All are exported from
+  `cerberus.interpret`. `cerberus.attribution` re-exports the same objects,
+  so existing imports keep working; the code itself is unchanged.
 
 ### Fixed
 - **`MultitaskBPNetCosineLoss` no longer overflows float32 into NaN**:

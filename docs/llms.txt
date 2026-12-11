@@ -218,6 +218,7 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 - **`readout_weights()`** — Condition weights of a readout: one-hot, or target minus mean of the rest.
 - **`class WeightedReadout`** — One scalar per sequence, ``sum_t weights[t] * readout(x)[:, t]``, shape ``(B,)``.
 - **`class ContrastReadout`** — Every row of a :class:`~cerberus.contrast.ContrastBasis`, shape ``(B, K)``.
+- **`class AttributionTarget`** — Wrap Cerberus model output into a scalar target tensor.
 
 ### `cerberus.interpret.backend`
 
@@ -242,6 +243,10 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 - **`expected_integrated_gradients()`** — Expected Integrated Gradients of ``weights @ readout`` from ``references``.
 - **`deep_lift_shap()`** — DeepLIFT-SHAP of the weighted readout, by :func:`tangermeme.deep_lift_shap.deep_lift_shap`.
 - **`ism()`** — Readout change of every single-base substitution, by tangermeme's saturation mutagenesis.
+- **`resolve_ism_span()`** — Resolve and validate the inclusive/exclusive ISM mutation window.
+- **`compute_ism_attributions()`** — Compute single-position ISM deltas as ``(B, 4, L)`` attribution scores.
+- **`compute_taylor_ism_attributions()`** — First-order Taylor approximation of :func:`compute_ism_attributions`.
+- **`mean_center_attributions()`** — Subtract the per-position mean across nucleotide channels.
 
 ### `cerberus.interpret.checks`
 

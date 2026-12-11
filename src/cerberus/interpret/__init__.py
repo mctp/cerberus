@@ -10,7 +10,8 @@
   versions produced a result.
 - **The protocol is defined here**: what is attributed
   (:class:`LogCountsReadout`, :func:`readout_weights`,
-  :class:`WeightedReadout`), the reference set shared by every model
+  :class:`WeightedReadout`, :class:`ContrastReadout`, and the named
+  reductions of :class:`AttributionTarget`), the reference set shared by every model
   (:func:`shuffled_references`), the checks a map must pass (completeness
   residual, :func:`step_convergence`, :func:`reference_convergence`,
   :func:`contribution_offset`), the edit-panel metrics
@@ -22,6 +23,10 @@
   integrates the backend's own gradients (``engine="backend"``), which agrees
   with Captum on PyTorch models for the same nodes and references; a
   forward-only backend gets the occlusion metrics.
+- **Exact and Taylor ISM in plain PyTorch** (:func:`compute_ism_attributions`,
+  :func:`compute_taylor_ism_attributions`) and :func:`mean_center_attributions`
+  sit with the estimators. They and :class:`AttributionTarget` moved here
+  from ``cerberus.attribution``, which still re-exports them.
 """
 
 from cerberus.interpret.backend import (
@@ -54,18 +59,26 @@ from cerberus.interpret.edit_panel import (
     window_taylor_additivity,
 )
 from cerberus.interpret.estimators import (
+    N_NUCLEOTIDES,
     ExpectedIG,
     IGEngine,
+    IsmSpan,
     Quadrature,
+    compute_ism_attributions,
+    compute_taylor_ism_attributions,
     deep_lift_shap,
     estimator_versions,
     expected_integrated_gradients,
     input_x_gradient,
     ism,
+    mean_center_attributions,
+    resolve_ism_span,
     saliency,
 )
 from cerberus.interpret.readout import (
     READOUT_MODES,
+    TARGET_REDUCTIONS,
+    AttributionTarget,
     ContrastReadout,
     LogCountsReadout,
     ReadoutMode,
@@ -91,6 +104,8 @@ __all__ = [
     "readout_weights",
     "ReadoutMode",
     "READOUT_MODES",
+    "AttributionTarget",
+    "TARGET_REDUCTIONS",
     # Model access
     "ForwardBackend",
     "GradientBackend",
@@ -109,6 +124,12 @@ __all__ = [
     "Quadrature",
     "deep_lift_shap",
     "ism",
+    "compute_ism_attributions",
+    "compute_taylor_ism_attributions",
+    "resolve_ism_span",
+    "IsmSpan",
+    "N_NUCLEOTIDES",
+    "mean_center_attributions",
     "estimator_versions",
     # Checks
     "map_agreement",

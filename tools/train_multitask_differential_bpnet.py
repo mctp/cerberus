@@ -732,7 +732,7 @@ def run_interpretation(
         )
         return
 
-    from cerberus.attribution import AttributionTarget
+    from cerberus.interpret import AttributionTarget
 
     interp_dir = output_dir / "interpretation"
     interp_dir.mkdir(parents=True, exist_ok=True)

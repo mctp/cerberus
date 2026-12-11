@@ -3,7 +3,7 @@
 This module intentionally stays thin:
 
 - checkpoint loading remains in :mod:`cerberus.model_ensemble`
-- scalar target semantics reuse :class:`cerberus.attribution.AttributionTarget`
+- scalar target semantics reuse :class:`cerberus.interpret.AttributionTarget`
 - concept generation and TCAV scoring remain delegated to the upstream
   ``tpcav`` package
 
@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import torch.nn as nn
 
-from cerberus.attribution import AttributionTarget
+from cerberus.interpret.readout import AttributionTarget
 from cerberus.models.bpnet import BPNet
 
 

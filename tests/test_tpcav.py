@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 import torch
 
-from cerberus.attribution import AttributionTarget
+from cerberus.interpret import AttributionTarget
 from cerberus.models.bpnet import BPNet
 from cerberus.tpcav import (
     build_tpcav_target_model,

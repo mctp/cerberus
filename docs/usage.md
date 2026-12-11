@@ -793,7 +793,7 @@ below for direct library-level use.
 
 ### Scalar attribution targets
 
-All cerberus attribution paths (Captum IG / DeepLIFTSHAP, exact ISM, Taylor-ISM, TPCAV) require a scalar-output `nn.Module` to differentiate. `cerberus.attribution.AttributionTarget` is the wrapper that reduces a cerberus model's multi-channel / multi-bin output to one scalar per batch element.
+All cerberus attribution paths (Captum IG / DeepLIFTSHAP, exact ISM, Taylor-ISM, TPCAV) require a scalar-output `nn.Module` to differentiate. `cerberus.interpret.AttributionTarget` is the wrapper that reduces a cerberus model's multi-channel / multi-bin output to one scalar per batch element. It moved from `cerberus.attribution`, which still re-exports it.
 
 One class, eight reductions. `channels` is an `int` for the six single-channel reductions and a `(cond_a_idx, cond_b_idx)` pair for the two delta reductions; arity is validated at construction time.
 
@@ -809,7 +809,7 @@ One class, eight reductions. `channels` is an `int` for the six single-channel r
 | `delta_profile_window_sum` | `(int, int)` | `window_start` / `window_end` | `(logits[:, b] − logits[:, a])[:, start:end].sum(-1)` |
 
 ```python
-from cerberus.attribution import AttributionTarget
+from cerberus.interpret import AttributionTarget
 
 # Single-channel: total log-counts of channel 0 (the default BPNet target).
 target = AttributionTarget(model=model, reduction="log_counts", channels=0)
