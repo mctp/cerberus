@@ -322,14 +322,43 @@ class ContrastBasis:
         out = self._project_last(moved)
         return out.movedim(-1, axis) if is_torch else np.moveaxis(out, -1, axis)  # type: ignore[return-value]
 
+    def project_log[A: (np.ndarray, torch.Tensor)](
+        self, values: A, axis: int = -1
+    ) -> A:
+        """``project(log(values))`` for positive ``values``, e.g. counts plus a pseudocount.
+
+        A pairwise basis returns the log of the ratio, ``log(values[a] / values[b])``, which
+        rounds once where the difference of two logs rounds twice. Other bases project the logs.
+        """
+        if self.kind != "pairwise":
+            if isinstance(values, torch.Tensor):
+                return self.project(torch.log(values), axis)
+            return self.project(np.log(values), axis)
+        if values.shape[axis] != self.n_tasks:
+            raise ValueError(
+                f"values have {values.shape[axis]} entries on axis {axis}, basis has {self.n_tasks} tasks"
+            )
+        a, b = self._pair_indices()
+        if isinstance(values, torch.Tensor):
+            moved = values.movedim(axis, -1)
+            return torch.log(moved[..., a] / moved[..., b]).movedim(-1, axis)
+        moved = np.moveaxis(values, axis, -1)
+        return np.moveaxis(np.log(moved[..., a] / moved[..., b]), -1, axis)
+
+    def _pair_indices(self) -> tuple[list[int], list[int]]:
+        pairs = self.info["pairs"]
+        return (
+            [self.tasks.index(p[0]) for p in pairs],
+            [self.tasks.index(p[1]) for p in pairs],
+        )
+
     def _project_last[A: (np.ndarray, torch.Tensor)](self, values: A) -> A:
         if self.kind == "absolute":
             return values.clone() if isinstance(values, torch.Tensor) else values.copy()  # type: ignore[return-value]
         if self.kind == "one_vs_rest":
             return one_vs_rest_exact(values, axis=-1)
         if self.kind == "pairwise":
-            a = [self.tasks.index(p[0]) for p in self.info["pairs"]]
-            b = [self.tasks.index(p[1]) for p in self.info["pairs"]]
+            a, b = self._pair_indices()
             return values[..., a] - values[..., b]  # type: ignore[return-value]
         if isinstance(values, torch.Tensor):
             dtype = values.dtype if values.is_floating_point() else torch.float64
@@ -384,3 +413,17 @@ def standard_basis(kind: str, n_tasks: int) -> ContrastBasis:
     raise ValueError(
         f"standard_basis supports 'absolute' and 'one_vs_rest', got {kind!r}"
     )
+
+
+@lru_cache(maxsize=256)
+def pair_basis(n_tasks: int, minus: int, plus: int) -> ContrastBasis:
+    """Cached one-row pairwise basis ``values[plus] - values[minus]`` over ``n_tasks`` unnamed tasks.
+
+    This is the delta between two conditions by channel index, as used by
+    :class:`cerberus.loss.DifferentialCountLoss` (``cond_a_idx`` is ``minus``, ``cond_b_idx`` is
+    ``plus``) and the ``delta_*`` reductions of :class:`cerberus.interpret.AttributionTarget`.
+    """
+    for name, index in (("minus", minus), ("plus", plus)):
+        if not 0 <= index < n_tasks:
+            raise ValueError(f"{name}={index} is out of range for {n_tasks} tasks")
+    return ContrastBasis.pairwise(n_tasks, [(str(plus), str(minus))])

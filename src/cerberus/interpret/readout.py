@@ -1,13 +1,20 @@
 """What is attributed: the Readout component.
 
-- :class:`LogCountsReadout`, :func:`readout_weights`, :class:`WeightedReadout`
-  and :class:`ContrastReadout`: per-condition log counts and weighted or
-  contrast readouts of them.
+A readout is two choices: the quantity read per task
+(:class:`cerberus.quantity.Quantity`: log counts, a profile window or
+predicted counts, on the total or the accessibility branch) and how the tasks
+are combined (:class:`cerberus.contrast.ContrastBasis`).
+
+- :class:`LogCountsReadout` (the log-count
+  :class:`~cerberus.quantity.QuantityReadout`), :func:`readout_weights`,
+  :class:`WeightedReadout` and :class:`ContrastReadout`: per-condition values
+  and weighted or contrast readouts of them.
 - :class:`AttributionTarget`: one scalar per sequence from a named
-  ``reduction`` that fixes both the output quantity (log counts, a profile
-  bin or window, predicted counts) and the task combination (one channel, a
-  pairwise delta, one-vs-rest). Moved here from ``cerberus.attribution``,
-  which still re-exports it.
+  ``reduction`` that fixes both choices at once (one channel, a pairwise
+  delta, one-vs-rest). It computes them through the same
+  :class:`~cerberus.quantity.Quantity` and
+  :class:`~cerberus.contrast.ContrastBasis`. Moved here from
+  ``cerberus.attribution``, which still re-exports it.
 """
 
 from __future__ import annotations
@@ -17,15 +24,18 @@ from typing import Literal
 import numpy as np
 import torch
 
-from cerberus.contrast import ContrastBasis, standard_basis
-from cerberus.layers import one_vs_rest_contrast
+from cerberus.contrast import ContrastBasis, pair_basis, standard_basis
+from cerberus.quantity import Quantity, QuantityReadout
 
 ReadoutMode = Literal["absolute", "mean_ovr"]
 READOUT_MODES: tuple[ReadoutMode, ...] = ("absolute", "mean_ovr")
 
 
-class LogCountsReadout(torch.nn.Module):
+class LogCountsReadout(QuantityReadout):
     """Per-condition log counts ``(B, T)`` of a Cerberus model.
+
+    The ``"log_counts"`` case of :class:`~cerberus.quantity.QuantityReadout`;
+    use that class for the profile-window and predicted-count quantities.
 
     Args:
         model: A model returning :class:`~cerberus.output.ProfileCountOutput`.
@@ -41,20 +51,10 @@ class LogCountsReadout(torch.nn.Module):
         model: torch.nn.Module,
         branch: Literal["total", "accessibility"] = "total",
     ) -> None:
-        super().__init__()
         if branch not in ("total", "accessibility"):
             raise ValueError(f"branch must be 'total' or 'accessibility', got {branch!r}")
-        if branch == "accessibility" and not hasattr(model, "accessibility_log_counts"):
-            raise ValueError(
-                f"{type(model).__name__} has no accessibility branch; use branch='total'"
-            )
-        self.model = model
+        super().__init__(model, Quantity("log_counts", branch=branch))
         self.branch = branch
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        if self.branch == "accessibility":
-            return self.model.accessibility_log_counts(x)  # type: ignore[operator]
-        return self.model(x).log_counts
 
 
 def readout_weights(target: int, n_tasks: int, mode: ReadoutMode = "absolute") -> np.ndarray:
@@ -134,6 +134,14 @@ TARGET_REDUCTIONS = {
 
 _DELTA_REDUCTIONS = frozenset({"delta_log_counts", "delta_profile_window_sum"})
 
+# Single-channel reductions that read a window (or one bin) of a profile output.
+_WINDOW_REDUCTIONS = {
+    "profile_bin": "profile_window_sum",
+    "profile_window_sum": "profile_window_sum",
+    "pred_count_bin": "pred_count_window_sum",
+    "pred_count_window_sum": "pred_count_window_sum",
+}
+
 
 class AttributionTarget(torch.nn.Module):
     """Wrap Cerberus model output into a scalar target tensor.
@@ -141,6 +149,9 @@ class AttributionTarget(torch.nn.Module):
     The ``reduction`` argument names the strategy used to reduce the model's
     multi-channel / multi-bin output to a single scalar per batch element,
     which is what attribution methods (ISM, TISM, IG, DLS) differentiate.
+    Each reduction is one :class:`~cerberus.quantity.Quantity` read on one row
+    of a :class:`~cerberus.contrast.ContrastBasis`;
+    :data:`cerberus.components.TARGET_REDUCTION_READOUT` lists the pairs.
 
     ``channels`` is either a single ``int`` (for the five single-channel
     reductions) or a ``(cond_a_idx, cond_b_idx)`` pair (for the two delta
@@ -264,16 +275,6 @@ class AttributionTarget(torch.nn.Module):
             )
         return self.bin_index
 
-    def _predicted_counts_channel(
-        self, logits: torch.Tensor, log_counts: torch.Tensor, channel: int
-    ) -> torch.Tensor:
-        probs = torch.softmax(logits, dim=-1)
-        if log_counts.shape[1] == 1:
-            count_scale = torch.exp(log_counts[:, 0]).unsqueeze(-1)
-        else:
-            count_scale = torch.exp(log_counts[:, channel]).unsqueeze(-1)
-        return probs[:, channel, :] * count_scale
-
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         out = self.model(x)
         logits = out.logits
@@ -281,35 +282,22 @@ class AttributionTarget(torch.nn.Module):
 
         if self.reduction == "log_counts":
             channel = self._check_single_channel(log_counts.shape[1])
-            if log_counts.shape[1] == 1:
-                return log_counts[:, 0]
-            return log_counts[:, channel]
+            return Quantity("log_counts").predicted(out)[:, channel]
 
-        if self.reduction == "profile_bin":
+        if self.reduction in _WINDOW_REDUCTIONS:
             channel = self._check_single_channel(logits.shape[1])
-            bin_index = self._resolve_bin(logits.shape[-1])
-            return logits[:, channel, bin_index]
-
-        if self.reduction == "profile_window_sum":
-            channel = self._check_single_channel(logits.shape[1])
-            start, end = self._resolve_window(logits.shape[-1])
-            return logits[:, channel, start:end].sum(dim=-1)
-
-        if self.reduction == "pred_count_bin":
-            channel = self._check_single_channel(logits.shape[1])
-            pred_counts = self._predicted_counts_channel(logits, log_counts, channel)
-            bin_index = self._resolve_bin(pred_counts.shape[-1])
-            return pred_counts[:, bin_index]
-
-        if self.reduction == "pred_count_window_sum":
-            channel = self._check_single_channel(logits.shape[1])
-            pred_counts = self._predicted_counts_channel(logits, log_counts, channel)
-            start, end = self._resolve_window(pred_counts.shape[-1])
-            return pred_counts[:, start:end].sum(dim=-1)
+            length = logits.shape[-1]
+            if self.reduction.endswith("_bin"):
+                bin_index = self._resolve_bin(length)
+                window = (bin_index, bin_index + 1)
+            else:
+                window = self._resolve_window(length)
+            quantity = Quantity(_WINDOW_REDUCTIONS[self.reduction], window=window)
+            return quantity.predicted(out)[:, channel]
 
         if self.reduction == "delta_log_counts":
             a, b = self._check_delta_channels(log_counts.shape[-1])
-            return log_counts[:, b] - log_counts[:, a]
+            return pair_basis(log_counts.shape[-1], a, b).project(log_counts)[:, 0]
 
         if self.reduction == "one_vs_rest_log_counts":
             num_channels = log_counts.shape[-1]
@@ -318,12 +306,15 @@ class AttributionTarget(torch.nn.Module):
                     "one_vs_rest_log_counts requires at least two output channels"
                 )
             channel = self._check_single_channel(num_channels)
-            return one_vs_rest_contrast(log_counts)[:, channel]
+            basis = standard_basis("one_vs_rest", num_channels)
+            return basis.project(log_counts)[:, channel]
 
         if self.reduction == "delta_profile_window_sum":
             a, b = self._check_delta_channels(logits.shape[1])
             start, end = self._resolve_window(logits.shape[-1])
-            delta = logits[:, b, start:end] - logits[:, a, start:end]
-            return delta.sum(dim=-1)
+            # Contrast each bin, then sum the window: the order of the original
+            # ``(logits[:, b] - logits[:, a])[:, start:end].sum(-1)``.
+            basis = pair_basis(logits.shape[1], a, b)
+            return basis.project(logits[:, :, start:end], axis=1)[:, 0].sum(dim=-1)
 
         raise ValueError(f"Unsupported reduction: {self.reduction!r}")

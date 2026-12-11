@@ -19,18 +19,62 @@ metrics.
 
 ## What is attributed
 
+A readout is two choices: the quantity read for each task (a `Quantity`) and how the tasks are
+combined (a `ContrastBasis`, or one weight vector).
+
 | Object | Output | Use |
 |---|---|---|
-| `LogCountsReadout(model, branch)` | `(B, T)` per-condition log counts | `branch="accessibility"` explains a bias-factorized model without its Tn5 bias branch (`ChromBPNet.accessibility_log_counts`) |
+| `QuantityReadout(model, quantity)` | `(B, T)` per-condition values of any `Quantity` | log counts, a profile window or predicted counts, on the total or the accessibility branch |
+| `LogCountsReadout(model, branch)` | `(B, T)` per-condition log counts | the log-count `QuantityReadout`; `branch="accessibility"` explains a bias-factorized model without its Tn5 bias branch (`ChromBPNet.accessibility_log_counts`) |
 | `readout_weights(target, n_tasks, mode)` | `(T,)` weights | `"absolute"`: the target; `"mean_ovr"`: target minus the mean of the others |
 | `WeightedReadout(readout, weights)` | `(B,)` | the scalar handed to Captum and tangermeme |
 | `ContrastReadout(readout, basis)` | `(B, K)` | every row of a `ContrastBasis` at once |
 
 `cerberus.interpret.AttributionTarget` ([Scalar attribution targets](usage.md#scalar-attribution-targets))
-covers profile-bin and pairwise-delta targets on the combined output. It lives in
+names eight fixed combinations of a quantity and a task combination (profile-bin and
+pairwise-delta targets among them) on the combined output. It lives in
 `cerberus.interpret.readout` with the other readouts; `cerberus.attribution` still re-exports it.
-`LogCountsReadout` plus a weight vector covers any linear contrast of
-per-condition log counts, including on the accessibility branch.
+A `QuantityReadout` plus a weight vector covers any linear contrast of any quantity, including on
+the accessibility branch.
+
+### Quantities
+
+`cerberus.quantity.Quantity` (also `cerberus.Quantity`) says which per-task value is read. It is
+defined once for predictions and for observed tracks, so a loss term, a metric and a readout that
+say "log counts" use the same number.
+
+| Field | Options | Meaning |
+|---|---|---|
+| `output` | `"log_counts"` | the count head, `(B, T)` |
+| | `"profile_window_sum"` | profile logits summed over `window` output bins |
+| | `"pred_count_window_sum"` | `softmax(logits) * exp(log_counts)` summed over `window` |
+| `branch` | `"total"` | the model's output |
+| | `"accessibility"` | a bias-factorized model's accessibility branch, without the Tn5 bias branch (`ChromBPNet.accessibility_log_counts`, `ChromBPNet.accessibility_output`) |
+| `window` | `(start, end)` or `None` | output bins of the two window sums; `None` is every bin, one bin is `(i, i + 1)` |
+
+```python
+from cerberus import Quantity
+from cerberus.interpret import WeightedReadout
+
+quantity = Quantity("log_counts", branch="accessibility")
+readout = quantity.readout(model)                   # QuantityReadout: (B, 4, L) -> (B, T)
+values = quantity.predicted(model(x))               # (B, T) from a model output
+observed = quantity.observed(targets, pseudocount)  # log(sum_l targets + pseudocount), (B, T)
+quantity.to_dict()                                  # the run's score_config.readout.quantity
+
+footprint = Quantity("profile_window_sum", window=(450, 550))
+scalar = WeightedReadout(footprint.readout(model), basis.row("CD14_vs_CD16"))
+```
+
+A model trained without a bias branch has no `"accessibility"` branch: its total already is
+accessibility. Profile logits are defined only up to a constant per task, so
+`"profile_window_sum"` has no observed value (`quantity.has_observed` is false).
+
+The log-count contract itself is a set of functions on tensors in `cerberus.quantity`, called by
+the losses and metrics: `observed_counts`, `observed_log_counts`
+(`log(sum_l targets + pseudocount)`), `predicted_log_counts` (the count head in the same
+`log(count + pseudocount)` space), `total_log_counts` (one value per locus over all tasks) and
+`log_count_contrasts` (predicted and observed log counts on one `ContrastBasis`).
 
 ### Contrast bases
 
@@ -62,6 +106,10 @@ every_row = ContrastReadout(LogCountsReadout(model), basis)   # (B, K)
 pca = ContrastBasis.pca(cells, train_log_counts)   # fit on training loci only
 pca.save(run_dir / "contrast_basis.json")          # and keep it with the run
 ```
+
+`basis.project_log(values)` is `basis.project(log(values))` for positive values such as counts
+plus a pseudocount; a pairwise basis takes the log of the ratio. `cerberus.contrast.pair_basis(n_tasks,
+minus, plus)` is the cached one-row basis `values[plus] - values[minus]` by channel index.
 
 `K` need not equal `T`. A basis that reweights a loss along its rows should be orthonormal
 (`basis.is_orthonormal()`): the lineage basis of a sequential binary partition and a full PCA

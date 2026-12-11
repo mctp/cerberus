@@ -11,7 +11,7 @@ import pytest
 import torch
 
 from cerberus import ContrastBasis
-from cerberus.contrast import one_vs_rest_exact, standard_basis
+from cerberus.contrast import one_vs_rest_exact, pair_basis, standard_basis
 from cerberus.interpret import (
     ContrastReadout,
     ReadoutMode,
@@ -322,6 +322,57 @@ def test_contrast_readout_matches_weighted_readout_rows():
         torch.testing.assert_close(
             all_rows[:, k], WeightedReadout(readout, basis.row(name))(x)
         )
+
+
+def test_project_log_is_the_projection_of_the_logs():
+    values = np.abs(random_values(6, 7, seed=8)) + 0.5
+    for basis in (
+        ContrastBasis.absolute(CELLS),
+        ContrastBasis.one_vs_rest(CELLS),
+        ContrastBasis.lineage(CELLS, SPLITS),
+    ):
+        np.testing.assert_array_equal(
+            basis.project_log(values), basis.project(np.log(values))
+        )
+        tensor = torch.tensor(values, dtype=torch.float32)
+        torch.testing.assert_close(
+            basis.project_log(tensor),
+            basis.project(torch.log(tensor)),
+            rtol=0,
+            atol=0,
+        )
+
+
+def test_project_log_of_a_pairwise_basis_is_the_log_of_the_ratio():
+    basis = ContrastBasis.pairwise(CELLS, [("NK", "B"), ("CD14", "CD16")])
+    values = np.abs(random_values(6, 7, seed=9)) + 0.5
+    expected = np.log(values[:, [6, 1]] / values[:, [0, 2]])
+    np.testing.assert_array_equal(basis.project_log(values), expected)
+    np.testing.assert_allclose(basis.project_log(values), basis.project(np.log(values)))
+    tensor = torch.tensor(values.T.copy(), dtype=torch.float32, requires_grad=True)
+    out = basis.project_log(tensor, axis=0)
+    assert out.shape == (2, 6) and out.dtype == torch.float32
+    torch.testing.assert_close(
+        out, torch.log(tensor[[6, 1]] / tensor[[0, 2]]), rtol=0, atol=0
+    )
+    out.sum().backward()
+    assert tensor.grad is not None and tensor.grad[[3, 4, 5]].abs().sum() == 0
+    with pytest.raises(ValueError, match="basis has 7 tasks"):
+        basis.project_log(values[:, :5])
+
+
+def test_pair_basis_is_the_cached_delta_between_two_channels():
+    basis = pair_basis(5, 1, 3)
+    assert basis is pair_basis(5, 1, 3) and basis.kind == "pairwise"
+    np.testing.assert_array_equal(basis.weights, [[0.0, -1.0, 0.0, 1.0, 0.0]])
+    values = torch.tensor(random_values(4, 5, seed=10), dtype=torch.float32)
+    torch.testing.assert_close(
+        basis.project(values)[:, 0], values[:, 3] - values[:, 1], rtol=0, atol=0
+    )
+    with pytest.raises(ValueError, match="out of range"):
+        pair_basis(5, 1, 5)
+    with pytest.raises(ValueError, match="two different tasks"):
+        pair_basis(5, 2, 2)
 
 
 # --------------------------------------------------------------------------- persistence

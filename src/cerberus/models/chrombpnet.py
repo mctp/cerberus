@@ -359,6 +359,20 @@ class ChromBPNet(nn.Module):
         """
         return self._accessibility_log_counts(self.accessibility_model(x).log_counts)
 
+    def accessibility_output(self, x: torch.Tensor) -> ProfileCountOutput:
+        """Accessibility-branch profile logits and log counts, without the bias branch.
+
+        ``logits`` are the accessibility model's profile logits ``(B, C, L)`` and
+        ``log_counts`` equal :meth:`accessibility_log_counts`, so a
+        :class:`cerberus.quantity.Quantity` with ``branch="accessibility"`` can read
+        the profile outputs as well as the log counts.
+        """
+        output = self.accessibility_model(x)
+        return ProfileCountOutput(
+            logits=output.logits,
+            log_counts=self._accessibility_log_counts(output.log_counts),
+        )
+
     def forward(self, x) -> ProfileCountOutput:
         """
         Forward pass.

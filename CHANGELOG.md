@@ -13,7 +13,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for historical reconstruction; no checkpoint migration or compatibility
   adapter is introduced.
 
+### Added
+- **`cerberus.quantity`: which per-task value is read, defined once.**
+  `Quantity(output, branch, window)` (also `cerberus.Quantity`) names the
+  value read for each task: `output` is `log_counts`, `profile_window_sum`
+  or `pred_count_window_sum`; `branch` is `total` or `accessibility`.
+  `predicted(model_output)` and `observed(targets, pseudocount)` give the
+  matching `(B, T)` values, `readout(model)` returns a `QuantityReadout`
+  module for attribution, and `to_dict()` is the run's
+  `score_config.readout.quantity` record. The log-count contract is a set
+  of tensor functions: `observed_counts`, `observed_log_counts`,
+  `predicted_log_counts`, `total_log_counts` and `log_count_contrasts`.
+  `cerberus.components` takes the quantity options from this module.
+- `ContrastBasis.project_log` (`project(log(values))`, the log of the ratio
+  for a pairwise basis) and `cerberus.contrast.pair_basis` (cached one-row
+  delta between two channels).
+- `ChromBPNet.accessibility_output`: the accessibility branch's profile
+  logits and log counts as one `ProfileCountOutput`, so every quantity can
+  be read without the Tn5 bias branch.
+
 ### Changed
+- `cerberus.interpret.LogCountsReadout` is now the log-count
+  `QuantityReadout`, and `AttributionTarget` computes its eight reductions
+  through `Quantity` and `ContrastBasis`. Outputs and gradients are
+  unchanged bit for bit (pinned by tests against the previous formulas).
 - `cerberus.one_vs_rest_contrast` and `cerberus.interpret.readout_weights`
   now call `ContrastBasis.one_vs_rest` / `ContrastBasis.absolute`. Their
   outputs are unchanged bit for bit (pinned by tests against the previous

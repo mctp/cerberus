@@ -1031,6 +1031,7 @@ Bias-factorized ATAC model composed of two `BPNet` sub-networks following the ch
     - `"profile_only"`: bias contributes only to profile logits; the final log-counts come entirely from the accessibility branch. Matches bpAI-TAC's treatment of Tn5 bias as a local profile-shape effect rather than a count signal. `bias_logcount_offset` becomes a no-op in this mode; the trainer logs a warning and skips offset estimation if `--adjust-bias-logcounts` is also set.
 - **`bias_logcount_offset`**: non-trainable scalar buffer added to the bias branch's log-count predictions before `logaddexp` combination (only when `bias_count_mode="profile_and_counts"`). Mirrors the chrombpnet-pytorch bias-count calibration step. Update in place via `model.bias_logcount_offset.fill_(value)`.
 - **`accessibility_log_counts(x)`**: the accessibility branch's per-task log counts alone (after the `accessibility_count_mode` conversion), so attributions can exclude the Tn5 bias branch (see [`LogCountsReadout`](interpret.md#what-is-attributed)).
+- **`accessibility_output(x)`**: the accessibility branch's profile logits together with those log counts, as one `ProfileCountOutput`; this is what a [`Quantity`](interpret.md#quantities) with `branch="accessibility"` reads for the profile outputs.
 
 ### Other accessibility architectures
 

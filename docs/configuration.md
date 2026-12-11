@@ -83,6 +83,8 @@ The two score-time components are read from a `score_config` block:
 }
 ```
 
+The `quantity` block is what `cerberus.Quantity.to_dict()` writes (see
+[Quantities](interpret.md#quantities)) and the basis `kind` is a `cerberus.ContrastBasis` kind.
 Changing both readout parts is reported as `confounded: readout.quantity + readout.basis`. The quantity
 and the Tn5 bias are linked: `branch: accessibility` exists only on a model with a bias branch, and a
 model trained without one predicts accessibility as its total. Comparing a bias-factorized model with a

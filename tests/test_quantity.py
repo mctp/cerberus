@@ -1,0 +1,451 @@
+"""Tests for cerberus.quantity and the readouts that now call it."""
+
+from __future__ import annotations
+
+import pytest
+import torch
+
+from cerberus import Quantity, QuantityReadout
+from cerberus.components import COMPONENTS, TARGET_REDUCTION_READOUT
+from cerberus.contrast import ContrastBasis, pair_basis, standard_basis
+from cerberus.interpret import (
+    TARGET_REDUCTIONS,
+    AttributionTarget,
+    ContrastReadout,
+    LogCountsReadout,
+    WeightedReadout,
+)
+from cerberus.models.chrombpnet import MultitaskChromBPNet
+from cerberus.output import ProfileCountOutput
+from cerberus.pseudocount import _log_count_plus_pseudocount
+from cerberus.quantity import (
+    BRANCHES,
+    OUTPUTS,
+    log_count_contrasts,
+    observed_counts,
+    observed_log_counts,
+    predicted_log_counts,
+    total_log_counts,
+)
+
+B, T, L = 5, 4, 37
+INPUT_LEN = 2114
+
+
+def model_output(seed: int = 0, shared_count: bool = False) -> ProfileCountOutput:
+    generator = torch.Generator().manual_seed(seed)
+    logits = torch.randn(B, T, L, generator=generator) * 2
+    log_counts = torch.randn(B, 1 if shared_count else T, generator=generator) + 4
+    return ProfileCountOutput(logits=logits, log_counts=log_counts)
+
+
+def observed_tracks(seed: int = 1) -> torch.Tensor:
+    generator = torch.Generator().manual_seed(seed)
+    return torch.poisson(
+        torch.rand(B, T, L, generator=generator) * 6, generator=generator
+    )
+
+
+class FixedOutputModel(torch.nn.Module):
+    """Ignores the input and returns one stored output, like the attribution test models."""
+
+    def __init__(self, output: ProfileCountOutput) -> None:
+        super().__init__()
+        self.output = output
+
+    def forward(self, x: torch.Tensor) -> ProfileCountOutput:
+        return self.output
+
+
+# --------------------------------------------------------------------------- log-count contract
+
+
+@pytest.mark.parametrize("pseudocount", [0.5, 1.0, 37.0])
+def test_observed_log_counts_is_the_formula_written_in_losses_and_metrics(
+    pseudocount: float,
+):
+    targets = observed_tracks()
+    torch.testing.assert_close(
+        observed_log_counts(targets, pseudocount),
+        torch.log(targets.sum(dim=2) + pseudocount),
+        rtol=0,
+        atol=0,
+    )
+    torch.testing.assert_close(
+        observed_log_counts(targets, pseudocount, per_task=False),
+        torch.log(targets.sum(dim=(1, 2)) + pseudocount),
+        rtol=0,
+        atol=0,
+    )
+    assert observed_counts(targets).shape == (B, T)
+    assert observed_counts(targets, per_task=False).shape == (B,)
+
+
+def test_observed_counts_rejects_tracks_without_a_length_axis():
+    with pytest.raises(ValueError, match=r"\(B, T, L\)"):
+        observed_counts(torch.ones(B, T))
+
+
+def test_predicted_log_counts_adds_the_pseudocount_only_when_it_is_missing():
+    log_counts = model_output().log_counts.double()
+    included = predicted_log_counts(log_counts, 3.0, includes_pseudocount=True)
+    assert included.dtype == torch.float32
+    torch.testing.assert_close(included, log_counts.float(), rtol=0, atol=0)
+    added = predicted_log_counts(log_counts, 3.0, includes_pseudocount=False)
+    torch.testing.assert_close(
+        added, _log_count_plus_pseudocount(log_counts, 3.0), rtol=0, atol=0
+    )
+    torch.testing.assert_close(added, torch.log(torch.exp(log_counts.float()) + 3.0))
+
+
+def test_total_log_counts_removes_each_task_pseudocount_before_summing():
+    counts = torch.tensor([[3.0, 5.0, 0.0], [10.0, 0.0, 1.0]])
+    pseudocount = 2.0
+    with_pseudocount = torch.log(counts + pseudocount)
+    torch.testing.assert_close(
+        total_log_counts(with_pseudocount, pseudocount, includes_pseudocount=True),
+        torch.log(counts.sum(1) + pseudocount),
+    )
+    plain = torch.log(counts + 1e-3)
+    torch.testing.assert_close(
+        total_log_counts(plain, pseudocount, includes_pseudocount=False),
+        torch.logsumexp(plain, dim=1),
+        rtol=0,
+        atol=0,
+    )
+
+
+def test_one_vs_rest_log_count_contrasts_equal_the_previous_loss_and_metric_arithmetic():
+    log_counts, targets, pseudocount = model_output().log_counts, observed_tracks(), 1.5
+    basis = standard_basis("one_vs_rest", T)
+
+    def legacy_ovr(values: torch.Tensor) -> torch.Tensor:
+        return values - (values.sum(dim=-1, keepdim=True) - values) / (
+            values.shape[-1] - 1
+        )
+
+    predicted, observed = log_count_contrasts(
+        log_counts, targets, basis, pseudocount=pseudocount, includes_pseudocount=True
+    )
+    torch.testing.assert_close(
+        predicted, legacy_ovr(log_counts.float()), rtol=0, atol=0
+    )
+    torch.testing.assert_close(
+        observed,
+        legacy_ovr(torch.log(targets.sum(dim=-1) + pseudocount)),
+        rtol=0,
+        atol=0,
+    )
+    predicted, _ = log_count_contrasts(
+        log_counts, targets, basis, pseudocount=pseudocount, includes_pseudocount=False
+    )
+    torch.testing.assert_close(
+        predicted,
+        legacy_ovr(_log_count_plus_pseudocount(log_counts, pseudocount)),
+        rtol=0,
+        atol=0,
+    )
+
+
+@pytest.mark.parametrize(("a", "b"), [(0, 1), (3, 1), (2, 0)])
+def test_pair_log_count_contrasts_equal_the_previous_delta_arithmetic(a: int, b: int):
+    log_counts, targets, pseudocount = model_output().log_counts, observed_tracks(), 7.0
+    predicted, observed = log_count_contrasts(
+        log_counts,
+        targets,
+        pair_basis(T, a, b),
+        pseudocount=pseudocount,
+        includes_pseudocount=False,
+    )
+    counts = targets.sum(dim=-1)
+    legacy_observed = torch.log(
+        (counts[:, b] + pseudocount) / (counts[:, a] + pseudocount)
+    )
+    legacy_predicted = _log_count_plus_pseudocount(
+        log_counts[:, b], pseudocount
+    ) - _log_count_plus_pseudocount(log_counts[:, a], pseudocount)
+    assert predicted.shape == observed.shape == (B, 1)
+    torch.testing.assert_close(observed[:, 0], legacy_observed, rtol=0, atol=0)
+    torch.testing.assert_close(predicted[:, 0], legacy_predicted, rtol=0, atol=0)
+
+
+# --------------------------------------------------------------------------- Quantity
+
+
+def test_quantity_options_are_the_ones_in_the_component_schema():
+    readout = next(c for c in COMPONENTS if c.name == "readout")
+    fields = dict(next(p for p in readout.parts if p.name == "quantity").fields)
+    assert fields == {"output": OUTPUTS, "branch": BRANCHES}
+
+
+def test_quantity_validates_its_arguments():
+    with pytest.raises(ValueError, match="Unknown output"):
+        Quantity("counts")
+    with pytest.raises(ValueError, match="Unknown branch"):
+        Quantity("log_counts", branch="bias")
+    with pytest.raises(ValueError, match="not log_counts"):
+        Quantity("log_counts", window=(0, 4))
+    with pytest.raises(ValueError, match="0 <= start < end"):
+        Quantity("profile_window_sum", window=(4, 4))
+
+
+def test_quantity_round_trips_through_the_run_record():
+    for quantity in (
+        Quantity(),
+        Quantity("log_counts", branch="accessibility"),
+        Quantity("pred_count_window_sum", window=(3, 9)),
+    ):
+        assert Quantity.from_dict(quantity.to_dict()) == quantity
+    assert Quantity("profile_window_sum", window=(3, 9)).to_dict() == {
+        "output": "profile_window_sum",
+        "branch": "total",
+        "window": [3, 9],
+    }
+
+
+def test_predicted_reads_one_value_per_task():
+    output = model_output()
+    torch.testing.assert_close(
+        Quantity("log_counts").predicted(output), output.log_counts, rtol=0, atol=0
+    )
+    torch.testing.assert_close(
+        Quantity("profile_window_sum", window=(4, 20)).predicted(output),
+        output.logits[:, :, 4:20].sum(-1),
+        rtol=0,
+        atol=0,
+    )
+    counts = torch.softmax(output.logits, -1) * torch.exp(output.log_counts)[:, :, None]
+    torch.testing.assert_close(
+        Quantity("pred_count_window_sum").predicted(output), counts.sum(-1)
+    )
+    # The whole-window predicted count of a task is exp(log_counts).
+    torch.testing.assert_close(
+        Quantity("pred_count_window_sum").predicted(output),
+        torch.exp(output.log_counts),
+        rtol=1e-5,
+        atol=0,
+    )
+    with pytest.raises(ValueError, match="Invalid window"):
+        Quantity("profile_window_sum", window=(4, L + 1)).predicted(output)
+
+
+def test_observed_matches_the_predicted_quantity():
+    targets = observed_tracks()
+    torch.testing.assert_close(
+        Quantity("log_counts").observed(targets, 2.0),
+        torch.log(targets.sum(-1) + 2.0),
+        rtol=0,
+        atol=0,
+    )
+    torch.testing.assert_close(
+        Quantity("pred_count_window_sum", window=(4, 20)).observed(targets),
+        targets[:, :, 4:20].sum(-1),
+        rtol=0,
+        atol=0,
+    )
+    profile = Quantity("profile_window_sum")
+    assert not profile.has_observed and Quantity("log_counts").has_observed
+    with pytest.raises(ValueError, match="no observed value"):
+        profile.observed(targets)
+
+
+# --------------------------------------------------------------------------- readouts
+
+
+def bias_factorized_model() -> MultitaskChromBPNet:
+    torch.manual_seed(0)
+    return MultitaskChromBPNet(
+        input_len=INPUT_LEN,
+        output_len=1000,
+        output_channels=["a", "b", "c"],
+        accessibility_cls="cerberus.models.pomeranian.Pomeranian",
+        accessibility_args={"filters": 8},
+        bias_args={"filters": 4, "n_dilated_layers": 1},
+    ).eval()
+
+
+def test_quantity_readout_reads_the_total_and_the_accessibility_branch():
+    model = bias_factorized_model()
+    x = torch.randn(2, 4, INPUT_LEN)
+    with torch.no_grad():
+        total, accessibility = model(x), model.accessibility_output(x)
+        torch.testing.assert_close(
+            accessibility.log_counts, model.accessibility_log_counts(x), rtol=0, atol=0
+        )
+        torch.testing.assert_close(
+            accessibility.logits, model.accessibility_model(x).logits, rtol=0, atol=0
+        )
+        for output in OUTPUTS:
+            torch.testing.assert_close(
+                Quantity(output).readout(model)(x),
+                Quantity(output).predicted(total),
+                rtol=0,
+                atol=0,
+            )
+            quantity = Quantity(output, branch="accessibility")
+            torch.testing.assert_close(
+                QuantityReadout(model, quantity)(x),
+                quantity.predicted(accessibility),
+                rtol=0,
+                atol=0,
+            )
+    assert not torch.equal(total.logits, accessibility.logits)
+
+
+def test_quantity_readout_needs_a_model_with_an_accessibility_branch():
+    model = bias_factorized_model()
+    for output in OUTPUTS:
+        with pytest.raises(ValueError, match="no accessibility branch"):
+            QuantityReadout(
+                model.accessibility_model, Quantity(output, branch="accessibility")
+            )
+
+
+def test_log_counts_readout_is_the_log_count_quantity_readout():
+    model = bias_factorized_model()
+    x = torch.randn(2, 4, INPUT_LEN)
+    for branch in BRANCHES:
+        readout = LogCountsReadout(model, branch)  # type: ignore[arg-type]
+        assert isinstance(readout, QuantityReadout)
+        assert readout.branch == branch and readout.quantity == Quantity(
+            "log_counts", branch
+        )
+        with torch.no_grad():
+            expected = (
+                model(x).log_counts
+                if branch == "total"
+                else model.accessibility_log_counts(x)
+            )
+            torch.testing.assert_close(readout(x), expected, rtol=0, atol=0)
+    with pytest.raises(ValueError, match="branch must be"):
+        LogCountsReadout(model, "bias")  # type: ignore[arg-type]
+
+
+def legacy_attribution_target(
+    output: ProfileCountOutput,
+    reduction: str,
+    channels: int | tuple[int, int],
+    bin_index: int,
+    start: int,
+    end: int,
+) -> torch.Tensor:
+    """AttributionTarget.forward as it was before cerberus.quantity."""
+    logits, log_counts = output.logits, output.log_counts
+
+    def predicted_counts(channel: int) -> torch.Tensor:
+        probs = torch.softmax(logits, dim=-1)
+        column = 0 if log_counts.shape[1] == 1 else channel
+        return probs[:, channel, :] * torch.exp(log_counts[:, column]).unsqueeze(-1)
+
+    if isinstance(channels, tuple):
+        a, b = channels
+        if reduction == "delta_log_counts":
+            return log_counts[:, b] - log_counts[:, a]
+        return (logits[:, b, start:end] - logits[:, a, start:end]).sum(dim=-1)
+    if reduction == "log_counts":
+        return log_counts[:, 0] if log_counts.shape[1] == 1 else log_counts[:, channels]
+    if reduction == "profile_bin":
+        return logits[:, channels, bin_index]
+    if reduction == "profile_window_sum":
+        return logits[:, channels, start:end].sum(dim=-1)
+    if reduction == "pred_count_bin":
+        return predicted_counts(channels)[:, bin_index]
+    if reduction == "pred_count_window_sum":
+        return predicted_counts(channels)[:, start:end].sum(dim=-1)
+    assert reduction == "one_vs_rest_log_counts"
+    target = log_counts[:, channels]
+    return target - (log_counts.sum(dim=-1) - target) / (log_counts.shape[-1] - 1)
+
+
+def reduction_channels(reduction: str) -> list[int | tuple[int, int]]:
+    return [(0, 2), (3, 1)] if reduction.startswith("delta_") else [0, 2, 3]
+
+
+@pytest.mark.parametrize("reduction", sorted(TARGET_REDUCTIONS))
+def test_attribution_target_values_are_unchanged(reduction: str):
+    bin_index, start, end = 11, 5, 29
+    for seed in range(3):
+        output = model_output(seed)
+        for channels in reduction_channels(reduction):
+            target = AttributionTarget(
+                FixedOutputModel(output),
+                reduction,
+                channels,
+                bin_index=bin_index,
+                window_start=start,
+                window_end=end,
+            )
+            torch.testing.assert_close(
+                target(torch.zeros(B, 4, 8)),
+                legacy_attribution_target(
+                    output, reduction, channels, bin_index, start, end
+                ),
+                rtol=0,
+                atol=0,
+            )
+
+
+@pytest.mark.parametrize(
+    "reduction", ["log_counts", "pred_count_bin", "pred_count_window_sum"]
+)
+def test_attribution_target_values_are_unchanged_with_one_shared_count(reduction: str):
+    output = model_output(shared_count=True)
+    channels = [0] if reduction == "log_counts" else [0, 3]
+    for channel in channels:
+        target = AttributionTarget(
+            FixedOutputModel(output),
+            reduction,
+            channel,
+            bin_index=7,
+            window_start=2,
+            window_end=30,
+        )
+        torch.testing.assert_close(
+            target(torch.zeros(B, 4, 8)),
+            legacy_attribution_target(output, reduction, channel, 7, 2, 30),
+            rtol=0,
+            atol=0,
+        )
+
+
+@pytest.mark.parametrize("reduction", sorted(TARGET_REDUCTIONS))
+def test_every_attribution_target_is_a_quantity_read_on_a_basis_row(reduction: str):
+    """The composed readout that replaces a named reduction gives the same scalar."""
+    output_name, kind = TARGET_REDUCTION_READOUT[reduction]
+    bin_index, start, end = 11, 5, 29
+    window = None
+    if output_name != "log_counts":
+        window = (
+            (bin_index, bin_index + 1) if reduction.endswith("_bin") else (start, end)
+        )
+    quantity = Quantity(output_name, window=window)
+    model = FixedOutputModel(model_output())
+    x = torch.zeros(B, 4, 8)
+    for channels in reduction_channels(reduction):
+        if isinstance(channels, tuple):
+            weights = pair_basis(T, *channels).weights[0]
+        else:
+            weights = standard_basis(kind, T).weights[channels]
+        composed = WeightedReadout(quantity.readout(model), weights)
+        target = AttributionTarget(
+            model,
+            reduction,
+            channels,
+            bin_index=bin_index,
+            window_start=start,
+            window_end=end,
+        )
+        torch.testing.assert_close(composed(x), target(x), rtol=1e-5, atol=1e-5)
+
+
+def test_contrast_readout_composes_with_any_quantity():
+    model = FixedOutputModel(model_output())
+    basis = ContrastBasis.one_vs_rest(T)
+    quantity = Quantity("profile_window_sum", window=(5, 29))
+    every_row = ContrastReadout(quantity.readout(model), basis)(torch.zeros(B, 4, 8))
+    torch.testing.assert_close(
+        every_row,
+        basis.project(model.output.logits[:, :, 5:29].sum(-1)),
+        rtol=0,
+        atol=0,
+    )

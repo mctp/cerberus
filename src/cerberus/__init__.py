@@ -85,6 +85,7 @@ from .pseudocount import (
     resolve_noise_floor_pseudocount,
     resolve_read_coverage_pseudocount,
 )
+from .quantity import Quantity, QuantityReadout
 from .signal import register_extractor
 from .train import (
     compute_counts_loss_weight,
@@ -120,6 +121,9 @@ __all__ = [
     "OneVsRestLogCountsMetrics",
     # Contrast bases (cerberus.contrast)
     "ContrastBasis",
+    # Quantities (cerberus.quantity)
+    "Quantity",
+    "QuantityReadout",
     # Experiment components (helpers in cerberus.components)
     "Component",
     "COMPONENTS",

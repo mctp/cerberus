@@ -48,6 +48,9 @@ configuration used for runs trained outside :func:`cerberus.train.train_single` 
         "attribution": {"method": "expected_ig"},
     }
 
+The ``quantity`` block is what :meth:`cerberus.quantity.Quantity.to_dict` writes, and the basis
+``kind`` is a :class:`cerberus.contrast.ContrastBasis` kind.
+
 The quantity and the Tn5 bias are linked: ``branch="accessibility"`` exists only on a model with a
 bias branch, and a model trained without one predicts accessibility as its total. Comparing a
 bias-factorized model with a no-bias model on ``branch="total"`` therefore compares two different
@@ -70,6 +73,8 @@ from fnmatch import fnmatchcase
 from typing import Any
 
 from cerberus.contrast import KINDS as BASIS_KINDS
+from cerberus.quantity import BRANCHES as QUANTITY_BRANCHES
+from cerberus.quantity import OUTPUTS as QUANTITY_OUTPUTS
 
 RUN_CONFIG_SCHEMA = "cerberus.run_config/0"
 
@@ -145,13 +150,7 @@ COMPONENTS: tuple[Component, ...] = (
             Part(
                 "quantity",
                 "Output quantity",
-                (
-                    (
-                        "output",
-                        ("log_counts", "profile_window_sum", "pred_count_window_sum"),
-                    ),
-                    ("branch", ("total", "accessibility")),
-                ),
+                (("output", QUANTITY_OUTPUTS), ("branch", QUANTITY_BRANCHES)),
             ),
             Part("basis", "Contrast basis", (("kind", BASIS_KINDS),)),
         ),
