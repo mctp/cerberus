@@ -42,7 +42,8 @@ new_cerberus = cerberus_config.model_copy(
 ## Experiment components
 
 `cerberus.components` assigns every configuration key to one of nine experiment components, so two runs
-can be compared component by component.
+can be compared component by component. The readout is two independent choices and is compared as two
+units, `readout.quantity` and `readout.basis`.
 
 | Component | Options |
 |---|---|
@@ -52,7 +53,8 @@ can be compared component by component.
 | `objective` | profile + count, plus any combination of terms (softmax KL, cosine, PCA or lineage weighting) |
 | `recipe` | optimizer, schedule, Base/Fine stages, checkpoint selection rule, augmentation |
 | `pretraining` | scratch, initialized from a checkpoint |
-| `readout` | absolute, one-vs-rest, pairwise, lineage, PCA (chosen at score time) |
+| `readout.quantity` | which per-task output is read. `output`: log counts, profile window sum, predicted count window sum; `branch`: total, or accessibility (Tn5 bias branch left out). Score time |
+| `readout.basis` | how the tasks are combined, a [`ContrastBasis`](interpret.md) kind: absolute, one-vs-rest, pairwise, lineage, PCA, custom rows. Score time |
 | `attribution` | saliency, Integrated Gradients, Expected IG, ISM, occlusion, DeepLIFT-SHAP (score time) |
 | `seed` | random seed |
 
@@ -66,7 +68,28 @@ assert unmapped(config_a) == []        # every key has a component
 describe(config_a)["objective"]        # {'model_config.loss_args.alpha': 14.57, ...}
 label(diff(config_a, config_b))        # 'single component: architecture'
                                        # 'confounded: architecture + recipe'
+                                       # 'single component: readout.basis'
 ```
+
+The two score-time components are read from a `score_config` block:
+
+```json
+"score_config": {
+  "readout": {
+    "quantity": {"output": "log_counts", "branch": "accessibility"},
+    "basis": {"kind": "one_vs_rest", "row": "B_cell_vs_rest"}
+  },
+  "attribution": {"method": "expected_ig"}
+}
+```
+
+Changing both readout parts is reported as `confounded: readout.quantity + readout.basis`. The quantity
+and the Tn5 bias are linked: `branch: accessibility` exists only on a model with a bias branch, and a
+model trained without one predicts accessibility as its total. Comparing a bias-factorized model with a
+no-bias model on `branch: total` therefore compares two different quantities although the readout keys
+are equal. `TARGET_REDUCTION_READOUT` writes each `AttributionTarget` reduction name as a
+(quantity output, basis kind) pair, e.g. `delta_profile_window_sum` is `profile_window_sum` on a
+`pairwise` basis.
 
 Configurations are plain nested dicts: a saved `*_config.json` / `hparams.yaml`, or a normalized run
 configuration (`"schema": "cerberus.run_config/0"`) for runs trained outside `train_single`. A key no rule

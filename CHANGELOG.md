@@ -53,7 +53,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   groups a configuration by component, and `diff()` plus `label()` report
   whether two runs differ in one component or are confounded. A key that
   fixes several components at once (`model_cls`) is never reported as a
-  single-component change.
+  single-component change. The readout is two independent choices
+  (`Part`), compared as `readout.quantity` (output: log counts, profile
+  window sum or predicted count window sum; branch: total or
+  accessibility) and `readout.basis` (a `ContrastBasis` kind); both and
+  the attribution method are read from a `score_config` block, and
+  `TARGET_REDUCTION_READOUT` writes every `AttributionTarget` reduction as
+  a (quantity, basis) pair.
 - **Interpretation layer (`cerberus.interpret`)**: estimators are called from
   Captum and tangermeme; the protocol around them is defined here (see
   `docs/interpret.md`).

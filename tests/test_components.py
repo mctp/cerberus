@@ -8,7 +8,8 @@ from typing import Any
 
 import pytest
 
-from cerberus import COMPONENTS, Component
+from cerberus import COMPONENTS, Component, Part
+from cerberus.attribution import TARGET_REDUCTIONS
 from cerberus.components import (
     CATEGORIES,
     NAMES,
@@ -16,6 +17,8 @@ from cerberus.components import (
     RECORD,
     RULES,
     RUN_CONFIG_SCHEMA,
+    TARGET_REDUCTION_READOUT,
+    UNITS,
     categories_of,
     describe,
     diff,
@@ -23,6 +26,7 @@ from cerberus.components import (
     label,
     unmapped,
 )
+from cerberus.contrast import KINDS as CONTRAST_KINDS
 
 
 def library_config() -> dict:
@@ -76,6 +80,13 @@ def run_config() -> dict:
             "pretraining": {"init": "scratch"},
         },
         "train_config": {"optimizer": {"name": "adam"}, "selection": {"metric": "val_loss"}},
+        "score_config": {
+            "readout": {
+                "quantity": {"output": "log_counts", "branch": "accessibility"},
+                "basis": {"kind": "one_vs_rest", "row": "B_cell_vs_rest"},
+            },
+            "attribution": {"method": "expected_ig", "n_steps": 5},
+        },
         "provenance": {"model_config": "runner.py:52"},
     }
 
@@ -94,9 +105,45 @@ def test_component_list_matches_the_design_table():
     )
     assert all(isinstance(c, Component) for c in COMPONENTS)
     assert {c.name for c in COMPONENTS if c.stage == "score"} == {"readout", "attribution"}
-    assert set(CATEGORIES) == set(NAMES) | {PROTOCOL, RECORD}
+    assert UNITS == (
+        "architecture",
+        "task_structure",
+        "tn5_bias",
+        "objective",
+        "recipe",
+        "pretraining",
+        "readout.quantity",
+        "readout.basis",
+        "attribution",
+        "seed",
+    )
+    assert set(CATEGORIES) == set(UNITS) | {PROTOCOL, RECORD}
     for _, categories in RULES:
         assert categories and set(categories) <= set(CATEGORIES)
+
+
+def test_readout_is_a_quantity_and_a_basis():
+    readout = next(c for c in COMPONENTS if c.name == "readout")
+    assert readout.options == ()
+    assert all(isinstance(part, Part) for part in readout.parts)
+    assert readout.units == ("readout.quantity", "readout.basis")
+    quantity, basis = (dict(part.fields) for part in readout.parts)
+    assert quantity == {
+        "output": ("log_counts", "profile_window_sum", "pred_count_window_sum"),
+        "branch": ("total", "accessibility"),
+    }
+    assert basis == {"kind": CONTRAST_KINDS}
+    # Every other component is compared as one unit.
+    assert all(c.units == (c.name,) for c in COMPONENTS if c.name != "readout")
+
+
+def test_every_attribution_target_reduction_is_a_quantity_and_a_basis():
+    readout = next(c for c in COMPONENTS if c.name == "readout")
+    quantity, basis = (dict(part.fields) for part in readout.parts)
+    assert set(TARGET_REDUCTION_READOUT) == TARGET_REDUCTIONS
+    for output, kind in TARGET_REDUCTION_READOUT.values():
+        assert output in quantity["output"]
+        assert kind in basis["kind"]
 
 
 def test_flatten_keeps_lists_and_empty_mappings_as_leaves():
@@ -123,6 +170,12 @@ def test_flatten_keeps_lists_and_empty_mappings_as_leaves():
         ("data_config.augmentation.max_jitter", ("recipe",)),
         ("provenance.model_config", (RECORD,)),
         ("train_config.selection.metric", ("recipe",)),
+        ("score_config.readout.quantity.output", ("readout.quantity",)),
+        ("score_config.readout.quantity.branch", ("readout.quantity",)),
+        ("score_config.readout.basis.kind", ("readout.basis",)),
+        ("score_config.readout.basis.row", ("readout.basis",)),
+        ("score_config.attribution.method", ("attribution",)),
+        ("score_config.loci", None),
         ("something_else.key", None),
     ],
 )
@@ -175,6 +228,10 @@ def _changed(config: dict, path: str, value: Any) -> dict:
         ("model_config.pretraining.init", "checkpoint", "single component: pretraining"),
         ("seed", 43, "single component: seed"),
         ("model_config.trunk.args.random_state", 7, "single component: seed"),
+        ("score_config.readout.quantity.branch", "total", "single component: readout.quantity"),
+        ("score_config.readout.quantity.output", "profile_window_sum", "single component: readout.quantity"),
+        ("score_config.readout.basis.kind", "pairwise", "single component: readout.basis"),
+        ("score_config.attribution.method", "ism", "single component: attribution"),
         ("data_config.panel", "tang", "protocol differs; no component differs"),
         ("provenance.model_config", "elsewhere.py:1", "identical"),
     ],
@@ -191,6 +248,18 @@ def test_several_changes_are_confounded_and_in_component_order():
     assert list(changes) == ["architecture", "recipe"]
     assert changes["recipe"] == [("train_config.optimizer.name", "adam", "muon")]
     assert label(changes) == "confounded: architecture + recipe"
+
+
+def test_changing_both_readout_parts_is_confounded():
+    a = run_config()
+    b = _changed(
+        _changed(a, "score_config.readout.quantity.branch", "total"),
+        "score_config.readout.basis.kind",
+        "absolute",
+    )
+    changes = diff(a, b)
+    assert list(changes) == ["readout.quantity", "readout.basis"]
+    assert label(changes) == "confounded: readout.quantity + readout.basis"
 
 
 def test_a_key_on_one_side_only_counts_as_changed():

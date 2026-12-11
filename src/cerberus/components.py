@@ -5,6 +5,9 @@ single-component comparison; runs that differ in more are confounded. This modul
 component list, the table that maps every configuration key to its component, and the helpers that
 use the table to describe one run and to compare two.
 
+The readout is two independent choices, so it is compared as two units, ``readout.quantity`` and
+``readout.basis``: which per-task output is read, and how the tasks are combined.
+
 =================  ==========================================================================
 Component          Options
 =================  ==========================================================================
@@ -17,7 +20,9 @@ objective          profile + count, plus any combination of terms (softmax KL, c
                    lineage weighting, ...)
 recipe             optimizer, schedule, Base/Fine stages, checkpoint selection rule, augmentation
 pretraining        scratch, initialized from a checkpoint
-readout            absolute, one-vs-rest, pairwise, lineage, PCA (score time)
+readout.quantity   output: log counts, profile window sum, predicted count window sum;
+                   branch: total, accessibility (Tn5 bias branch left out) (score time)
+readout.basis      absolute, one-vs-rest, pairwise, lineage, PCA, custom rows (score time)
 attribution        saliency, Integrated Gradients, Expected IG, ISM, occlusion, DeepLIFT-SHAP
                    (score time)
 seed               random seed
@@ -32,7 +37,21 @@ Two further categories are not components:
 Keys are dotted paths into the configuration (``model_config.loss_args.alpha``). The table covers
 both the library's own configuration (``hparams.yaml``, ``*_config.json``) and the normalized run
 configuration used for runs trained outside :func:`cerberus.train.train_single` (top-level
-``schema`` key, see :data:`RUN_CONFIG_SCHEMA`).
+``schema`` key, see :data:`RUN_CONFIG_SCHEMA`). The two score-time components are read from a
+``score_config`` block::
+
+    "score_config": {
+        "readout": {
+            "quantity": {"output": "log_counts", "branch": "accessibility"},
+            "basis": {"kind": "one_vs_rest", "row": "B_cell_vs_rest"},
+        },
+        "attribution": {"method": "expected_ig"},
+    }
+
+The quantity and the Tn5 bias are linked: ``branch="accessibility"`` exists only on a model with a
+bias branch, and a model trained without one predicts accessibility as its total. Comparing a
+bias-factorized model with a no-bias model on ``branch="total"`` therefore compares two different
+quantities although the readout keys are equal.
 
 Example::
 
@@ -40,6 +59,7 @@ Example::
 
     assert not unmapped(config_a)          # every key belongs somewhere
     label(diff(config_a, config_b))        # 'single component: architecture'
+                                           # 'single component: readout.basis'
 """
 
 from __future__ import annotations
@@ -49,17 +69,44 @@ from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from typing import Any
 
+from cerberus.contrast import KINDS as BASIS_KINDS
+
 RUN_CONFIG_SCHEMA = "cerberus.run_config/0"
 
 
 @dataclass(frozen=True)
+class Part:
+    """One independent choice inside a component, and the fields that define it.
+
+    ``fields`` pairs each field name with its allowed values. A part is compared on its own:
+    its unit name is ``<component>.<part>`` (``readout.basis``).
+    """
+
+    name: str
+    title: str
+    fields: tuple[tuple[str, tuple[str, ...]], ...]
+
+
+@dataclass(frozen=True)
 class Component:
-    """One component of an experiment and the options it can take."""
+    """One component of an experiment and the options it can take.
+
+    A component made of several independent choices lists them in ``parts`` and leaves
+    ``options`` empty.
+    """
 
     name: str
     title: str
     options: tuple[str, ...]
     stage: str  # "train" (fixed by the trained model) or "score" (chosen when scoring)
+    parts: tuple[Part, ...] = ()
+
+    @property
+    def units(self) -> tuple[str, ...]:
+        """Names this component is compared under: itself, or one per part."""
+        if not self.parts:
+            return (self.name,)
+        return tuple(f"{self.name}.{part.name}" for part in self.parts)
 
 
 COMPONENTS: tuple[Component, ...] = (
@@ -92,8 +139,22 @@ COMPONENTS: tuple[Component, ...] = (
     Component(
         "readout",
         "Readout",
-        ("absolute", "one_vs_rest", "pairwise", "lineage", "pca"),
+        (),
         "score",
+        parts=(
+            Part(
+                "quantity",
+                "Output quantity",
+                (
+                    (
+                        "output",
+                        ("log_counts", "profile_window_sum", "pred_count_window_sum"),
+                    ),
+                    ("branch", ("total", "accessibility")),
+                ),
+            ),
+            Part("basis", "Contrast basis", (("kind", BASIS_KINDS),)),
+        ),
     ),
     Component(
         "attribution",
@@ -112,12 +173,29 @@ COMPONENTS: tuple[Component, ...] = (
 )
 
 NAMES: tuple[str, ...] = tuple(c.name for c in COMPONENTS)
+# What a configuration key is assigned to and what two runs are compared on: a component, or one
+# part of a component that has parts.
+UNITS: tuple[str, ...] = tuple(unit for c in COMPONENTS for unit in c.units)
 PROTOCOL = "protocol"
 RECORD = "record"
-CATEGORIES: tuple[str, ...] = NAMES + (PROTOCOL, RECORD)
+CATEGORIES: tuple[str, ...] = UNITS + (PROTOCOL, RECORD)
+
+# The ``reduction`` names of :class:`cerberus.attribution.AttributionTarget`, each written as
+# (quantity output, basis kind). A single bin is a window of one bin.
+TARGET_REDUCTION_READOUT: dict[str, tuple[str, str]] = {
+    "log_counts": ("log_counts", "absolute"),
+    "profile_bin": ("profile_window_sum", "absolute"),
+    "profile_window_sum": ("profile_window_sum", "absolute"),
+    "pred_count_bin": ("pred_count_window_sum", "absolute"),
+    "pred_count_window_sum": ("pred_count_window_sum", "absolute"),
+    "one_vs_rest_log_counts": ("log_counts", "one_vs_rest"),
+    "delta_log_counts": ("log_counts", "pairwise"),
+    "delta_profile_window_sum": ("profile_window_sum", "pairwise"),
+}
 
 # Ordered (pattern, categories): the first pattern that matches a key decides. ``*`` matches across
-# dots. A key that belongs to several components at once (``model_cls`` fixes the trunk, the task
+# dots. Categories are unit names (:data:`UNITS`), ``protocol`` or ``record``. A key that belongs to
+# several components at once (``model_cls`` fixes the trunk, the task
 # structure and the bias wrapper together) lists all of them, so changing it is never reported as a
 # single-component change.
 RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -139,6 +217,10 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("model_config.objective*", ("objective",)),
     ("model_config.pretraining*", ("pretraining",)),
     ("data_config.augmentation*", ("recipe",)),
+    # Score-time choices, either format.
+    ("score_config.readout.quantity*", ("readout.quantity",)),
+    ("score_config.readout.basis*", ("readout.basis",)),
+    ("score_config.attribution*", ("attribution",)),
     # Library configuration (cerberus.config).
     ("model_config.model_cls", ("architecture", "task_structure", "tn5_bias")),
     ("model_config.loss_cls", ("objective",)),
@@ -175,7 +257,7 @@ def flatten(config: Mapping[str, Any], prefix: str = "") -> dict[str, Any]:
 
 
 def categories_of(key: str) -> tuple[str, ...] | None:
-    """Components (or ``protocol`` / ``record``) a dotted key belongs to; ``None`` if unmapped."""
+    """Units (or ``protocol`` / ``record``) a dotted key belongs to; ``None`` if unmapped."""
     for pattern, categories in RULES:
         if fnmatchcase(key, pattern):
             return categories
@@ -188,7 +270,7 @@ def unmapped(config: Mapping[str, Any]) -> list[str]:
 
 
 def describe(config: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
-    """Group a configuration's leaf values by component (``record`` keys left out)."""
+    """Group a configuration's leaf values by unit (``record`` keys left out)."""
     missing = unmapped(config)
     if missing:
         raise KeyError(f"Keys with no component: {missing}")
@@ -203,7 +285,7 @@ def describe(config: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
 def diff(
     a: Mapping[str, Any], b: Mapping[str, Any]
 ) -> dict[str, list[tuple[str, Any, Any]]]:
-    """Changed keys between two configurations, grouped by component.
+    """Changed keys between two configurations, grouped by unit.
 
     A key present in only one configuration counts as changed (its missing side is ``None``).
     ``record`` keys are ignored.
@@ -223,8 +305,12 @@ def diff(
 
 
 def label(changes: Mapping[str, Any]) -> str:
-    """One-line verdict for a :func:`diff` result."""
-    components = [c for c in NAMES if c in changes]
+    """One-line verdict for a :func:`diff` result.
+
+    The parts of one component count separately: a change to both readout parts is
+    ``confounded: readout.quantity + readout.basis``.
+    """
+    components = [c for c in UNITS if c in changes]
     prefix = "protocol also differs; " if PROTOCOL in changes else ""
     if not components:
         return "protocol differs; no component differs" if prefix else "identical"

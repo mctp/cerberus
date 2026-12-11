@@ -6,7 +6,7 @@ from .attribution import (
     mean_center_attributions,
     resolve_ism_span,
 )
-from .components import COMPONENTS, Component
+from .components import COMPONENTS, Component, Part
 from .config import (
     CerberusConfig,
     DataConfig,
@@ -124,6 +124,7 @@ __all__ = [
     # Experiment components (helpers in cerberus.components)
     "Component",
     "COMPONENTS",
+    "Part",
     # Config
     "GenomeConfig",
     "DataConfig",
