@@ -147,6 +147,91 @@ class CosineMSELogLoss(nn.Module):
         )
 
 
+class LogCountSoftmaxKLLoss(nn.Module):
+    """Log-count MSE plus compositional softmax KL, for scalar log-count outputs.
+
+    For peak-regression models whose ``PeakRegressionOutput.predictions`` are
+    per-task log counts in ``log(count + count_pseudocount)`` space.
+    (DeepPBMC's scalar output is linear signal instead; use
+    :class:`CosineMSELogLoss` there.) The observed
+    side is :func:`cerberus.quantity.observed_log_counts` of the ``(B, T, L)``
+    targets: the per-task sum over the output window, plus the pseudocount, in
+    log space.
+
+    ``loss = count + classification_weight * temperature**2 * KL``
+
+    ``count`` is the squared error averaged over examples and tasks. ``KL`` is
+    ``KL(softmax(observed / T) || softmax(predicted / T))``, summed over tasks
+    and averaged over examples, as in
+    :class:`~cerberus.models.bpnet.MultitaskBPNetSoftmaxKLLoss`.
+    ``classification_weight=0`` gives plain log-count MSE; weight 10 at
+    temperature 1 is the AlphaGenome S3 ``kl10`` objective.
+
+    Args:
+        classification_weight: Weight of the softmax KL relative to the count MSE.
+        temperature: Positive softmax temperature shared by both distributions.
+        count_pseudocount: Pseudocount of the log-count space, in target units.
+    """
+
+    uses_count_pseudocount: bool = True
+
+    def __init__(
+        self,
+        classification_weight: float = 0.0,
+        temperature: float = 1.0,
+        count_pseudocount: float = 1.0,
+    ) -> None:
+        super().__init__()
+        if classification_weight < 0:
+            raise ValueError("classification_weight must be non-negative")
+        if temperature <= 0:
+            raise ValueError("temperature must be positive")
+        self.classification_weight = float(classification_weight)
+        self.temperature = float(temperature)
+        self.count_pseudocount = float(count_pseudocount)
+
+    def loss_components(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> dict[str, torch.Tensor]:
+        if not isinstance(outputs, PeakRegressionOutput):
+            raise TypeError(
+                f"LogCountSoftmaxKLLoss requires PeakRegressionOutput, got {type(outputs).__name__}"
+            )
+        predicted = outputs.predictions.float()
+        observed = observed_log_counts(targets.float(), self.count_pseudocount)
+        if predicted.shape != observed.shape:
+            raise ValueError(
+                f"predictions {tuple(predicted.shape)} do not match targets {tuple(observed.shape)}"
+            )
+        kl = (
+            F.kl_div(
+                F.log_softmax(predicted / self.temperature, dim=-1),
+                F.softmax(observed / self.temperature, dim=-1),
+                reduction="none",
+            )
+            .sum(dim=-1)
+            .mean()
+        )
+        components = {
+            "count_loss": (predicted - observed).square().mean(),
+            "softmax_kl_loss": kl,
+            "temperature_scaled_softmax_kl_loss": self.temperature**2 * kl,
+        }
+        if outputs.regularization_loss is not None:
+            components["regularization_loss"] = outputs.regularization_loss.float().mean()
+        return components
+
+    def forward(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> torch.Tensor:
+        components = self.loss_components(outputs, targets, **kwargs)
+        return add_regularization(
+            components["count_loss"]
+            + self.classification_weight * components["temperature_scaled_softmax_kl_loss"],
+            components,
+        )
+
+
 class ProfilePoissonNLLLoss(nn.PoissonNLLLoss):
     """
     Poisson NLL Loss on Profile LogRates.

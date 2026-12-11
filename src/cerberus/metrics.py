@@ -7,11 +7,17 @@ from torchmetrics.regression import ConcordanceCorrCoef, PearsonCorrCoef
 from torchmetrics.wrappers.abstract import WrapperMetric
 
 from cerberus.contrast import standard_basis
-from cerberus.output import ProfileCountOutput, ProfileLogits, ProfileLogRates
+from cerberus.output import (
+    PeakRegressionOutput,
+    ProfileCountOutput,
+    ProfileLogits,
+    ProfileLogRates,
+)
 from cerberus.quantity import (
     log_count_contrasts,
     log_count_deltas,
     observed_log_counts,
+    predicted_log_counts,
     total_log_counts,
 )
 
@@ -861,3 +867,82 @@ class DefaultMetricCollection(MetricCollection):
                 ),
             }
         )
+
+
+class _PairedLogCountsPearsonCorrCoef(LogCountsPearsonCorrCoef):
+    """:class:`LogCountsPearsonCorrCoef` fed precomputed ``(B, T)`` log-count pairs.
+
+    Keeps the parent's ``preds_list``/``targets_list`` state, so the validation
+    scatter plot picks it up under the ``pearson_log_counts`` key.
+    """
+
+    def update(self, preds: torch.Tensor, target: torch.Tensor) -> None:  # type: ignore[override]
+        self.preds_list.append(preds.detach().flatten())
+        self.targets_list.append(target.detach().flatten())
+
+
+class LogCountRegressionMetricCollection(MetricCollection):
+    """Log-count metrics for scalar outputs that are per-task log counts.
+
+    The counterpart of :class:`~cerberus.loss.LogCountSoftmaxKLLoss`: reads
+    ``PeakRegressionOutput.predictions`` (or a bare ``(B, T)`` tensor) as
+    per-task log counts and compares them with
+    :func:`cerberus.quantity.observed_log_counts` of the ``(B, T, L)`` targets.
+
+    Metrics: ``mse_log_counts`` (over examples and tasks), ``pearson_log_counts``
+    (pooled over examples and tasks) and, when ``num_tasks`` is given,
+    ``per_task_pearson_log_counts`` (Pearson across examples for each task,
+    then the mean over tasks).
+
+    Args:
+        num_tasks: Number of tasks, for the per-task Pearson; ``None`` skips it.
+        count_pseudocount: Pseudocount of the log-count space, in target units.
+        log_counts_include_pseudocount: True when the predictions already are
+            ``log(count + count_pseudocount)`` (set from the loss by
+            :func:`cerberus.module.instantiate_metrics_and_loss`).
+    """
+
+    def __init__(
+        self,
+        num_tasks: int | None = None,
+        count_pseudocount: float = 1.0,
+        log_counts_include_pseudocount: bool = True,
+    ) -> None:
+        metrics: dict[str, Metric | MetricCollection] = {
+            "mse_log_counts": MeanSquaredError(),
+            "pearson_log_counts": _PairedLogCountsPearsonCorrCoef(),
+        }
+        if num_tasks is not None:
+            metrics["per_task_pearson_log_counts"] = _MacroPerTaskPearsonCorrCoef(num_tasks)
+        super().__init__(metrics, compute_groups=False)
+        self.count_pseudocount = float(count_pseudocount)
+        self.log_counts_include_pseudocount = bool(log_counts_include_pseudocount)
+
+    def _log_count_pairs(
+        self, outputs: PeakRegressionOutput | torch.Tensor, targets: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        if isinstance(outputs, PeakRegressionOutput):
+            predictions = outputs.predictions
+        elif isinstance(outputs, torch.Tensor):
+            predictions = outputs
+        else:
+            raise TypeError(
+                "LogCountRegressionMetricCollection requires PeakRegressionOutput or a Tensor, "
+                f"got {type(outputs).__name__}"
+            )
+        predicted = predicted_log_counts(
+            predictions,
+            self.count_pseudocount,
+            includes_pseudocount=self.log_counts_include_pseudocount,
+        )
+        return predicted, observed_log_counts(targets.float(), self.count_pseudocount)
+
+    def update(  # type: ignore[override]
+        self, outputs: PeakRegressionOutput | torch.Tensor, targets: torch.Tensor
+    ) -> None:
+        super().update(*self._log_count_pairs(outputs, targets))
+
+    def forward(  # type: ignore[override]
+        self, outputs: PeakRegressionOutput | torch.Tensor, targets: torch.Tensor
+    ) -> dict[str, torch.Tensor]:
+        return super().forward(*self._log_count_pairs(outputs, targets))

@@ -170,6 +170,7 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 - **`class CerberusLoss(Protocol)`** — Protocol for all cerberus loss functions.
 - **`add_regularization()`** — Add a model-supplied regularization term to a data loss, if present.
 - **`class CosineMSELogLoss(nn.Module)`** — CREsted peak-regression loss, reproduced exactly in PyTorch.
+- **`class LogCountSoftmaxKLLoss(nn.Module)`** — Log-count MSE plus compositional softmax KL, for scalar log-count outputs.
 - **`class ProfilePoissonNLLLoss(nn.PoissonNLLLoss)`** — Poisson NLL Loss on Profile LogRates.
 - **`class BPAITACPoissonNLLLoss(nn.Module)`** — bpAI-TAC-style Poisson NLL on reconstructed base-resolution counts.
 - **`class ProfileJSDLoss(nn.Module)`** — Profile-only Jensen-Shannon divergence loss.
@@ -199,6 +200,7 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 - **`class DifferentialLogCountsPearsonCorrCoef(Metric)`** — Pearson Correlation on differential log-count targets.
 - **`class OneVsRestLogCountsMetrics(WrapperMetric)`** — Atomic OVR evaluation: one input transform and three tensor metrics.
 - **`class DefaultMetricCollection(MetricCollection)`** — Default MetricCollection used for training/validation.
+- **`class LogCountRegressionMetricCollection(MetricCollection)`** — Log-count metrics for scalar outputs that are per-task log counts.
 
 ### `cerberus.layers`
 

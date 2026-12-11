@@ -2127,6 +2127,7 @@ Use the table below as a starting point:
 | Low-coverage or high-variance signal | `NegativeBinomialMultinomialLoss` | `ProfileCountOutput` | NB count loss accounts for overdispersion (variance >> mean). Set `total_count` to control dispersion. |
 | Poisson count model | `PoissonMultinomialLoss` | `ProfileCountOutput` | Poisson count loss. Better statistical match when counts follow a Poisson distribution. Defaults to a shifted form (`shift_poisson_loss=True`) that is zero at perfect prediction; gradients match the unshifted PNLL. Pass `shift_poisson_loss=False` for the legacy behavior. |
 | Scalar peak regression | `CosineMSELogLoss` | `PeakRegressionOutput` | CRESTed/DeepPBMC dynamic cosine plus log-MSE objective, including model-supplied convolutional L2 metadata. |
+| Scalar log-count regression | `LogCountSoftmaxKLLoss` | `PeakRegressionOutput` | Reads the scalar outputs as per-task `log(count + count_pseudocount)`: MSE against the observed log counts plus `classification_weight` times the cross-task softmax KL (0 = plain MSE). Pair with `LogCountRegressionMetricCollection`. |
 | Single output head (no count head) | `CoupledMSEMultinomialLoss` | `ProfileLogRates` | Derives total count via LogSumExp of log-rates. No separate count head needed. |
 | Single head, Poisson counts | `CoupledPoissonMultinomialLoss` | `ProfileLogRates` | Coupled Poisson variant for log-rate models. Inherits the same shifted-default behavior as `PoissonMultinomialLoss`. |
 | Single head, overdispersed | `CoupledNegativeBinomialMultinomialLoss` | `ProfileLogRates` | Coupled NB variant for log-rate models. |
@@ -2293,6 +2294,12 @@ Pearson Correlation on log counts.
 A pre-configured `MetricCollection` used when no custom metrics are specified.
 
 *   **Includes**: `ProfilePearsonCorrCoef`, `ProfileMeanSquaredError`, `LogCountsMeanSquaredError`, `LogCountsPearsonCorrCoef`.
+
+### LogCountRegressionMetricCollection
+Log-count metrics for models whose `PeakRegressionOutput.predictions` are per-task log counts (the counterpart of `LogCountSoftmaxKLLoss`).
+
+*   **Includes**: `mse_log_counts`, `pearson_log_counts` (pooled over examples and tasks; also drives the validation scatter plot) and, with `metrics_args={"num_tasks": T}`, `per_task_pearson_log_counts` (Pearson across examples per task, averaged over tasks).
+*   **Inputs**: `PeakRegressionOutput` or a bare `(B, T)` tensor; targets `(B, T, L)` are summed over the window to `log(count + count_pseudocount)`.
 
 ## Cross-Validation (Folds)
 
@@ -12556,6 +12563,91 @@ class CosineMSELogLoss(nn.Module):
         )
 
 
+class LogCountSoftmaxKLLoss(nn.Module):
+    """Log-count MSE plus compositional softmax KL, for scalar log-count outputs.
+
+    For peak-regression models whose ``PeakRegressionOutput.predictions`` are
+    per-task log counts in ``log(count + count_pseudocount)`` space.
+    (DeepPBMC's scalar output is linear signal instead; use
+    :class:`CosineMSELogLoss` there.) The observed
+    side is :func:`cerberus.quantity.observed_log_counts` of the ``(B, T, L)``
+    targets: the per-task sum over the output window, plus the pseudocount, in
+    log space.
+
+    ``loss = count + classification_weight * temperature**2 * KL``
+
+    ``count`` is the squared error averaged over examples and tasks. ``KL`` is
+    ``KL(softmax(observed / T) || softmax(predicted / T))``, summed over tasks
+    and averaged over examples, as in
+    :class:`~cerberus.models.bpnet.MultitaskBPNetSoftmaxKLLoss`.
+    ``classification_weight=0`` gives plain log-count MSE; weight 10 at
+    temperature 1 is the AlphaGenome S3 ``kl10`` objective.
+
+    Args:
+        classification_weight: Weight of the softmax KL relative to the count MSE.
+        temperature: Positive softmax temperature shared by both distributions.
+        count_pseudocount: Pseudocount of the log-count space, in target units.
+    """
+
+    uses_count_pseudocount: bool = True
+
+    def __init__(
+        self,
+        classification_weight: float = 0.0,
+        temperature: float = 1.0,
+        count_pseudocount: float = 1.0,
+    ) -> None:
+        super().__init__()
+        if classification_weight < 0:
+            raise ValueError("classification_weight must be non-negative")
+        if temperature <= 0:
+            raise ValueError("temperature must be positive")
+        self.classification_weight = float(classification_weight)
+        self.temperature = float(temperature)
+        self.count_pseudocount = float(count_pseudocount)
+
+    def loss_components(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> dict[str, torch.Tensor]:
+        if not isinstance(outputs, PeakRegressionOutput):
+            raise TypeError(
+                f"LogCountSoftmaxKLLoss requires PeakRegressionOutput, got {type(outputs).__name__}"
+            )
+        predicted = outputs.predictions.float()
+        observed = observed_log_counts(targets.float(), self.count_pseudocount)
+        if predicted.shape != observed.shape:
+            raise ValueError(
+                f"predictions {tuple(predicted.shape)} do not match targets {tuple(observed.shape)}"
+            )
+        kl = (
+            F.kl_div(
+                F.log_softmax(predicted / self.temperature, dim=-1),
+                F.softmax(observed / self.temperature, dim=-1),
+                reduction="none",
+            )
+            .sum(dim=-1)
+            .mean()
+        )
+        components = {
+            "count_loss": (predicted - observed).square().mean(),
+            "softmax_kl_loss": kl,
+            "temperature_scaled_softmax_kl_loss": self.temperature**2 * kl,
+        }
+        if outputs.regularization_loss is not None:
+            components["regularization_loss"] = outputs.regularization_loss.float().mean()
+        return components
+
+    def forward(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> torch.Tensor:
+        components = self.loss_components(outputs, targets, **kwargs)
+        return add_regularization(
+            components["count_loss"]
+            + self.classification_weight * components["temperature_scaled_softmax_kl_loss"],
+            components,
+        )
+
+
 class ProfilePoissonNLLLoss(nn.PoissonNLLLoss):
     """
     Poisson NLL Loss on Profile LogRates.
@@ -13635,11 +13727,17 @@ from torchmetrics.regression import ConcordanceCorrCoef, PearsonCorrCoef
 from torchmetrics.wrappers.abstract import WrapperMetric
 
 from cerberus.contrast import standard_basis
-from cerberus.output import ProfileCountOutput, ProfileLogits, ProfileLogRates
+from cerberus.output import (
+    PeakRegressionOutput,
+    ProfileCountOutput,
+    ProfileLogits,
+    ProfileLogRates,
+)
 from cerberus.quantity import (
     log_count_contrasts,
     log_count_deltas,
     observed_log_counts,
+    predicted_log_counts,
     total_log_counts,
 )
 
@@ -14489,6 +14587,85 @@ class DefaultMetricCollection(MetricCollection):
                 ),
             }
         )
+
+
+class _PairedLogCountsPearsonCorrCoef(LogCountsPearsonCorrCoef):
+    """:class:`LogCountsPearsonCorrCoef` fed precomputed ``(B, T)`` log-count pairs.
+
+    Keeps the parent's ``preds_list``/``targets_list`` state, so the validation
+    scatter plot picks it up under the ``pearson_log_counts`` key.
+    """
+
+    def update(self, preds: torch.Tensor, target: torch.Tensor) -> None:  # type: ignore[override]
+        self.preds_list.append(preds.detach().flatten())
+        self.targets_list.append(target.detach().flatten())
+
+
+class LogCountRegressionMetricCollection(MetricCollection):
+    """Log-count metrics for scalar outputs that are per-task log counts.
+
+    The counterpart of :class:`~cerberus.loss.LogCountSoftmaxKLLoss`: reads
+    ``PeakRegressionOutput.predictions`` (or a bare ``(B, T)`` tensor) as
+    per-task log counts and compares them with
+    :func:`cerberus.quantity.observed_log_counts` of the ``(B, T, L)`` targets.
+
+    Metrics: ``mse_log_counts`` (over examples and tasks), ``pearson_log_counts``
+    (pooled over examples and tasks) and, when ``num_tasks`` is given,
+    ``per_task_pearson_log_counts`` (Pearson across examples for each task,
+    then the mean over tasks).
+
+    Args:
+        num_tasks: Number of tasks, for the per-task Pearson; ``None`` skips it.
+        count_pseudocount: Pseudocount of the log-count space, in target units.
+        log_counts_include_pseudocount: True when the predictions already are
+            ``log(count + count_pseudocount)`` (set from the loss by
+            :func:`cerberus.module.instantiate_metrics_and_loss`).
+    """
+
+    def __init__(
+        self,
+        num_tasks: int | None = None,
+        count_pseudocount: float = 1.0,
+        log_counts_include_pseudocount: bool = True,
+    ) -> None:
+        metrics: dict[str, Metric | MetricCollection] = {
+            "mse_log_counts": MeanSquaredError(),
+            "pearson_log_counts": _PairedLogCountsPearsonCorrCoef(),
+        }
+        if num_tasks is not None:
+            metrics["per_task_pearson_log_counts"] = _MacroPerTaskPearsonCorrCoef(num_tasks)
+        super().__init__(metrics, compute_groups=False)
+        self.count_pseudocount = float(count_pseudocount)
+        self.log_counts_include_pseudocount = bool(log_counts_include_pseudocount)
+
+    def _log_count_pairs(
+        self, outputs: PeakRegressionOutput | torch.Tensor, targets: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        if isinstance(outputs, PeakRegressionOutput):
+            predictions = outputs.predictions
+        elif isinstance(outputs, torch.Tensor):
+            predictions = outputs
+        else:
+            raise TypeError(
+                "LogCountRegressionMetricCollection requires PeakRegressionOutput or a Tensor, "
+                f"got {type(outputs).__name__}"
+            )
+        predicted = predicted_log_counts(
+            predictions,
+            self.count_pseudocount,
+            includes_pseudocount=self.log_counts_include_pseudocount,
+        )
+        return predicted, observed_log_counts(targets.float(), self.count_pseudocount)
+
+    def update(  # type: ignore[override]
+        self, outputs: PeakRegressionOutput | torch.Tensor, targets: torch.Tensor
+    ) -> None:
+        super().update(*self._log_count_pairs(outputs, targets))
+
+    def forward(  # type: ignore[override]
+        self, outputs: PeakRegressionOutput | torch.Tensor, targets: torch.Tensor
+    ) -> dict[str, torch.Tensor]:
+        return super().forward(*self._log_count_pairs(outputs, targets))
 
 ## src/cerberus/layers.py
 

@@ -204,6 +204,7 @@ Use the table below as a starting point:
 | Low-coverage or high-variance signal | `NegativeBinomialMultinomialLoss` | `ProfileCountOutput` | NB count loss accounts for overdispersion (variance >> mean). Set `total_count` to control dispersion. |
 | Poisson count model | `PoissonMultinomialLoss` | `ProfileCountOutput` | Poisson count loss. Better statistical match when counts follow a Poisson distribution. Defaults to a shifted form (`shift_poisson_loss=True`) that is zero at perfect prediction; gradients match the unshifted PNLL. Pass `shift_poisson_loss=False` for the legacy behavior. |
 | Scalar peak regression | `CosineMSELogLoss` | `PeakRegressionOutput` | CRESTed/DeepPBMC dynamic cosine plus log-MSE objective, including model-supplied convolutional L2 metadata. |
+| Scalar log-count regression | `LogCountSoftmaxKLLoss` | `PeakRegressionOutput` | Reads the scalar outputs as per-task `log(count + count_pseudocount)`: MSE against the observed log counts plus `classification_weight` times the cross-task softmax KL (0 = plain MSE). Pair with `LogCountRegressionMetricCollection`. |
 | Single output head (no count head) | `CoupledMSEMultinomialLoss` | `ProfileLogRates` | Derives total count via LogSumExp of log-rates. No separate count head needed. |
 | Single head, Poisson counts | `CoupledPoissonMultinomialLoss` | `ProfileLogRates` | Coupled Poisson variant for log-rate models. Inherits the same shifted-default behavior as `PoissonMultinomialLoss`. |
 | Single head, overdispersed | `CoupledNegativeBinomialMultinomialLoss` | `ProfileLogRates` | Coupled NB variant for log-rate models. |
@@ -370,6 +371,12 @@ Pearson Correlation on log counts.
 A pre-configured `MetricCollection` used when no custom metrics are specified.
 
 *   **Includes**: `ProfilePearsonCorrCoef`, `ProfileMeanSquaredError`, `LogCountsMeanSquaredError`, `LogCountsPearsonCorrCoef`.
+
+### LogCountRegressionMetricCollection
+Log-count metrics for models whose `PeakRegressionOutput.predictions` are per-task log counts (the counterpart of `LogCountSoftmaxKLLoss`).
+
+*   **Includes**: `mse_log_counts`, `pearson_log_counts` (pooled over examples and tasks; also drives the validation scatter plot) and, with `metrics_args={"num_tasks": T}`, `per_task_pearson_log_counts` (Pearson across examples per task, averaged over tasks).
+*   **Inputs**: `PeakRegressionOutput` or a bare `(B, T)` tensor; targets `(B, T, L)` are summed over the window to `log(count + count_pseudocount)`.
 
 ## Cross-Validation (Folds)
 

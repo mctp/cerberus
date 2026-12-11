@@ -14,6 +14,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   adapter is introduced.
 
 ### Added
+- **`cerberus.loss.LogCountSoftmaxKLLoss` and
+  `cerberus.metrics.LogCountRegressionMetricCollection`: training scalar
+  log-count models through the standard pipeline.** Both read
+  `PeakRegressionOutput.predictions` as per-task `log(count + count_pseudocount)`
+  and compare them with the observed log counts of the `(B, T, L)` targets. The
+  loss is log-count MSE plus `classification_weight` times the cross-task
+  softmax KL (as `MultitaskBPNetSoftmaxKLLoss`, without the profile term); its
+  `count_loss` component is logged as `val_count_loss`. The collection reports
+  log-count MSE, pooled Pearson (with the validation scatter plot) and, given
+  `num_tasks`, the mean per-task Pearson. `CosineMSELogLoss` keeps DeepPBMC's
+  linear-signal convention.
 - **`cerberus.quantity`: which per-task value is read, defined once.**
   `Quantity(output, branch, window)` (also `cerberus.Quantity`) names the
   value read for each task: `output` is `log_counts`, `profile_window_sum`
