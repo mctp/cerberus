@@ -12,7 +12,7 @@ The readout is two independent choices, so it is compared as two units, ``readou
 Component          Options
 =================  ==========================================================================
 architecture       CNN, Pomeranian (``norm``: rms or group), Cherimoya; AlphaGenome 1 fine-tuning
-                   (adapter)
+                   (``AlphaGenomeFinetune``)
 task_structure     shared trunk with one head per task, FiLM, independent (N single-task models
                    stacked as one N-output model)
 tn5_bias           none, frozen, profile_only

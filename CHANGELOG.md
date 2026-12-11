@@ -25,6 +25,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   log-count MSE, pooled Pearson (with the validation scatter plot) and, given
   `num_tasks`, the mean per-task Pearson. `CosineMSELogLoss` keeps DeepPBMC's
   linear-signal convention.
+- **`cerberus.models.AlphaGenomeFinetune`: AlphaGenome 1 fine-tuning.** Wraps
+  the `alphagenome-pytorch` port (new optional extra
+  `cerberus[alphagenome]`, pinned to 0.3.1; imported only when the model is
+  built). It keeps the 128 bp embedding path (encoder, organism embedding,
+  Transformer tower, 128 bp output embedder) and adds a flatten-linear
+  per-task head with a fixed `offset`, returning `PeakRegressionOutput`.
+  `precision="bf16"` (AlphaGenome's own policy: float32 parameters, bfloat16
+  compute) or `"fp32"`; the head always runs in float32 and
+  `compute_dtype` reports the trunk's arithmetic. The constructor takes the
+  shared `input_len`/`output_len`/`output_bin_size`/`input_channels`/
+  `output_channels` arguments, so `ModelConfig.model_cls` can name it;
+  `input_channels` must be A, C, G, T. Tests check the embeddings against the
+  port's `encode` in both precisions, bitwise, and build the model through
+  `instantiate_model`.
 - **`cerberus.quantity`: which per-task value is read, defined once.**
   `Quantity(output, branch, window)` (also `cerberus.Quantity`) names the
   value read for each task: `output` is `log_counts`, `profile_window_sum`

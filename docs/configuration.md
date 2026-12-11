@@ -47,7 +47,7 @@ units, `readout.quantity` and `readout.basis`.
 
 | Component | Options |
 |---|---|
-| `architecture` | CNN, Pomeranian (`norm`: rms or group), Cherimoya; AlphaGenome 1 fine-tuning (adapter) |
+| `architecture` | CNN, Pomeranian (`norm`: rms or group), Cherimoya; AlphaGenome 1 fine-tuning (`AlphaGenomeFinetune`) |
 | `task_structure` | shared trunk with one head per task, FiLM, independent (N single-task models stacked) |
 | `tn5_bias` | none, frozen, profile_only |
 | `objective` | profile + count, plus any combination of terms (softmax KL, cosine, PCA or lineage weighting) |

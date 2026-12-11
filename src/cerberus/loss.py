@@ -151,9 +151,9 @@ class LogCountSoftmaxKLLoss(nn.Module):
     """Log-count MSE plus compositional softmax KL, for scalar log-count outputs.
 
     For peak-regression models whose ``PeakRegressionOutput.predictions`` are
-    per-task log counts in ``log(count + count_pseudocount)`` space.
-    (DeepPBMC's scalar output is linear signal instead; use
-    :class:`CosineMSELogLoss` there.) The observed
+    per-task log counts in ``log(count + count_pseudocount)`` space, such as
+    :class:`~cerberus.models.AlphaGenomeFinetune`. (DeepPBMC's scalar output is
+    linear signal instead; use :class:`CosineMSELogLoss` there.) The observed
     side is :func:`cerberus.quantity.observed_log_counts` of the ``(B, T, L)``
     targets: the per-task sum over the output window, plus the pseudocount, in
     log space.

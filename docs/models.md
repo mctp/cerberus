@@ -1014,6 +1014,94 @@ The switches are model-agnostic: `muon_adamw` routes every `nn.Linear`
 weight not excluded, and `UncertaintyWeightedLoss` wraps any loss of the
 BPNet/MSE-multinomial family.
 
+## AlphaGenome fine-tuning (AlphaGenomeFinetune)
+
+**Implementation**: `cerberus.models.AlphaGenomeFinetune`, a wrapper around the
+[alphagenome-pytorch](https://github.com/genomicsxai/alphagenome-pytorch) port
+of AlphaGenome 1. The architecture is imported, not re-implemented. Install the
+pinned port with `pip install 'cerberus[alphagenome]'`
+(`alphagenome-pytorch==0.3.1`). The weights are not shipped with cerberus:
+download e.g. `model_fold_1.safetensors` from the port's Hugging Face page
+(`gtca/alphagenome_pytorch`, which has `model_all_folds` and `model_fold_0` to
+`model_fold_3`). They remain under Google DeepMind's AlphaGenome model terms.
+Pick the fold whose held-out chromosomes match your test split. `all_folds`
+was trained on every chromosome.
+
+The model keeps only the path to the 128 bp embeddings: sequence encoder,
+organism embedding, the 9-block Transformer tower (with pair updates) and the
+128 bp output embedder. The 1 bp decoder, pair output embedder and the released
+assay heads are dropped. The 128 bp embeddings `(B, L/128, 3072)` are flattened
+bin-major and a linear head maps them to one value per output channel, plus a
+fixed per-channel `offset` buffer. The output is a
+`PeakRegressionOutput(predictions=(B, n_outputs))`, e.g. natural-log1p counts.
+
+| Argument | Meaning |
+|---|---|
+| `input_len` | input length in bp, a multiple of 2048 (2048 bp -> 16 bins) |
+| `output_len`, `output_bin_size` | accepted and stored for the shared model interface; the output is one value per channel, so they do not change the model |
+| `input_channels` | must be `["A", "C", "G", "T"]` (the default); extra input tracks are rejected, since the pretrained encoder reads one-hot DNA only |
+| `output_channels` | one output per name |
+| `weights` | released `.safetensors`/`.pth` file of the full port model; `None` = random init |
+| `precision` | `"bf16"` (default) or `"fp32"`, see below |
+| `organism_index` | 0 human, 1 mouse |
+| `gradient_checkpointing` | recompute encoder and Transformer blocks in backward |
+
+**Precision** belongs to the trunk. `"bf16"` is AlphaGenome's own policy:
+parameters float32, computation and embeddings bfloat16, as the port does it
+(explicit casts inside `torch.autocast`). `"fp32"` computes in float32
+throughout. The head always runs in float32. `model.compute_dtype` reports the
+trunk's arithmetic dtype; record it with any attribution result, since a
+numerical tolerance means something different in bf16 (epsilon 2^-8) and fp32.
+Keep a Lightning trainer at `precision="32-true"` when using this model. An
+outer `bf16-mixed` autocast would also run the head in bfloat16.
+
+Pretrained RMS batch-norm variances are buffers and stay fixed in training;
+their scale and offset train. The port has no dropout, so `train()` and
+`eval()` compute the same function.
+
+```python
+from cerberus.models import AlphaGenomeFinetune
+
+model = AlphaGenomeFinetune(
+    output_channels=["B_cell", "CD4_T_cell"],
+    input_len=2048,
+    weights="model_fold_1.safetensors",
+    precision="bf16",
+)
+out = model(onehot)            # onehot: (B, 4, 2048), A/C/G/T
+out.predictions                # (B, 2) float32
+model.trunk_parameters()       # everything but the head
+```
+
+The constructor takes the shared `input_len`/`output_len`/`output_bin_size`/
+`input_channels`/`output_channels` arguments first, like the other Cerberus
+models, so `ModelConfig.model_cls="cerberus.models.AlphaGenomeFinetune"` names
+it and `instantiate_model` builds it from `model_args` such as:
+
+```python
+model_args={
+    "input_channels": ["A", "C", "G", "T"],
+    "output_channels": ["B_cell", "CD4_T_cell"],
+    "weights": "model_fold_1.safetensors",
+    "precision": "bf16",
+}
+```
+
+The head's outputs are per-task log counts, so train it with
+`loss_cls="cerberus.loss.LogCountSoftmaxKLLoss"` (log-count MSE plus an
+optional cross-task softmax KL; `classification_weight=10` is the AlphaGenome
+S3 `kl10` objective) and
+`metrics_cls="cerberus.metrics.LogCountRegressionMetricCollection"`, with
+`count_pseudocount=1.0`. `CosineMSELogLoss` also accepts a
+`PeakRegressionOutput` but treats it as linear signal (DeepPBMC's convention),
+which does not match this head. Keep the Lightning precision at `32-true`
+and, to select checkpoints on the log-count MSE as the JAX recipe did, set
+`checkpoint_monitor="val_count_loss"`.
+
+The released weight matrices are stored in bfloat16 (286.2 of the 286.6 M trunk
+parameters). The wrapper loads them into float32 parameters, so optimizer
+updates are not rounded to the bfloat16 grid.
+
 ## ChromBPNet
 
 **Implementation**: `cerberus.models.ChromBPNet`
@@ -1312,6 +1400,7 @@ returned by `model.named_modules()` works.
 | `Dalmatian` | `bias_model`, `signal_model` |
 | `ConvNeXtDCNN` (ASAP) | `init_conv`, `init_pool`, `core` |
 | `GlobalProfileCNN` (Gopher) | see `src/cerberus/models/gopher.py` |
+| `AlphaGenomeFinetune` | `encoder`, `organism_embed`, `tower`, `embedder_128bp`, `head` |
 
 For composite models such as Dalmatian, patterns can address the
 sub-model directly (`"bias_model"`) or any nested path

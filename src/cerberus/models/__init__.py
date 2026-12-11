@@ -1,3 +1,4 @@
+from .alphagenome import AlphaGenomeFinetune
 from .asap import ConvNeXtDCNN
 from .biasnet import BiasNet
 from .bpnet import (
@@ -25,6 +26,7 @@ from .gopher import GlobalProfileCNN
 from .pomeranian import Pomeranian, PomeranianK5, PomeranianMetricCollection
 
 __all__ = [
+    "AlphaGenomeFinetune",
     "ConvNeXtDCNN",
     "BiasNet",
     "BPNet",
