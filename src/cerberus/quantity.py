@@ -23,6 +23,7 @@ The log-count contract is written once here, as functions on tensors:
   ``log(count + pseudocount)`` space.
 - :func:`total_log_counts`: one log count per locus, summed over tasks.
 - :func:`log_count_contrasts`: predicted and observed log counts read on the same contrast basis.
+- :func:`log_count_deltas`: predicted and observed log fold change between two channels.
 
 Example::
 
@@ -36,14 +37,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import Any, Protocol
 
 import torch
 
+from cerberus.contrast import ContrastBasis, pair_basis
 from cerberus.pseudocount import _log_count_plus_pseudocount
-
-if TYPE_CHECKING:
-    from cerberus.contrast import ContrastBasis
 
 OUTPUTS = ("log_counts", "profile_window_sum", "pred_count_window_sum")
 BRANCHES = ("total", "accessibility")
@@ -139,6 +138,35 @@ def log_count_contrasts(
     )
     observed = basis.project_log(observed_counts(targets) + pseudocount)
     return predicted, observed
+
+
+def log_count_deltas(
+    log_counts: torch.Tensor,
+    targets: torch.Tensor,
+    minus: int,
+    plus: int,
+    *,
+    pseudocount: float,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Predicted and observed log fold change of channel ``plus`` over ``minus``, each ``(B,)``.
+
+    The pair that :class:`cerberus.loss.DifferentialCountLoss` trains and the differential
+    log-count metrics report. ``pseudocount`` is added to both counts in linear space, which
+    shrinks the log ratio toward zero where both channels are at the noise floor:
+
+    - predicted: ``log(exp(log_counts[:, plus]) + pc) - log(exp(log_counts[:, minus]) + pc)``;
+    - observed: ``log((count[:, plus] + pc) / (count[:, minus] + pc))``.
+
+    Each side is the single row of :func:`cerberus.contrast.pair_basis` over its own channels,
+    so ``targets`` may carry more channels than the count head.
+    """
+    predicted = pair_basis(log_counts.shape[-1], minus, plus).project(
+        predicted_log_counts(log_counts, pseudocount, includes_pseudocount=False)
+    )
+    observed = pair_basis(targets.shape[1], minus, plus).project_log(
+        observed_counts(targets) + pseudocount
+    )
+    return predicted[..., 0], observed[..., 0]
 
 
 # ---------------------------------------------------------------------- Quantity

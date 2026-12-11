@@ -49,6 +49,7 @@ from typing import Any
 
 import numpy as np
 
+from cerberus.contrast import standard_basis
 from cerberus.interpret.backend import ForwardBackend, GradientBackend, has_gradient, jacobian
 from cerberus.interpret.estimators import N_NUCLEOTIDES, IGEngine, expected_integrated_gradients
 from cerberus.interpret.readout import READOUT_MODES, ReadoutMode, readout_weights
@@ -257,7 +258,8 @@ def selectivity_metrics(drop: np.ndarray, target: int) -> dict[str, float]:
     """Condition selectivity of one edit's per-condition log drop ``(T,)``.
 
     - ``target_log_drop``, ``mean_rest_log_drop``, ``mean_ovr_drop``
-      (target minus mean of the others).
+      (target minus mean of the others: row ``target`` of the one-vs-rest
+      :class:`~cerberus.contrast.ContrastBasis`).
     - ``worst_rest_margin``: target drop minus the largest off-target drop;
       positive when no other condition drops more.
     - ``preferential_drop_10pct``: 1 if the target falls by at least 10%
@@ -278,7 +280,7 @@ def selectivity_metrics(drop: np.ndarray, target: int) -> dict[str, float]:
     return dict(
         target_log_drop=float(drop[target]),
         mean_rest_log_drop=float(rest.mean()),
-        mean_ovr_drop=float(drop[target] - rest.mean()),
+        mean_ovr_drop=float(standard_basis("one_vs_rest", len(drop)).project(drop)[target]),
         worst_rest_margin=float(drop[target] - rest.max()),
         preferential_drop_10pct=float(
             fraction[target] >= 0.1 and fraction[target] > np.delete(fraction, target).max()

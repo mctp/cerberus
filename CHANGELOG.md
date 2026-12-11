@@ -23,7 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   module for attribution, and `to_dict()` is the run's
   `score_config.readout.quantity` record. The log-count contract is a set
   of tensor functions: `observed_counts`, `observed_log_counts`,
-  `predicted_log_counts`, `total_log_counts` and `log_count_contrasts`.
+  `predicted_log_counts`, `total_log_counts`, `log_count_contrasts` and
+  `log_count_deltas`.
   `cerberus.components` takes the quantity options from this module.
 - `ContrastBasis.project_log` (`project(log(values))`, the log of the ratio
   for a pairwise basis) and `cerberus.contrast.pair_basis` (cached one-row
@@ -47,6 +48,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   log-count metrics) is `total_log_counts`. The two log-count metrics share
   one private input function instead of two copies. Loss values, gradients
   and metric values are unchanged bit for bit.
+- **Contrast-space losses and metrics call `ContrastBasis`.**
+  `DifferentialCountLoss` and the differential log-count metrics had two
+  copies of the same delta pair; both now call
+  `cerberus.quantity.log_count_deltas` (new), a `pair_basis` row.
+  `MultitaskBPNetOneVsRestLoss` and `OneVsRestLogCountsMetrics` both call
+  `log_count_contrasts` on the one-vs-rest basis. Loss values, gradients
+  and metric values are unchanged bit for bit. The edit-panel
+  `mean_ovr_drop` of `selectivity_metrics` is now row `target` of the
+  one-vs-rest basis; it differs from the previous `drop[target] -
+  rest.mean()` only by float64 rounding (at most 2.2e-16 in the check).
 - `cerberus.one_vs_rest_contrast` and `cerberus.interpret.readout_weights`
   now call `ContrastBasis.one_vs_rest` / `ContrastBasis.absolute`. Their
   outputs are unchanged bit for bit (pinned by tests against the previous

@@ -6,12 +6,12 @@ from torchmetrics import MeanAbsoluteError, MeanSquaredError, Metric, MetricColl
 from torchmetrics.regression import ConcordanceCorrCoef, PearsonCorrCoef
 from torchmetrics.wrappers.abstract import WrapperMetric
 
-from cerberus.layers import one_vs_rest_contrast
+from cerberus.contrast import standard_basis
 from cerberus.output import ProfileCountOutput, ProfileLogits, ProfileLogRates
-from cerberus.pseudocount import _log_count_plus_pseudocount
 from cerberus.quantity import (
+    log_count_contrasts,
+    log_count_deltas,
     observed_log_counts,
-    predicted_log_counts,
     total_log_counts,
 )
 
@@ -181,7 +181,8 @@ def _extract_differential_log_count_pairs(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Derive predicted and target delta-log-count scalars for each example.
 
-    Mirrors :class:`cerberus.loss.DifferentialCountLoss`: prediction is
+    The same pair as :class:`cerberus.loss.DifferentialCountLoss`, from
+    :func:`cerberus.quantity.log_count_deltas`: prediction is
     ``log((exp(log_counts[:, b]) + pc) / (exp(log_counts[:, a]) + pc))``
     and target is ``log((sum_b + pc) / (sum_a + pc))`` with sums over
     the length axis of the ``(B, N, L)`` targets tensor.
@@ -223,14 +224,9 @@ def _extract_differential_log_count_pairs(
             f"cond_a_idx={a} and cond_b_idx={b}, got shape {tuple(target.shape)}"
         )
 
-    counts = target.sum(dim=-1)  # (B, N)
-    target_delta = torch.log(
-        (counts[:, b] + delta_count_pseudocount)
-        / (counts[:, a] + delta_count_pseudocount)
-    )  # (B,)
-    pred_delta = _log_count_plus_pseudocount(
-        log_counts[:, b], delta_count_pseudocount
-    ) - _log_count_plus_pseudocount(log_counts[:, a], delta_count_pseudocount)  # (B,)
+    pred_delta, target_delta = log_count_deltas(  # (B,), (B,)
+        log_counts, target, a, b, pseudocount=delta_count_pseudocount
+    )
     return pred_delta.flatten(), target_delta.flatten()
 
 
@@ -243,7 +239,12 @@ def _extract_one_vs_rest_log_count_pairs(
     log1p_targets: bool = False,
     log_counts_include_pseudocount: bool = True,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Derive matching ``(batch, task)`` OVR offset-log-count tensors."""
+    """Derive matching ``(batch, task)`` OVR offset-log-count tensors.
+
+    Both sides are :func:`cerberus.quantity.log_count_contrasts` on the
+    one-vs-rest :class:`~cerberus.contrast.ContrastBasis`, the pair
+    :class:`cerberus.models.bpnet.MultitaskBPNetOneVsRestLoss` trains.
+    """
     if not isinstance(preds, ProfileCountOutput):
         raise TypeError(
             "One-vs-rest log-count metrics require ProfileCountOutput, "
@@ -255,11 +256,6 @@ def _extract_one_vs_rest_log_count_pairs(
             "One-vs-rest log-count metrics require predictions shaped "
             f"(B, {num_tasks}), got {tuple(pred_log_counts.shape)}"
         )
-    pred_log_counts = predicted_log_counts(
-        pred_log_counts,
-        count_pseudocount,
-        includes_pseudocount=log_counts_include_pseudocount,
-    )
 
     target = target.float()
     if log1p_targets:
@@ -269,10 +265,13 @@ def _extract_one_vs_rest_log_count_pairs(
             "One-vs-rest log-count metrics require targets shaped "
             f"(B, {num_tasks}, L), got {tuple(target.shape)}"
         )
-    target_log_counts = observed_log_counts(target, count_pseudocount)
-
-    target_contrasts = one_vs_rest_contrast(target_log_counts)
-    pred_contrasts = one_vs_rest_contrast(pred_log_counts)
+    pred_contrasts, target_contrasts = log_count_contrasts(
+        pred_log_counts,
+        target,
+        standard_basis("one_vs_rest", num_tasks),
+        pseudocount=count_pseudocount,
+        includes_pseudocount=log_counts_include_pseudocount,
+    )
     if pred_contrasts.shape != target_contrasts.shape:
         raise ValueError(
             "Predicted contrasts must match the target contrast shape; "

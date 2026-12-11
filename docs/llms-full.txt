@@ -2749,8 +2749,17 @@ accessibility. Profile logits are defined only up to a constant per task, so
 The log-count contract itself is a set of functions on tensors in `cerberus.quantity`, called by
 the losses and metrics: `observed_counts`, `observed_log_counts`
 (`log(sum_l targets + pseudocount)`), `predicted_log_counts` (the count head in the same
-`log(count + pseudocount)` space), `total_log_counts` (one value per locus over all tasks) and
-`log_count_contrasts` (predicted and observed log counts on one `ContrastBasis`).
+`log(count + pseudocount)` space), `total_log_counts` (one value per locus over all tasks),
+`log_count_contrasts` (predicted and observed log counts on one `ContrastBasis`) and
+`log_count_deltas` (predicted and observed log fold change between two channels).
+
+The contrast-space losses and metrics are built from those two functions, so a loss and the
+metric reported for it read the same pair of tensors:
+
+| Contrast | Loss | Metric | Shared pair |
+|---|---|---|---|
+| one-vs-rest | `MultitaskBPNetOneVsRestLoss` | `OneVsRestLogCountsMetrics` | `log_count_contrasts` on `ContrastBasis.one_vs_rest` |
+| delta between two channels | `DifferentialCountLoss`, `MultitaskBPNetJointDifferentialLoss` | `DifferentialLogCounts*` metrics | `log_count_deltas` (a `pair_basis` row) |
 
 ### Contrast bases
 
@@ -12411,8 +12420,7 @@ from cerberus.output import (
     ProfileLogRates,
     reduce_peak_regression_tensors,
 )
-from cerberus.pseudocount import _log_count_plus_pseudocount
-from cerberus.quantity import observed_log_counts
+from cerberus.quantity import log_count_deltas, observed_log_counts
 from cerberus.samplers import PEAK_INTERVAL_SOURCES
 from cerberus.utils import import_class
 
@@ -13354,12 +13362,13 @@ class DifferentialCountLoss(nn.Module):
                 f"{tuple(targets.shape)}"
             )
 
-        counts = targets.float().sum(dim=-1)  # (B, N)
-        pc = self.delta_count_pseudocount
-        target_delta = torch.log((counts[:, b] + pc) / (counts[:, a] + pc))  # (B,)
-        delta_pred = _log_count_plus_pseudocount(
-            log_counts[:, b], pc
-        ) - _log_count_plus_pseudocount(log_counts[:, a], pc)  # (B,)
+        delta_pred, target_delta = log_count_deltas(  # (B,), (B,)
+            log_counts,
+            targets.float(),
+            a,
+            b,
+            pseudocount=self.delta_count_pseudocount,
+        )
         return F.mse_loss(delta_pred, target_delta)
 
     def loss_components(
@@ -13625,12 +13634,12 @@ from torchmetrics import MeanAbsoluteError, MeanSquaredError, Metric, MetricColl
 from torchmetrics.regression import ConcordanceCorrCoef, PearsonCorrCoef
 from torchmetrics.wrappers.abstract import WrapperMetric
 
-from cerberus.layers import one_vs_rest_contrast
+from cerberus.contrast import standard_basis
 from cerberus.output import ProfileCountOutput, ProfileLogits, ProfileLogRates
-from cerberus.pseudocount import _log_count_plus_pseudocount
 from cerberus.quantity import (
+    log_count_contrasts,
+    log_count_deltas,
     observed_log_counts,
-    predicted_log_counts,
     total_log_counts,
 )
 
@@ -13800,7 +13809,8 @@ def _extract_differential_log_count_pairs(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Derive predicted and target delta-log-count scalars for each example.
 
-    Mirrors :class:`cerberus.loss.DifferentialCountLoss`: prediction is
+    The same pair as :class:`cerberus.loss.DifferentialCountLoss`, from
+    :func:`cerberus.quantity.log_count_deltas`: prediction is
     ``log((exp(log_counts[:, b]) + pc) / (exp(log_counts[:, a]) + pc))``
     and target is ``log((sum_b + pc) / (sum_a + pc))`` with sums over
     the length axis of the ``(B, N, L)`` targets tensor.
@@ -13842,14 +13852,9 @@ def _extract_differential_log_count_pairs(
             f"cond_a_idx={a} and cond_b_idx={b}, got shape {tuple(target.shape)}"
         )
 
-    counts = target.sum(dim=-1)  # (B, N)
-    target_delta = torch.log(
-        (counts[:, b] + delta_count_pseudocount)
-        / (counts[:, a] + delta_count_pseudocount)
-    )  # (B,)
-    pred_delta = _log_count_plus_pseudocount(
-        log_counts[:, b], delta_count_pseudocount
-    ) - _log_count_plus_pseudocount(log_counts[:, a], delta_count_pseudocount)  # (B,)
+    pred_delta, target_delta = log_count_deltas(  # (B,), (B,)
+        log_counts, target, a, b, pseudocount=delta_count_pseudocount
+    )
     return pred_delta.flatten(), target_delta.flatten()
 
 
@@ -13862,7 +13867,12 @@ def _extract_one_vs_rest_log_count_pairs(
     log1p_targets: bool = False,
     log_counts_include_pseudocount: bool = True,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Derive matching ``(batch, task)`` OVR offset-log-count tensors."""
+    """Derive matching ``(batch, task)`` OVR offset-log-count tensors.
+
+    Both sides are :func:`cerberus.quantity.log_count_contrasts` on the
+    one-vs-rest :class:`~cerberus.contrast.ContrastBasis`, the pair
+    :class:`cerberus.models.bpnet.MultitaskBPNetOneVsRestLoss` trains.
+    """
     if not isinstance(preds, ProfileCountOutput):
         raise TypeError(
             "One-vs-rest log-count metrics require ProfileCountOutput, "
@@ -13874,11 +13884,6 @@ def _extract_one_vs_rest_log_count_pairs(
             "One-vs-rest log-count metrics require predictions shaped "
             f"(B, {num_tasks}), got {tuple(pred_log_counts.shape)}"
         )
-    pred_log_counts = predicted_log_counts(
-        pred_log_counts,
-        count_pseudocount,
-        includes_pseudocount=log_counts_include_pseudocount,
-    )
 
     target = target.float()
     if log1p_targets:
@@ -13888,10 +13893,13 @@ def _extract_one_vs_rest_log_count_pairs(
             "One-vs-rest log-count metrics require targets shaped "
             f"(B, {num_tasks}, L), got {tuple(target.shape)}"
         )
-    target_log_counts = observed_log_counts(target, count_pseudocount)
-
-    target_contrasts = one_vs_rest_contrast(target_log_counts)
-    pred_contrasts = one_vs_rest_contrast(pred_log_counts)
+    pred_contrasts, target_contrasts = log_count_contrasts(
+        pred_log_counts,
+        target,
+        standard_basis("one_vs_rest", num_tasks),
+        pseudocount=count_pseudocount,
+        includes_pseudocount=log_counts_include_pseudocount,
+    )
     if pred_contrasts.shape != target_contrasts.shape:
         raise ValueError(
             "Predicted contrasts must match the target contrast shape; "
@@ -16593,6 +16601,7 @@ from typing import Any
 
 import numpy as np
 
+from cerberus.contrast import standard_basis
 from cerberus.interpret.backend import ForwardBackend, GradientBackend, has_gradient, jacobian
 from cerberus.interpret.estimators import N_NUCLEOTIDES, IGEngine, expected_integrated_gradients
 from cerberus.interpret.readout import READOUT_MODES, ReadoutMode, readout_weights
@@ -16801,7 +16810,8 @@ def selectivity_metrics(drop: np.ndarray, target: int) -> dict[str, float]:
     """Condition selectivity of one edit's per-condition log drop ``(T,)``.
 
     - ``target_log_drop``, ``mean_rest_log_drop``, ``mean_ovr_drop``
-      (target minus mean of the others).
+      (target minus mean of the others: row ``target`` of the one-vs-rest
+      :class:`~cerberus.contrast.ContrastBasis`).
     - ``worst_rest_margin``: target drop minus the largest off-target drop;
       positive when no other condition drops more.
     - ``preferential_drop_10pct``: 1 if the target falls by at least 10%
@@ -16822,7 +16832,7 @@ def selectivity_metrics(drop: np.ndarray, target: int) -> dict[str, float]:
     return dict(
         target_log_drop=float(drop[target]),
         mean_rest_log_drop=float(rest.mean()),
-        mean_ovr_drop=float(drop[target] - rest.mean()),
+        mean_ovr_drop=float(standard_basis("one_vs_rest", len(drop)).project(drop)[target]),
         worst_rest_margin=float(drop[target] - rest.max()),
         preferential_drop_10pct=float(
             fraction[target] >= 0.1 and fraction[target] > np.delete(fraction, target).max()
@@ -18969,7 +18979,8 @@ from cerberus.loss import (
 )
 
 logger = logging.getLogger(__name__)
-from cerberus.layers import DilatedResidualBlock, one_vs_rest_contrast
+from cerberus.contrast import standard_basis
+from cerberus.layers import DilatedResidualBlock
 from cerberus.metrics import (
     CountProfileMeanSquaredError,
     CountProfilePearsonCorrCoef,
@@ -18981,7 +18992,11 @@ from cerberus.metrics import (
     OneVsRestLogCountsMetrics,
 )
 from cerberus.output import PeakRegressionOutput, ProfileCountOutput
-from cerberus.quantity import observed_counts, observed_log_counts
+from cerberus.quantity import (
+    log_count_contrasts,
+    observed_counts,
+    observed_log_counts,
+)
 
 
 class BPNet(nn.Module):
@@ -19858,6 +19873,9 @@ class MultitaskBPNetOneVsRestLoss(MultitaskBPNetLoss):
     Both predicted and observed contrasts operate directly in the absolute
     loss's ``log(count + count_pseudocount)`` space. Contrasts are derived from
     ordinary ``log_counts``; no model-specific output or saved matrix is used.
+    The pair is :func:`cerberus.quantity.log_count_contrasts` on the one-vs-rest
+    :class:`~cerberus.contrast.ContrastBasis`, the same pair
+    :class:`~cerberus.metrics.OneVsRestLogCountsMetrics` reports.
     The loss averages all ``num_tasks`` redundant OVR coordinates through
     :func:`torch.nn.functional.huber_loss`'s mean reduction.
     """
@@ -19901,9 +19919,13 @@ class MultitaskBPNetOneVsRestLoss(MultitaskBPNetLoss):
         log_counts = profile_count_output.log_counts.float()
         if log_counts.ndim != 2 or log_counts.shape[-1] != self.num_tasks:
             raise ValueError(f"Expected log_counts shaped (batch, {self.num_tasks})")
-        predicted_contrasts = one_vs_rest_contrast(log_counts)
-        target_log_counts = observed_log_counts(targets.float(), self.count_pseudocount)
-        target_contrasts = one_vs_rest_contrast(target_log_counts)
+        predicted_contrasts, target_contrasts = log_count_contrasts(
+            log_counts,
+            targets.float(),
+            standard_basis("one_vs_rest", self.num_tasks),
+            pseudocount=self.count_pseudocount,
+            includes_pseudocount=True,
+        )
         components["differential_loss"] = F.huber_loss(
             predicted_contrasts,
             target_contrasts,

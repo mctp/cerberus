@@ -375,6 +375,21 @@ def test_pair_basis_is_the_cached_delta_between_two_channels():
         pair_basis(5, 2, 2)
 
 
+def test_edit_panel_mean_ovr_drop_is_a_one_vs_rest_row():
+    """selectivity_metrics now reads mean_ovr_drop from the basis; it used ``rest.mean()``."""
+    from cerberus.interpret import selectivity_metrics
+
+    drops = random_values(20, 7, seed=11)
+    for drop in drops:
+        for target in range(7):
+            metrics = selectivity_metrics(drop, target)
+            legacy = drop[target] - np.delete(drop, target).mean()
+            assert metrics["mean_ovr_drop"] == pytest.approx(legacy, rel=0, abs=1e-14)
+            assert metrics["mean_ovr_drop"] == pytest.approx(
+                metrics["target_log_drop"] - metrics["mean_rest_log_drop"], abs=1e-14
+            )
+
+
 # --------------------------------------------------------------------------- persistence
 
 

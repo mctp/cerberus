@@ -11,8 +11,7 @@ from cerberus.output import (
     ProfileLogRates,
     reduce_peak_regression_tensors,
 )
-from cerberus.pseudocount import _log_count_plus_pseudocount
-from cerberus.quantity import observed_log_counts
+from cerberus.quantity import log_count_deltas, observed_log_counts
 from cerberus.samplers import PEAK_INTERVAL_SOURCES
 from cerberus.utils import import_class
 
@@ -954,12 +953,13 @@ class DifferentialCountLoss(nn.Module):
                 f"{tuple(targets.shape)}"
             )
 
-        counts = targets.float().sum(dim=-1)  # (B, N)
-        pc = self.delta_count_pseudocount
-        target_delta = torch.log((counts[:, b] + pc) / (counts[:, a] + pc))  # (B,)
-        delta_pred = _log_count_plus_pseudocount(
-            log_counts[:, b], pc
-        ) - _log_count_plus_pseudocount(log_counts[:, a], pc)  # (B,)
+        delta_pred, target_delta = log_count_deltas(  # (B,), (B,)
+            log_counts,
+            targets.float(),
+            a,
+            b,
+            pseudocount=self.delta_count_pseudocount,
+        )
         return F.mse_loss(delta_pred, target_delta)
 
     def loss_components(

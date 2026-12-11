@@ -15,6 +15,12 @@ from cerberus.interpret import (
     LogCountsReadout,
     WeightedReadout,
 )
+from cerberus.loss import DifferentialCountLoss
+from cerberus.metrics import (
+    _extract_differential_log_count_pairs,
+    _extract_one_vs_rest_log_count_pairs,
+)
+from cerberus.models.bpnet import MultitaskBPNetOneVsRestLoss
 from cerberus.models.chrombpnet import MultitaskChromBPNet
 from cerberus.output import ProfileCountOutput
 from cerberus.pseudocount import _log_count_plus_pseudocount
@@ -22,6 +28,7 @@ from cerberus.quantity import (
     BRANCHES,
     OUTPUTS,
     log_count_contrasts,
+    log_count_deltas,
     observed_counts,
     observed_log_counts,
     predicted_log_counts,
@@ -167,6 +174,89 @@ def test_pair_log_count_contrasts_equal_the_previous_delta_arithmetic(a: int, b:
     assert predicted.shape == observed.shape == (B, 1)
     torch.testing.assert_close(observed[:, 0], legacy_observed, rtol=0, atol=0)
     torch.testing.assert_close(predicted[:, 0], legacy_predicted, rtol=0, atol=0)
+
+
+def legacy_delta_pair(
+    log_counts: torch.Tensor, targets: torch.Tensor, a: int, b: int, pseudocount: float
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """DifferentialCountLoss and the differential metric extractor as they were written before."""
+    counts = targets.sum(dim=-1)
+    observed = torch.log((counts[:, b] + pseudocount) / (counts[:, a] + pseudocount))
+    predicted = _log_count_plus_pseudocount(
+        log_counts[:, b], pseudocount
+    ) - _log_count_plus_pseudocount(log_counts[:, a], pseudocount)
+    return predicted, observed
+
+
+@pytest.mark.parametrize(("a", "b"), [(0, 1), (3, 1)])
+@pytest.mark.parametrize("pseudocount", [0.0, 1.0, 42.0])
+def test_log_count_deltas_feed_the_delta_loss_and_its_metrics_unchanged(
+    a: int, b: int, pseudocount: float
+):
+    output, targets = model_output(), observed_tracks() + 1.0
+    legacy_predicted, legacy_observed = legacy_delta_pair(
+        output.log_counts, targets, a, b, pseudocount
+    )
+    predicted, observed = log_count_deltas(
+        output.log_counts, targets, a, b, pseudocount=pseudocount
+    )
+    assert predicted.shape == observed.shape == (B,)
+    torch.testing.assert_close(predicted, legacy_predicted, rtol=0, atol=0)
+    torch.testing.assert_close(observed, legacy_observed, rtol=0, atol=0)
+
+    metric_predicted, metric_observed = _extract_differential_log_count_pairs(
+        output, targets, a, b, pseudocount
+    )
+    torch.testing.assert_close(metric_predicted, legacy_predicted, rtol=0, atol=0)
+    torch.testing.assert_close(metric_observed, legacy_observed, rtol=0, atol=0)
+
+    loss = DifferentialCountLoss(a, b, pseudocount)(output, targets)
+    torch.testing.assert_close(
+        loss,
+        torch.nn.functional.mse_loss(legacy_predicted, legacy_observed),
+        rtol=0,
+        atol=0,
+    )
+
+
+def test_log_count_deltas_accept_targets_with_more_channels_than_the_count_head():
+    output, targets = model_output(), observed_tracks()
+    wider = torch.cat([targets, targets[:, :1]], dim=1)
+    narrow = log_count_deltas(output.log_counts, targets, 0, 2, pseudocount=1.0)
+    wide = log_count_deltas(output.log_counts, wider, 0, 2, pseudocount=1.0)
+    torch.testing.assert_close(wide[0], narrow[0], rtol=0, atol=0)
+    torch.testing.assert_close(wide[1], narrow[1], rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("pseudocount", [1.0, 13.5])
+def test_one_vs_rest_loss_and_metric_use_the_same_unchanged_pair(pseudocount: float):
+    output, targets = model_output(), observed_tracks()
+
+    def legacy_ovr(values: torch.Tensor) -> torch.Tensor:
+        return values - (values.sum(dim=-1, keepdim=True) - values) / (
+            values.shape[-1] - 1
+        )
+
+    legacy_predicted = legacy_ovr(output.log_counts.float())
+    legacy_observed = legacy_ovr(torch.log(targets.sum(dim=-1) + pseudocount))
+    predicted, observed = _extract_one_vs_rest_log_count_pairs(
+        output, targets, num_tasks=T, count_pseudocount=pseudocount
+    )
+    torch.testing.assert_close(predicted, legacy_predicted, rtol=0, atol=0)
+    torch.testing.assert_close(observed, legacy_observed, rtol=0, atol=0)
+
+    criterion = MultitaskBPNetOneVsRestLoss(
+        num_tasks=T,
+        differential_weight=1.0,
+        huber_delta=0.5,
+        count_pseudocount=pseudocount,
+    )
+    torch.testing.assert_close(
+        criterion.loss_components(output, targets)["differential_loss"],
+        torch.nn.functional.huber_loss(legacy_predicted, legacy_observed, delta=0.5),
+        rtol=0,
+        atol=0,
+    )
 
 
 # --------------------------------------------------------------------------- Quantity

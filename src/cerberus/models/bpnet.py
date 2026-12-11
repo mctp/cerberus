@@ -15,7 +15,8 @@ from cerberus.loss import (
 )
 
 logger = logging.getLogger(__name__)
-from cerberus.layers import DilatedResidualBlock, one_vs_rest_contrast
+from cerberus.contrast import standard_basis
+from cerberus.layers import DilatedResidualBlock
 from cerberus.metrics import (
     CountProfileMeanSquaredError,
     CountProfilePearsonCorrCoef,
@@ -27,7 +28,11 @@ from cerberus.metrics import (
     OneVsRestLogCountsMetrics,
 )
 from cerberus.output import PeakRegressionOutput, ProfileCountOutput
-from cerberus.quantity import observed_counts, observed_log_counts
+from cerberus.quantity import (
+    log_count_contrasts,
+    observed_counts,
+    observed_log_counts,
+)
 
 
 class BPNet(nn.Module):
@@ -904,6 +909,9 @@ class MultitaskBPNetOneVsRestLoss(MultitaskBPNetLoss):
     Both predicted and observed contrasts operate directly in the absolute
     loss's ``log(count + count_pseudocount)`` space. Contrasts are derived from
     ordinary ``log_counts``; no model-specific output or saved matrix is used.
+    The pair is :func:`cerberus.quantity.log_count_contrasts` on the one-vs-rest
+    :class:`~cerberus.contrast.ContrastBasis`, the same pair
+    :class:`~cerberus.metrics.OneVsRestLogCountsMetrics` reports.
     The loss averages all ``num_tasks`` redundant OVR coordinates through
     :func:`torch.nn.functional.huber_loss`'s mean reduction.
     """
@@ -947,9 +955,13 @@ class MultitaskBPNetOneVsRestLoss(MultitaskBPNetLoss):
         log_counts = profile_count_output.log_counts.float()
         if log_counts.ndim != 2 or log_counts.shape[-1] != self.num_tasks:
             raise ValueError(f"Expected log_counts shaped (batch, {self.num_tasks})")
-        predicted_contrasts = one_vs_rest_contrast(log_counts)
-        target_log_counts = observed_log_counts(targets.float(), self.count_pseudocount)
-        target_contrasts = one_vs_rest_contrast(target_log_counts)
+        predicted_contrasts, target_contrasts = log_count_contrasts(
+            log_counts,
+            targets.float(),
+            standard_basis("one_vs_rest", self.num_tasks),
+            pseudocount=self.count_pseudocount,
+            includes_pseudocount=True,
+        )
         components["differential_loss"] = F.huber_loss(
             predicted_contrasts,
             target_contrasts,

@@ -73,8 +73,17 @@ accessibility. Profile logits are defined only up to a constant per task, so
 The log-count contract itself is a set of functions on tensors in `cerberus.quantity`, called by
 the losses and metrics: `observed_counts`, `observed_log_counts`
 (`log(sum_l targets + pseudocount)`), `predicted_log_counts` (the count head in the same
-`log(count + pseudocount)` space), `total_log_counts` (one value per locus over all tasks) and
-`log_count_contrasts` (predicted and observed log counts on one `ContrastBasis`).
+`log(count + pseudocount)` space), `total_log_counts` (one value per locus over all tasks),
+`log_count_contrasts` (predicted and observed log counts on one `ContrastBasis`) and
+`log_count_deltas` (predicted and observed log fold change between two channels).
+
+The contrast-space losses and metrics are built from those two functions, so a loss and the
+metric reported for it read the same pair of tensors:
+
+| Contrast | Loss | Metric | Shared pair |
+|---|---|---|---|
+| one-vs-rest | `MultitaskBPNetOneVsRestLoss` | `OneVsRestLogCountsMetrics` | `log_count_contrasts` on `ContrastBasis.one_vs_rest` |
+| delta between two channels | `DifferentialCountLoss`, `MultitaskBPNetJointDifferentialLoss` | `DifferentialLogCounts*` metrics | `log_count_deltas` (a `pair_basis` row) |
 
 ### Contrast bases
 
