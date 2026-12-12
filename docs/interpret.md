@@ -48,6 +48,7 @@ say "log counts" use the same number.
 | `output` | `"log_counts"` | the count head, `(B, T)` |
 | | `"profile_window_sum"` | profile logits summed over `window` output bins |
 | | `"pred_count_window_sum"` | `softmax(logits) * exp(log_counts)` summed over `window` |
+| | `"profile_shape"` | how far the predicted profile is from flat: `sum_l p_l * (z_l - mean(z))`, `p = softmax(z)` detached |
 | `branch` | `"total"` | the model's output |
 | | `"accessibility"` | a bias-factorized model's accessibility branch, without the Tn5 bias branch (`ChromBPNet.accessibility_log_counts`, `ChromBPNet.accessibility_output`) |
 | `window` | `(start, end)` or `None` | output bins of the two window sums; `None` is every bin, one bin is `(i, i + 1)` |
@@ -69,6 +70,25 @@ scalar = WeightedReadout(footprint.readout(model), basis.row("CD14_vs_CD16"))
 A model trained without a bias branch has no `"accessibility"` branch: its total already is
 accessibility. Profile logits are defined only up to a constant per task, so
 `"profile_window_sum"` has no observed value (`quantity.has_observed` is false).
+
+`"profile_shape"` (`cerberus.quantity.profile_shape`) is the profile attribution target of BPNet
+and ChromBPNet, read for each task. `"log_counts"` asks which bases change how many reads a region
+has; `"profile_shape"` asks which bases change where the reads fall, and does not depend on the
+count head.
+
+- **Value.** Logits `[2, 0, 0, -2]` give probabilities `[0.776, 0.105, 0.105, 0.014]` and the
+  value `0.776 * 2 + 0.014 * (-2) = 1.52`. A flat profile gives 0. The value equals
+  `KL(p || uniform) + KL(uniform || p)` and does not change when a constant is added to the logits.
+- **Gradient.** The probabilities are detached, so they act as fixed weights
+  (`d value / d z_l = p_l - 1 / L`), as in BPNet and ChromBPNet.
+- **Window.** It reads every output bin and takes no `window`. It has no observed value.
+- **Tn5 bias.** Enzyme sequence preference changes where reads fall much more than how many there
+  are, so it enters this quantity. On a bias-factorized model, read `branch="accessibility"`.
+
+```python
+shape = Quantity("profile_shape", branch="accessibility")
+scalar = WeightedReadout(shape.readout(model), basis.row("CD14"))
+```
 
 The log-count contract itself is a set of functions on tensors in `cerberus.quantity`, called by
 the losses and metrics: `observed_counts`, `observed_log_counts`

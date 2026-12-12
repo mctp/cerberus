@@ -864,9 +864,10 @@ Common interpretation target modes (`--target-mode`):
 | `profile_window_sum` | Attribution to summed profile logits in `[start:end)` (`--window-start`, `--window-end`) |
 | `pred_count_bin` | Attribution to one predicted count bin (softmax(logits) × exp(log_counts)) |
 | `pred_count_window_sum` | Attribution to summed predicted counts in a window |
+| `profile_shape` | Attribution to the shape of the predicted profile (BPNet / ChromBPNet profile target), independent of total counts |
 | `one_vs_rest_log_counts` | Attribution to one task's log count minus the mean of all other task log counts |
 
-`tools/export_tfmodisco_inputs.py` drives the six single-channel modes,
+`tools/export_tfmodisco_inputs.py` drives the seven single-channel modes,
 including `one_vs_rest_log_counts`. The two delta modes — `delta_log_counts`
 and `delta_profile_window_sum` — are also accepted directly and are produced
 by `tools/train_multitask_differential_bpnet.py --interpret` for
@@ -877,7 +878,7 @@ below for direct library-level use.
 
 All cerberus attribution paths (Captum IG / DeepLIFTSHAP, exact ISM, Taylor-ISM, TPCAV) require a scalar-output `nn.Module` to differentiate. `cerberus.interpret.AttributionTarget` is the wrapper that reduces a cerberus model's multi-channel / multi-bin output to one scalar per batch element. It moved from `cerberus.attribution`, which still re-exports it.
 
-One class, eight reductions. `channels` is an `int` for the six single-channel reductions and a `(cond_a_idx, cond_b_idx)` pair for the two delta reductions; arity is validated at construction time.
+One class, nine reductions. `channels` is an `int` for the seven single-channel reductions and a `(cond_a_idx, cond_b_idx)` pair for the two delta reductions; arity is validated at construction time.
 
 | Reduction | `channels` | Extra fields | Output |
 |---|---|---|---|
@@ -886,6 +887,7 @@ One class, eight reductions. `channels` is an `int` for the six single-channel r
 | `profile_window_sum` | `int` | `window_start` / `window_end` *(default full)* | `logits[:, channels, start:end].sum(-1)` |
 | `pred_count_bin` | `int` | `bin_index` | softmax(logits) × exp(log_counts), one bin |
 | `pred_count_window_sum` | `int` | `window_start` / `window_end` | softmax(logits) × exp(log_counts), summed over window |
+| `profile_shape` | `int` | — | `sum_l softmax(z)_l × (z_l − mean(z))` over every bin of `logits[:, channels]`, softmax detached |
 | `one_vs_rest_log_counts` | `int` | — | `log_counts[:, channels]` minus the mean over every other channel |
 | `delta_log_counts` | `(int, int)` | — | `log_counts[:, b] − log_counts[:, a]` |
 | `delta_profile_window_sum` | `(int, int)` | `window_start` / `window_end` | `(logits[:, b] − logits[:, a])[:, start:end].sum(-1)` |
@@ -1180,7 +1182,7 @@ units, `readout.quantity` and `readout.basis`.
 | `objective` | profile + count, plus any combination of terms (softmax KL, cosine, PCA or lineage weighting) |
 | `recipe` | optimizer, schedule, Base/Fine stages, checkpoint selection rule, augmentation |
 | `pretraining` | scratch, initialized from a checkpoint |
-| `readout.quantity` | which per-task output is read. `output`: log counts, profile window sum, predicted count window sum; `branch`: total, or accessibility (Tn5 bias branch left out). Score time |
+| `readout.quantity` | which per-task output is read. `output`: log counts, profile window sum, predicted count window sum, profile shape; `branch`: total, or accessibility (Tn5 bias branch left out). Score time |
 | `readout.basis` | how the tasks are combined, a [`ContrastBasis`](interpret.md) kind: absolute, one-vs-rest, pairwise, lineage, PCA, custom rows. Score time |
 | `attribution` | saliency, Integrated Gradients, Expected IG, ISM, occlusion, DeepLIFT-SHAP (score time) |
 | `seed` | random seed |
@@ -2731,6 +2733,7 @@ say "log counts" use the same number.
 | `output` | `"log_counts"` | the count head, `(B, T)` |
 | | `"profile_window_sum"` | profile logits summed over `window` output bins |
 | | `"pred_count_window_sum"` | `softmax(logits) * exp(log_counts)` summed over `window` |
+| | `"profile_shape"` | how far the predicted profile is from flat: `sum_l p_l * (z_l - mean(z))`, `p = softmax(z)` detached |
 | `branch` | `"total"` | the model's output |
 | | `"accessibility"` | a bias-factorized model's accessibility branch, without the Tn5 bias branch (`ChromBPNet.accessibility_log_counts`, `ChromBPNet.accessibility_output`) |
 | `window` | `(start, end)` or `None` | output bins of the two window sums; `None` is every bin, one bin is `(i, i + 1)` |
@@ -2752,6 +2755,25 @@ scalar = WeightedReadout(footprint.readout(model), basis.row("CD14_vs_CD16"))
 A model trained without a bias branch has no `"accessibility"` branch: its total already is
 accessibility. Profile logits are defined only up to a constant per task, so
 `"profile_window_sum"` has no observed value (`quantity.has_observed` is false).
+
+`"profile_shape"` (`cerberus.quantity.profile_shape`) is the profile attribution target of BPNet
+and ChromBPNet, read for each task. `"log_counts"` asks which bases change how many reads a region
+has; `"profile_shape"` asks which bases change where the reads fall, and does not depend on the
+count head.
+
+- **Value.** Logits `[2, 0, 0, -2]` give probabilities `[0.776, 0.105, 0.105, 0.014]` and the
+  value `0.776 * 2 + 0.014 * (-2) = 1.52`. A flat profile gives 0. The value equals
+  `KL(p || uniform) + KL(uniform || p)` and does not change when a constant is added to the logits.
+- **Gradient.** The probabilities are detached, so they act as fixed weights
+  (`d value / d z_l = p_l - 1 / L`), as in BPNet and ChromBPNet.
+- **Window.** It reads every output bin and takes no `window`. It has no observed value.
+- **Tn5 bias.** Enzyme sequence preference changes where reads fall much more than how many there
+  are, so it enters this quantity. On a bias-factorized model, read `branch="accessibility"`.
+
+```python
+shape = Quantity("profile_shape", branch="accessibility")
+scalar = WeightedReadout(shape.readout(model), basis.row("CD14"))
+```
 
 The log-count contract itself is a set of functions on tensors in `cerberus.quantity`, called by
 the losses and metrics: `observed_counts`, `observed_log_counts`
@@ -15625,6 +15647,7 @@ TARGET_REDUCTIONS = {
     "profile_window_sum",
     "pred_count_bin",
     "pred_count_window_sum",
+    "profile_shape",
     "one_vs_rest_log_counts",
     "delta_log_counts",
     "delta_profile_window_sum",
@@ -15651,7 +15674,7 @@ class AttributionTarget(torch.nn.Module):
     of a :class:`~cerberus.contrast.ContrastBasis`;
     :data:`cerberus.components.TARGET_REDUCTION_READOUT` lists the pairs.
 
-    ``channels`` is either a single ``int`` (for the five single-channel
+    ``channels`` is either a single ``int`` (for the single-channel
     reductions) or a ``(cond_a_idx, cond_b_idx)`` pair (for the two delta
     reductions, which compute ``f_B - f_A``). Arity is validated at
     construction time.
@@ -15673,6 +15696,13 @@ class AttributionTarget(torch.nn.Module):
 
     ``"pred_count_window_sum"``
         Softmax-normalised profile × ``exp(log_counts)`` summed over a window.
+
+    ``"profile_shape"``
+        :func:`cerberus.quantity.profile_shape` of one channel:
+        ``sum_l softmax(z)_l * (z_l - mean(z))`` over every output bin, with the
+        softmax weights detached. The profile attribution target of BPNet and
+        ChromBPNet: which bases decide where reads fall, independently of how
+        many there are.
 
     ``"delta_log_counts"``
         ``log_counts[:, channels[1]] - log_counts[:, channels[0]]``. Attributes
@@ -15792,6 +15822,10 @@ class AttributionTarget(torch.nn.Module):
                 window = self._resolve_window(length)
             quantity = Quantity(_WINDOW_REDUCTIONS[self.reduction], window=window)
             return quantity.predicted(out)[:, channel]
+
+        if self.reduction == "profile_shape":
+            channel = self._check_single_channel(logits.shape[1])
+            return Quantity("profile_shape").predicted(out)[:, channel]
 
         if self.reduction == "delta_log_counts":
             a, b = self._check_delta_channels(log_counts.shape[-1])

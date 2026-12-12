@@ -14,6 +14,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   adapter is introduced.
 
 ### Added
+- **`Quantity("profile_shape")`: the profile attribution target of BPNet and
+  ChromBPNet.** `cerberus.quantity.profile_shape(logits)` reads, for each
+  task, `sum_l p_l * (z_l - mean(z))` with `p = softmax(z)` over the output
+  bins and `p` detached (ChromBPNet's `get_weightedsum_meannormed_logits`).
+  The value is 0 for a flat profile, equals
+  `KL(p || uniform) + KL(uniform || p)`, and does not depend on the count
+  head, so it attributes where reads fall and `log_counts` attributes how
+  many there are. It is a fourth `Quantity.output` (both branches, no
+  `window`, no observed value) and a ninth `AttributionTarget` reduction
+  (`--target-mode profile_shape` in `tools/export_tfmodisco_inputs.py`). The
+  existing `profile_window_sum` sums raw logits, which over the whole window
+  is the per-task constant the softmax ignores.
 - **`cerberus.loss.LogCountSoftmaxKLLoss` and
   `cerberus.metrics.LogCountRegressionMetricCollection`: training scalar
   log-count models through the standard pipeline.** Both read

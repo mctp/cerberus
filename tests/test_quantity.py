@@ -32,6 +32,7 @@ from cerberus.quantity import (
     observed_counts,
     observed_log_counts,
     predicted_log_counts,
+    profile_shape,
     total_log_counts,
 )
 
@@ -275,6 +276,8 @@ def test_quantity_validates_its_arguments():
         Quantity("log_counts", branch="bias")
     with pytest.raises(ValueError, match="not log_counts"):
         Quantity("log_counts", window=(0, 4))
+    with pytest.raises(ValueError, match="not profile_shape"):
+        Quantity("profile_shape", window=(0, 4))
     with pytest.raises(ValueError, match="0 <= start < end"):
         Quantity("profile_window_sum", window=(4, 4))
 
@@ -333,10 +336,82 @@ def test_observed_matches_the_predicted_quantity():
         rtol=0,
         atol=0,
     )
-    profile = Quantity("profile_window_sum")
-    assert not profile.has_observed and Quantity("log_counts").has_observed
-    with pytest.raises(ValueError, match="no observed value"):
-        profile.observed(targets)
+    assert Quantity("log_counts").has_observed
+    assert Quantity("pred_count_window_sum").has_observed
+    for output in ("profile_window_sum", "profile_shape"):
+        profile = Quantity(output)
+        assert not profile.has_observed
+        with pytest.raises(ValueError, match="no observed value"):
+            profile.observed(targets)
+
+
+# --------------------------------------------------------------------------- profile shape
+
+
+def test_profile_shape_is_the_probability_weighted_mean_centred_logit_sum():
+    logits = model_output().logits.double()
+    probs = torch.softmax(logits, dim=-1)
+    centred = logits - logits.mean(dim=-1, keepdim=True)
+    shape = profile_shape(logits)
+    assert shape.shape == (B, T)
+    torch.testing.assert_close(shape, (probs * centred).sum(-1))
+    torch.testing.assert_close(
+        Quantity("profile_shape").predicted(model_output()),
+        profile_shape(model_output().logits),
+        rtol=0,
+        atol=0,
+    )
+    # The worked example of docs/interpret.md.
+    example = torch.tensor([[[2.0, 0.0, 0.0, -2.0]]], dtype=torch.float64)
+    assert profile_shape(example).item() == pytest.approx(1.5232, abs=1e-4)
+    with pytest.raises(ValueError, match=r"\(B, T, L\)"):
+        profile_shape(logits[0, 0])
+
+
+def test_profile_shape_measures_the_distance_from_a_flat_profile():
+    logits = model_output().logits.double()
+    shape = profile_shape(logits)
+    # Symmetric KL divergence between the predicted profile and the uniform one.
+    log_probs = torch.log_softmax(logits, dim=-1)
+    probs, log_uniform = log_probs.exp(), -torch.log(torch.tensor(float(L)))
+    symmetric_kl = (probs * (log_probs - log_uniform)).sum(-1) + (
+        (log_uniform - log_probs) / L
+    ).sum(-1)
+    torch.testing.assert_close(shape, symmetric_kl)
+    assert bool((shape > 0).all())
+    # A flat profile scores 0; a constant added to one task's logits changes nothing.
+    torch.testing.assert_close(
+        profile_shape(torch.full((B, T, L), 3.5, dtype=torch.float64)),
+        torch.zeros(B, T, dtype=torch.float64),
+    )
+    offset = torch.randn(B, T, 1, dtype=torch.float64) * 10
+    torch.testing.assert_close(profile_shape(logits + offset), shape)
+
+
+def test_profile_shape_does_not_depend_on_the_count_head():
+    output = model_output()
+    doubled = ProfileCountOutput(
+        logits=output.logits, log_counts=output.log_counts + 0.7
+    )
+    quantity = Quantity("profile_shape")
+    torch.testing.assert_close(
+        quantity.predicted(doubled), quantity.predicted(output), rtol=0, atol=0
+    )
+
+
+def test_profile_shape_gradient_treats_the_probabilities_as_fixed_weights():
+    logits = model_output().logits.double().requires_grad_()
+    (gradient,) = torch.autograd.grad(profile_shape(logits).sum(), logits)
+    # d/dz_l of sum_l w_l (z_l - mean z) with w fixed is w_l - 1 / L.
+    torch.testing.assert_close(gradient, torch.softmax(logits.detach(), -1) - 1.0 / L)
+    # With the weights attached the gradient differs: the definition is BPNet's, not the
+    # gradient of the symmetric KL divergence.
+    logits2 = logits.detach().clone().requires_grad_()
+    centred = logits2 - logits2.mean(-1, keepdim=True)
+    (attached,) = torch.autograd.grad(
+        (torch.softmax(centred, -1) * centred).sum(), logits2
+    )
+    assert not torch.allclose(gradient, attached)
 
 
 # --------------------------------------------------------------------------- readouts
@@ -442,6 +517,11 @@ def legacy_attribution_target(
         return predicted_counts(channels)[:, bin_index]
     if reduction == "pred_count_window_sum":
         return predicted_counts(channels)[:, start:end].sum(dim=-1)
+    if reduction == "profile_shape":
+        # Added after cerberus.quantity; the formula, written out.
+        row = logits[:, channels, :]
+        centred = row - row.mean(dim=-1, keepdim=True)
+        return (torch.softmax(centred, dim=-1) * centred).sum(dim=-1)
     assert reduction == "one_vs_rest_log_counts"
     target = log_counts[:, channels]
     return target - (log_counts.sum(dim=-1) - target) / (log_counts.shape[-1] - 1)
@@ -504,7 +584,7 @@ def test_every_attribution_target_is_a_quantity_read_on_a_basis_row(reduction: s
     output_name, kind = TARGET_REDUCTION_READOUT[reduction]
     bin_index, start, end = 11, 5, 29
     window = None
-    if output_name != "log_counts":
+    if output_name.endswith("_window_sum"):
         window = (
             (bin_index, bin_index + 1) if reduction.endswith("_bin") else (start, end)
         )

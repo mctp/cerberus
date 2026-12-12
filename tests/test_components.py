@@ -129,7 +129,12 @@ def test_readout_is_a_quantity_and_a_basis():
     assert readout.units == ("readout.quantity", "readout.basis")
     quantity, basis = (dict(part.fields) for part in readout.parts)
     assert quantity == {
-        "output": ("log_counts", "profile_window_sum", "pred_count_window_sum"),
+        "output": (
+            "log_counts",
+            "profile_window_sum",
+            "pred_count_window_sum",
+            "profile_shape",
+        ),
         "branch": ("total", "accessibility"),
     }
     assert basis == {"kind": CONTRAST_KINDS}

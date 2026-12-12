@@ -20,8 +20,8 @@ objective          profile + count, plus any combination of terms (softmax KL, c
                    lineage weighting, ...)
 recipe             optimizer, schedule, Base/Fine stages, checkpoint selection rule, augmentation
 pretraining        scratch, initialized from a checkpoint
-readout.quantity   output: log counts, profile window sum, predicted count window sum;
-                   branch: total, accessibility (Tn5 bias branch left out) (score time)
+readout.quantity   output: log counts, profile window sum, predicted count window sum, profile
+                   shape; branch: total, accessibility (Tn5 bias branch left out) (score time)
 readout.basis      absolute, one-vs-rest, pairwise, lineage, PCA, custom rows (score time)
 attribution        saliency, Integrated Gradients, Expected IG, ISM, occlusion, DeepLIFT-SHAP
                    (score time)
@@ -187,6 +187,7 @@ TARGET_REDUCTION_READOUT: dict[str, tuple[str, str]] = {
     "profile_window_sum": ("profile_window_sum", "absolute"),
     "pred_count_bin": ("pred_count_window_sum", "absolute"),
     "pred_count_window_sum": ("pred_count_window_sum", "absolute"),
+    "profile_shape": ("profile_shape", "absolute"),
     "one_vs_rest_log_counts": ("log_counts", "one_vs_rest"),
     "delta_log_counts": ("log_counts", "pairwise"),
     "delta_profile_window_sum": ("profile_window_sum", "pairwise"),

@@ -127,6 +127,7 @@ TARGET_REDUCTIONS = {
     "profile_window_sum",
     "pred_count_bin",
     "pred_count_window_sum",
+    "profile_shape",
     "one_vs_rest_log_counts",
     "delta_log_counts",
     "delta_profile_window_sum",
@@ -153,7 +154,7 @@ class AttributionTarget(torch.nn.Module):
     of a :class:`~cerberus.contrast.ContrastBasis`;
     :data:`cerberus.components.TARGET_REDUCTION_READOUT` lists the pairs.
 
-    ``channels`` is either a single ``int`` (for the five single-channel
+    ``channels`` is either a single ``int`` (for the single-channel
     reductions) or a ``(cond_a_idx, cond_b_idx)`` pair (for the two delta
     reductions, which compute ``f_B - f_A``). Arity is validated at
     construction time.
@@ -175,6 +176,13 @@ class AttributionTarget(torch.nn.Module):
 
     ``"pred_count_window_sum"``
         Softmax-normalised profile × ``exp(log_counts)`` summed over a window.
+
+    ``"profile_shape"``
+        :func:`cerberus.quantity.profile_shape` of one channel:
+        ``sum_l softmax(z)_l * (z_l - mean(z))`` over every output bin, with the
+        softmax weights detached. The profile attribution target of BPNet and
+        ChromBPNet: which bases decide where reads fall, independently of how
+        many there are.
 
     ``"delta_log_counts"``
         ``log_counts[:, channels[1]] - log_counts[:, channels[0]]``. Attributes
@@ -294,6 +302,10 @@ class AttributionTarget(torch.nn.Module):
                 window = self._resolve_window(length)
             quantity = Quantity(_WINDOW_REDUCTIONS[self.reduction], window=window)
             return quantity.predicted(out)[:, channel]
+
+        if self.reduction == "profile_shape":
+            channel = self._check_single_channel(logits.shape[1])
+            return Quantity("profile_shape").predicted(out)[:, channel]
 
         if self.reduction == "delta_log_counts":
             a, b = self._check_delta_channels(log_counts.shape[-1])

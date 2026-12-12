@@ -51,7 +51,8 @@ def test_target_reductions_constant() -> None:
     assert "one_vs_rest_log_counts" in TARGET_REDUCTIONS
     assert "delta_log_counts" in TARGET_REDUCTIONS
     assert "delta_profile_window_sum" in TARGET_REDUCTIONS
-    assert len(TARGET_REDUCTIONS) == 8
+    assert "profile_shape" in TARGET_REDUCTIONS
+    assert len(TARGET_REDUCTIONS) == 9
 
 
 def test_n_nucleotides_constant() -> None:

@@ -53,7 +53,7 @@ units, `readout.quantity` and `readout.basis`.
 | `objective` | profile + count, plus any combination of terms (softmax KL, cosine, PCA or lineage weighting) |
 | `recipe` | optimizer, schedule, Base/Fine stages, checkpoint selection rule, augmentation |
 | `pretraining` | scratch, initialized from a checkpoint |
-| `readout.quantity` | which per-task output is read. `output`: log counts, profile window sum, predicted count window sum; `branch`: total, or accessibility (Tn5 bias branch left out). Score time |
+| `readout.quantity` | which per-task output is read. `output`: log counts, profile window sum, predicted count window sum, profile shape; `branch`: total, or accessibility (Tn5 bias branch left out). Score time |
 | `readout.basis` | how the tasks are combined, a [`ContrastBasis`](interpret.md) kind: absolute, one-vs-rest, pairwise, lineage, PCA, custom rows. Score time |
 | `attribution` | saliency, Integrated Gradients, Expected IG, ISM, occlusion, DeepLIFT-SHAP (score time) |
 | `seed` | random seed |

@@ -10,8 +10,10 @@ are combined afterwards (one task, one-vs-rest, a lineage balance, ...) is a
 Two choices define a quantity:
 
 - ``output``: ``"log_counts"`` (the count head), ``"profile_window_sum"`` (profile logits summed
-  over a window of output bins) or ``"pred_count_window_sum"`` (predicted counts,
-  ``softmax(logits) * exp(log_counts)``, summed over a window).
+  over a window of output bins), ``"pred_count_window_sum"`` (predicted counts,
+  ``softmax(logits) * exp(log_counts)``, summed over a window) or ``"profile_shape"`` (how far
+  the predicted profile is from flat, :func:`profile_shape`; the profile attribution target of
+  BPNet and ChromBPNet).
 - ``branch``: ``"total"`` (the model's output) or ``"accessibility"`` (a bias-factorized model's
   accessibility branch alone, without the Tn5 bias branch). A model without a bias branch has no
   ``"accessibility"`` branch; its total already is accessibility.
@@ -44,7 +46,10 @@ import torch
 from cerberus.contrast import ContrastBasis, pair_basis
 from cerberus.pseudocount import _log_count_plus_pseudocount
 
-OUTPUTS = ("log_counts", "profile_window_sum", "pred_count_window_sum")
+OUTPUTS = ("log_counts", "profile_window_sum", "pred_count_window_sum", "profile_shape")
+# Outputs that take a ``window`` of output bins, and outputs the observed tracks also have.
+_WINDOW_OUTPUTS = ("profile_window_sum", "pred_count_window_sum")
+_OBSERVED_OUTPUTS = ("log_counts", "pred_count_window_sum")
 BRANCHES = ("total", "accessibility")
 
 
@@ -169,6 +174,31 @@ def log_count_deltas(
     return predicted[..., 0], observed[..., 0]
 
 
+# ---------------------------------------------------------------------- profile shape
+
+
+def profile_shape(logits: torch.Tensor) -> torch.Tensor:
+    """How far each task's predicted profile is from flat: ``(B, T, L)`` to ``(B, T)``.
+
+    ``sum_l p_l * (z_l - mean_l z)`` with ``p = softmax(z)`` over the ``L`` positions of one
+    task. This is the scalar BPNet and ChromBPNet attribute for the profile head (ChromBPNet's
+    ``get_weightedsum_meannormed_logits``), computed for each task separately.
+
+    - The value does not change when a constant is added to a task's logits, is 0 for a flat
+      profile, and equals ``KL(p || uniform) + KL(uniform || p)``. It does not depend on the
+      count head, so it is the complement of ``"log_counts"``: total counts say how many reads,
+      this says how unevenly they are placed.
+    - ``p`` is detached: the gradient treats the probabilities as fixed weights, as in BPNet and
+      ChromBPNet, so ``d value / d z_l = p_l - 1 / L``. This is not the gradient of the
+      symmetric KL divergence.
+    """
+    if logits.ndim != 3:
+        raise ValueError(f"logits must be (B, T, L), got shape {tuple(logits.shape)}")
+    centred = logits - logits.mean(dim=-1, keepdim=True)
+    weights = torch.softmax(centred.detach(), dim=-1)
+    return (weights * centred).sum(dim=-1)
+
+
 # ---------------------------------------------------------------------- Quantity
 
 
@@ -179,7 +209,8 @@ class Quantity:
     Args:
         output: One of :data:`OUTPUTS`.
         branch: One of :data:`BRANCHES`. Used by :meth:`readout`, which runs the model.
-        window: ``(start, end)`` output bins of the two ``*_window_sum`` outputs; ``None`` sums
+        window: ``(start, end)`` output bins of the two ``*_window_sum`` outputs (the other
+            outputs take none); ``None`` sums
             every bin. A single bin is ``(i, i + 1)``.
     """
 
@@ -197,9 +228,9 @@ class Quantity:
                 f"Unknown branch {self.branch!r}; expected one of {BRANCHES}"
             )
         if self.window is not None:
-            if self.output == "log_counts":
+            if self.output not in _WINDOW_OUTPUTS:
                 raise ValueError(
-                    "window applies to the *_window_sum outputs, not log_counts"
+                    f"window applies to the *_window_sum outputs, not {self.output}"
                 )
             start, end = (int(v) for v in self.window)
             if not 0 <= start < end:
@@ -210,8 +241,8 @@ class Quantity:
 
     @property
     def has_observed(self) -> bool:
-        """Whether the observed tracks have a matching value (profile logits do not)."""
-        return self.output != "profile_window_sum"
+        """Whether the observed tracks have a matching value (the profile-logit outputs do not)."""
+        return self.output in _OBSERVED_OUTPUTS
 
     def _window(self, length: int) -> tuple[int, int]:
         start, end = (0, length) if self.window is None else self.window
@@ -235,6 +266,8 @@ class Quantity:
         if self.output == "log_counts":
             return output.log_counts
         logits = output.logits
+        if self.output == "profile_shape":
+            return profile_shape(logits)
         start, end = self._window(logits.shape[-1])
         if self.output == "profile_window_sum":
             return logits[:, :, start:end].sum(dim=-1)
@@ -250,13 +283,18 @@ class Quantity:
         - ``"pred_count_window_sum"``: counts in the window (``pseudocount`` is not used).
         - ``"profile_window_sum"`` has no observed value: profile logits are defined only up to
           a constant per task.
+        - ``"profile_shape"`` has no observed value: it needs the log probability of every
+          position, which is not finite where a track has no reads.
         """
         if self.output == "log_counts":
             return observed_log_counts(targets, pseudocount)
-        if self.output == "profile_window_sum":
-            raise ValueError(
-                "profile_window_sum has no observed value; compare pred_count_window_sum instead"
+        if self.output not in _OBSERVED_OUTPUTS:
+            hint = (
+                "; compare pred_count_window_sum instead"
+                if self.output == "profile_window_sum"
+                else ""
             )
+            raise ValueError(f"{self.output} has no observed value{hint}")
         if targets.ndim != 3:
             raise ValueError(
                 f"targets must be (B, T, L), got shape {tuple(targets.shape)}"
