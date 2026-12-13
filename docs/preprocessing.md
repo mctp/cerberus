@@ -99,9 +99,10 @@ cpm_scale[group] = 1_000_000 / library_size[group]
 
 ### Constitutive-anchor selection
 
-The method uses a shared consensus peak universe, but the final anchor set is
-chosen separately for each group. This is intentional and matches the
-CREsted-style peak-height normalization strategy.
+The method uses a shared consensus peak universe, but by default the final
+anchor set is chosen separately for each group. This matches the CREsted-style
+peak-height normalization strategy; `--anchor-set shared` (below) averages
+every group over the same anchors instead.
 
 For each consensus peak, the script scores a fixed-width window centered on the
 narrowPeak summit when available, otherwise on the peak center. The default
@@ -178,6 +179,36 @@ scale effects. It is not appropriate if the biological signal of interest is a
 true global increase or decrease in accessibility across an entire cell type,
 because the normalization deliberately removes that kind of global scale
 difference.
+
+### Shared anchors (`--anchor-set shared`)
+
+Per-group selection has a cost. Ranking each group's top peaks on that group's
+own signal favours peaks where the group happens to be relatively high, which
+raises its `constitutive_mean` and pulls its weight toward 1. The groups most
+unlike the reference are affected most. `--anchor-set shared` removes this by
+measuring every group on the same peaks:
+
+```text
+shared_anchors = intersection of anchors[group] over all groups
+constitutive_mean[group] = mean(cpm_matrix[shared_anchors, group])
+```
+
+The per-group anchors are built exactly as above (top peaks, low-Gini filter,
+fallback), so the shared set is the peaks that are strong and broadly
+accessible in every group. It is still selected (top peaks in every group), so
+it is not biased toward any one group, but it is not a random sample of
+constitutive peaks either. The run fails if fewer than `--min-anchor-peaks`
+peaks are shared; there is no fallback for the shared set, so raise
+`--top-k-percent` or use the default `per-group` rule. Every group's rows in
+`constitutive_anchor_peaks.tsv` then list the same peaks, and
+`normalization_metadata.json` records `anchor_set` and `n_shared_anchor_peaks`
+(the size of the intersection, reported for both rules).
+
+```bash
+python tools/scatac_normalize_pseudobulk.py \
+    path/to/pseudobulk_dir path/to/output_dir \
+    --anchor-set shared --top-k-percent 0.03
+```
 
 This mirrors CREsted's `crested.pp.normalize_peaks` approach, which computes
 normalization weights from the top values per cell type after low-Gini filtering

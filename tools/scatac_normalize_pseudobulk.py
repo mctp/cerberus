@@ -13,7 +13,8 @@ The normalization has two stages:
    takes that group's most accessible peaks, keeps the low-Gini peaks among
    them (strong but broadly accessible across groups), averages their CPM
    signal, and rescales groups so these constitutive anchors match a reference
-   anchor level.
+   anchor level.  With ``--anchor-set shared``, every group is instead averaged
+   over the same peaks: those that are anchors in all groups.
 
 Output layout:
     output_dir/
@@ -47,6 +48,7 @@ import math
 import shutil
 import tempfile
 from collections.abc import Sequence
+from functools import reduce
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal
@@ -57,6 +59,7 @@ import pybigtools
 logger = logging.getLogger(__name__)
 
 ReferenceStrategy = Literal["max", "median", "mean"]
+AnchorSet = Literal["per-group", "shared"]
 
 _DEFAULT_EXCLUDED_BIGWIGS = {"bulk.bw"}
 _PEAK_SUFFIXES = (
@@ -382,15 +385,30 @@ def _fit_constitutive_weights(
     reference_strategy: ReferenceStrategy,
     allow_anchor_fallback: bool,
     max_baseline_weight: float | None,
+    anchor_set: AnchorSet = "per-group",
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[np.ndarray], list[bool], float]:
+    """Fit one constitutive-anchor baseline weight per group.
+
+    Each group's candidate anchors are its ``top_k_percent`` strongest peaks
+    that pass the shared low-Gini cutoff.  With ``anchor_set="per-group"``
+    (CREsted's rule) each group averages its own anchors.  With
+    ``anchor_set="shared"`` every group averages the peaks that are anchors in
+    all groups, so the weights compare groups on the same regions; at least
+    ``min_anchor_peaks`` such peaks are required.
+
+    Returns ``(weights, constitutive_means, peak_gini, anchors_by_group,
+    fallback_by_group, gini_threshold)``; ``anchors_by_group`` holds the peaks
+    each group was averaged over (the same array for every group when shared).
+    """
     if not 0 < top_k_percent <= 1:
         raise ValueError("--top-k-percent must be in the interval (0, 1]")
+    if anchor_set not in ("per-group", "shared"):
+        raise ValueError(f"Unsupported anchor set: {anchor_set!r}")
 
     peak_gini = _gini_per_peak(cpm_matrix)
     gini_threshold = float(peak_gini.mean() - gini_std_threshold * peak_gini.std())
     low_gini = peak_gini <= gini_threshold
 
-    constitutive_means: list[float] = []
     anchors_by_group: list[np.ndarray] = []
     fallback_by_group: list[bool] = []
 
@@ -426,12 +444,30 @@ def _fit_constitutive_weights(
                 anchors.size,
             )
 
-        anchor_mean = float(values[anchors].mean())
+        anchors_by_group.append(np.sort(anchors))
+        fallback_by_group.append(used_fallback)
+
+    if anchor_set == "shared":
+        shared = reduce(np.intersect1d, anchors_by_group)
+        logger.info(
+            "Shared anchors: %d peaks are anchors in all %d groups (union %d)",
+            shared.size,
+            len(groups),
+            np.unique(np.concatenate(anchors_by_group)).size,
+        )
+        if shared.size < max(1, min_anchor_peaks):
+            raise ValueError(
+                f"Only {shared.size} peaks are anchors in every group; raise "
+                "--top-k-percent, lower --min-anchor-peaks, or use --anchor-set per-group."
+            )
+        anchors_by_group = [shared] * len(groups)
+
+    constitutive_means: list[float] = []
+    for col_idx, group in enumerate(groups):
+        anchor_mean = float(cpm_matrix[anchors_by_group[col_idx], col_idx].mean())
         if anchor_mean <= 0:
             raise ValueError(f"Constitutive anchor mean is non-positive for {group!r}")
         constitutive_means.append(anchor_mean)
-        anchors_by_group.append(np.sort(anchors))
-        fallback_by_group.append(used_fallback)
 
     means = np.asarray(constitutive_means, dtype=np.float64)
     if reference_strategy == "max":
@@ -716,7 +752,20 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=50,
         help=(
             "Minimum anchors per group. If fewer pass the Gini cutoff, the tool "
-            "uses the lowest-Gini top peaks as fallback unless disabled. (default: 50)"
+            "uses the lowest-Gini top peaks as fallback unless disabled. With "
+            "--anchor-set shared, also the minimum number of shared anchors "
+            "(no fallback). (default: 50)"
+        ),
+    )
+    parser.add_argument(
+        "--anchor-set",
+        choices=["per-group", "shared"],
+        default="per-group",
+        help=(
+            "Peaks each group's constitutive mean is averaged over. per-group: "
+            "the group's own strong low-Gini peaks, as in CREsted. shared: the "
+            "peaks that are anchors in every group, so all groups are compared "
+            "on the same regions. (default: per-group)"
         ),
     )
     parser.add_argument(
@@ -883,6 +932,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         reference_strategy=args.reference_strategy,
         allow_anchor_fallback=not args.no_anchor_fallback,
         max_baseline_weight=args.max_baseline_weight,
+        anchor_set=args.anchor_set,
     )
 
     final_scales = cpm_scales * baseline_weights
@@ -946,6 +996,10 @@ def main(argv: Sequence[str] | None = None) -> None:
         "min_anchor_peaks": args.min_anchor_peaks,
         "reference_strategy": args.reference_strategy,
         "max_baseline_weight": args.max_baseline_weight,
+        "anchor_set": args.anchor_set,
+        "n_shared_anchor_peaks": int(
+            reduce(np.intersect1d, anchors_by_group).size
+        ),
     }
     with (output_dir / "normalization_metadata.json").open("w") as handle:
         json.dump(metadata, handle, indent=2)

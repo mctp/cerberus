@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   adapter is introduced.
 
 ### Added
+- **`tools/scatac_normalize_pseudobulk.py --anchor-set shared`: constitutive
+  weights on one common anchor set.** The default `per-group` rule (CREsted's)
+  averages each group over its own strong low-Gini peaks, which favours peaks
+  where that group is relatively high and pulls its weight toward 1.
+  `shared` averages every group over the peaks that are anchors in all groups
+  and fails if fewer than `--min-anchor-peaks` are shared (no fallback).
+  `normalization_metadata.json` now records `anchor_set` and
+  `n_shared_anchor_peaks` (the intersection size, reported for both rules).
+  Default output is unchanged.
 - **`Quantity("profile_shape")`: the profile attribution target of BPNet and
   ChromBPNet.** `cerberus.quantity.profile_shape(logits)` reads, for each
   task, `sum_l p_l * (z_l - mean(z))` with `p = softmax(z)` over the output

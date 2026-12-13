@@ -18,6 +18,7 @@ if str(_TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(_TOOLS_DIR))
 
 from tools.scatac_normalize_pseudobulk import (  # noqa: E402
+    AnchorSet,
     _fit_constitutive_weights,
     _gini_per_peak,
     _parse_args,
@@ -130,6 +131,65 @@ def test_fit_constitutive_weights_caps_baseline_weight_when_requested():
     assert weights[1] == pytest_approx(10.0)
 
 
+# Four peaks, three groups.  With top_k_percent=0.5 each group keeps its two
+# strongest peaks: a -> {0, 1}, b -> {0, 2}, c -> {0, 2}.  Only peak 0 is a top
+# peak in every group.
+_ANCHOR_SET_MATRIX = np.array(
+    [
+        [10.0, 5.0, 20.0],
+        [8.0, 1.0, 12.0],
+        [2.0, 4.0, 15.0],
+        [6.0, 3.0, 1.0],
+    ]
+)
+
+
+def _fit_anchor_set_matrix(min_anchor_peaks: int, anchor_set: AnchorSet = "per-group"):
+    return _fit_constitutive_weights(
+        _ANCHOR_SET_MATRIX,
+        groups=["a", "b", "c"],
+        top_k_percent=0.5,
+        peak_threshold=0.0,
+        gini_std_threshold=-10.0,  # cutoff above every Gini: keep all peaks
+        min_anchor_peaks=min_anchor_peaks,
+        allow_anchor_fallback=True,
+        reference_strategy="max",
+        max_baseline_weight=None,
+        anchor_set=anchor_set,
+    )
+
+
+def test_fit_constitutive_weights_per_group_averages_own_anchors():
+    """Default per-group rule (CREsted): each group averages its own top peaks."""
+    weights, means, _gini, anchors, _fallback, _thr = _fit_anchor_set_matrix(1)
+    assert [a.tolist() for a in anchors] == [[0, 1], [0, 2], [0, 2]]
+    assert means.tolist() == pytest_approx([9.0, 4.5, 17.5])
+    assert weights.tolist() == pytest_approx([17.5 / 9.0, 17.5 / 4.5, 1.0])
+
+
+def test_fit_constitutive_weights_shared_uses_common_anchors():
+    """anchor_set='shared' averages every group over the peaks that are
+    anchors in all groups, so weights are ratios on the same regions."""
+    weights, means, _gini, anchors, _fallback, _thr = _fit_anchor_set_matrix(1, "shared")
+    assert [a.tolist() for a in anchors] == [[0], [0], [0]]
+    assert means.tolist() == pytest_approx([10.0, 5.0, 20.0])
+    assert weights.tolist() == pytest_approx([2.0, 4.0, 1.0])
+
+
+def test_fit_constitutive_weights_shared_requires_min_anchor_peaks():
+    """Too few shared anchors is an error (no fallback for the shared set),
+    even when every group alone has enough anchors."""
+    import pytest
+    with pytest.raises(ValueError, match="anchors in every group"):
+        _fit_anchor_set_matrix(2, "shared")
+
+
+def test_fit_constitutive_weights_rejects_unknown_anchor_set():
+    import pytest
+    with pytest.raises(ValueError, match="Unsupported anchor set"):
+        _fit_anchor_set_matrix(1, "union")  # type: ignore[arg-type]
+
+
 # ---------------------------------------------------------------------------
 # Argument parser smoke
 # ---------------------------------------------------------------------------
@@ -149,6 +209,14 @@ def test_parse_args_defaults_round_trip(tmp_path: Path):
     assert args.signal_stat == "sum"
     assert args.top_k_percent == 0.01
     assert args.gini_std_threshold == 1.0
+    assert args.anchor_set == "per-group"
+
+
+def test_parse_args_accepts_shared_anchor_set(tmp_path: Path):
+    args = _parse_args(
+        [str(tmp_path / "pseudobulk"), str(tmp_path / "out"), "--anchor-set", "shared"]
+    )
+    assert args.anchor_set == "shared"
 
 
 # Tiny helper to avoid importing pytest at module top (some envs make pytest
