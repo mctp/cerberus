@@ -71,3 +71,42 @@ def test_create_human_genome_config(tmp_path):
     assert "chr22" in config.allowed_chroms
     assert "chrX" in config.allowed_chroms
     assert "chrM" not in config.allowed_chroms  # default excluded
+
+
+def test_standard_chrom_sizes_keeps_autosomes_and_sex_chromosomes():
+    from cerberus import standard_chrom_sizes
+
+    sizes = {
+        "chrM": 16569,
+        "chr2": 200,
+        "chrX": 150,
+        "chr1": 300,
+        "chrUn_KI270302v1": 2274,
+        "chr10": 120,
+    }
+    # Karyotype order, no chrM, no contigs.
+    assert list(standard_chrom_sizes(sizes, "human").items()) == [
+        ("chr1", 300),
+        ("chr2", 200),
+        ("chr10", 120),
+        ("chrX", 150),
+    ]
+    # Names without the chr prefix are matched too.
+    assert standard_chrom_sizes({"1": 300, "MT": 16569, "20": 5}, "Human") == {
+        "1": 300,
+        "20": 5,
+    }
+    # chr20-22 are not mouse chromosomes.
+    assert list(standard_chrom_sizes({"chr19": 1, "chr20": 2, "chrY": 3}, "mouse")) == [
+        "chr19",
+        "chrY",
+    ]
+
+
+def test_standard_chrom_sizes_rejects_unknown_species():
+    import pytest
+
+    from cerberus import standard_chrom_sizes
+
+    with pytest.raises(NotImplementedError, match="not supported"):
+        standard_chrom_sizes({"chr1": 1}, "zebrafish")

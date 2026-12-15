@@ -23,6 +23,7 @@ from .genome import (
     create_human_genome_config,
     create_mouse_genome_config,
     fold_bed_path,
+    standard_chrom_sizes,
 )
 from .interpret import (
     EditBank,
@@ -150,6 +151,7 @@ __all__ = [
     "create_human_genome_config",
     "create_mouse_genome_config",
     "fold_bed_path",
+    "standard_chrom_sizes",
     # Download Utilities
     "download_dataset",
     "download_human_reference",

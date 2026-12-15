@@ -1296,6 +1296,12 @@ fold rotation is unchanged (model *i* uses fold *i* as test and fold
   - To eliminate sequence leakage at fold seams, separate regions of different
     folds by a buffer of at least `input_len + 2 * max_jitter` bp.
 
+  `create_genome_config` builds folds on the species' standard chromosomes
+  (autosomes, X and Y; no mitochondrial genome or contigs).
+  `cerberus.standard_chrom_sizes(chrom_sizes, species)` returns that same set
+  from any chromosome-size mapping, such as a BigWig header, so a preprocessing
+  step can rebuild the training folds without the FASTA.
+
   Cerberus ships the Borzoi human/mouse 8-fold definitions
   (`sequences_{species}.bed.gz`, 196,608 bp windows). Resolve them with
   `cerberus.fold_bed_path(...)`:
@@ -4969,6 +4975,7 @@ from .genome import (
     create_human_genome_config,
     create_mouse_genome_config,
     fold_bed_path,
+    standard_chrom_sizes,
 )
 from .interpret import (
     EditBank,
@@ -5096,6 +5103,7 @@ __all__ = [
     "create_human_genome_config",
     "create_mouse_genome_config",
     "fold_bed_path",
+    "standard_chrom_sizes",
     # Download Utilities
     "download_dataset",
     "download_human_reference",
@@ -5879,6 +5887,41 @@ _SPECIES_CONFIG = {
 }
 
 
+def standard_chrom_sizes(chrom_sizes: dict[str, int], species: str) -> dict[str, int]:
+    """Keep the standard chromosomes of *species*, in karyotype order.
+
+    Standard chromosomes are the autosomes plus X and Y (human: 1-22, X, Y;
+    mouse: 1-19, X, Y), with or without the ``chr`` prefix. The mitochondrial
+    genome and unplaced contigs are left out. This is the chromosome set
+    :func:`create_genome_config` uses by default, so folds built from the
+    result match the folds used in training.
+
+    Args:
+        chrom_sizes: Available chromosomes and their lengths (for example from
+            a FASTA index or a BigWig header).
+        species: ``"human"`` or ``"mouse"`` (case-insensitive).
+
+    Returns:
+        The standard chromosomes present in *chrom_sizes* with their lengths.
+
+    Raises:
+        NotImplementedError: If *species* is not supported.
+    """
+    species_key = species.lower()
+    if species_key not in _SPECIES_CONFIG:
+        raise NotImplementedError(
+            f"Species '{species}' is not supported. Supported: {list(_SPECIES_CONFIG.keys())}"
+        )
+    spec_config = _SPECIES_CONFIG[species_key]
+    selected: dict[str, int] = {}
+    for c in spec_config["standard_chroms"]:
+        if c in chrom_sizes:
+            selected[c] = chrom_sizes[c]
+        elif f"chr{c}" in chrom_sizes:
+            selected[f"chr{c}"] = chrom_sizes[f"chr{c}"]
+    return dict(sorted(selected.items(), key=lambda x: spec_config["sort_key"](x[0])))
+
+
 def create_genome_config(
     name: str,
     fasta_path: Path,
@@ -5918,7 +5961,6 @@ def create_genome_config(
         )
 
     spec_config = _SPECIES_CONFIG[species_key]
-    standard_chroms = spec_config["standard_chroms"]
     sort_key = spec_config["sort_key"]
 
     fasta_path = Path(fasta_path)
@@ -5940,13 +5982,7 @@ def create_genome_config(
     # 2. Determine allowed chromosomes
     if allowed_chroms is None:
         # Default to standard chromosomes (excluding M/MT by default)
-        allowed_chroms = []
-
-        for c in standard_chroms:
-            if c in available:
-                allowed_chroms.append(c)
-            elif f"chr{c}" in available:
-                allowed_chroms.append(f"chr{c}")
+        allowed_chroms = list(standard_chrom_sizes(available, species_key))
 
     # 3. Filter and build chrom_sizes
     chrom_sizes = {}

@@ -48,6 +48,7 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 ### `cerberus.genome`
 
 - **`fold_bed_path()`** — Return the path to a packaged Borzoi cross-validation fold BED.
+- **`standard_chrom_sizes()`** — Keep the standard chromosomes of *species*, in karyotype order.
 - **`create_genome_config()`** — Creates a valid GenomeConfig by parsing the FASTA index.
 - **`create_genome_folds()`** — Creates genome folds based on the specified strategy.
 - **`create_human_genome_config()`** — Creates GenomeConfig from a downloaded bundle (specifically for human hg38).

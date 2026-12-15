@@ -82,6 +82,41 @@ _SPECIES_CONFIG = {
 }
 
 
+def standard_chrom_sizes(chrom_sizes: dict[str, int], species: str) -> dict[str, int]:
+    """Keep the standard chromosomes of *species*, in karyotype order.
+
+    Standard chromosomes are the autosomes plus X and Y (human: 1-22, X, Y;
+    mouse: 1-19, X, Y), with or without the ``chr`` prefix. The mitochondrial
+    genome and unplaced contigs are left out. This is the chromosome set
+    :func:`create_genome_config` uses by default, so folds built from the
+    result match the folds used in training.
+
+    Args:
+        chrom_sizes: Available chromosomes and their lengths (for example from
+            a FASTA index or a BigWig header).
+        species: ``"human"`` or ``"mouse"`` (case-insensitive).
+
+    Returns:
+        The standard chromosomes present in *chrom_sizes* with their lengths.
+
+    Raises:
+        NotImplementedError: If *species* is not supported.
+    """
+    species_key = species.lower()
+    if species_key not in _SPECIES_CONFIG:
+        raise NotImplementedError(
+            f"Species '{species}' is not supported. Supported: {list(_SPECIES_CONFIG.keys())}"
+        )
+    spec_config = _SPECIES_CONFIG[species_key]
+    selected: dict[str, int] = {}
+    for c in spec_config["standard_chroms"]:
+        if c in chrom_sizes:
+            selected[c] = chrom_sizes[c]
+        elif f"chr{c}" in chrom_sizes:
+            selected[f"chr{c}"] = chrom_sizes[f"chr{c}"]
+    return dict(sorted(selected.items(), key=lambda x: spec_config["sort_key"](x[0])))
+
+
 def create_genome_config(
     name: str,
     fasta_path: Path,
@@ -121,7 +156,6 @@ def create_genome_config(
         )
 
     spec_config = _SPECIES_CONFIG[species_key]
-    standard_chroms = spec_config["standard_chroms"]
     sort_key = spec_config["sort_key"]
 
     fasta_path = Path(fasta_path)
@@ -143,13 +177,7 @@ def create_genome_config(
     # 2. Determine allowed chromosomes
     if allowed_chroms is None:
         # Default to standard chromosomes (excluding M/MT by default)
-        allowed_chroms = []
-
-        for c in standard_chroms:
-            if c in available:
-                allowed_chroms.append(c)
-            elif f"chr{c}" in available:
-                allowed_chroms.append(f"chr{c}")
+        allowed_chroms = list(standard_chrom_sizes(available, species_key))
 
     # 3. Filter and build chrom_sizes
     chrom_sizes = {}

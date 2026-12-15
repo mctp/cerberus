@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   adapter is introduced.
 
 ### Added
+- **`cerberus.standard_chrom_sizes(chrom_sizes, species)`**: the standard
+  chromosomes `create_genome_config` builds folds on, from any chromosome-size
+  mapping.
 - **`tools/scatac_normalize_pseudobulk.py --anchor-set shared`: constitutive
   weights on one common anchor set.** The default `per-group` rule (CREsted's)
   averages each group over its own strong low-Gini peaks, which favours peaks

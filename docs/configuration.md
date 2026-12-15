@@ -161,6 +161,12 @@ fold rotation is unchanged (model *i* uses fold *i* as test and fold
   - To eliminate sequence leakage at fold seams, separate regions of different
     folds by a buffer of at least `input_len + 2 * max_jitter` bp.
 
+  `create_genome_config` builds folds on the species' standard chromosomes
+  (autosomes, X and Y; no mitochondrial genome or contigs).
+  `cerberus.standard_chrom_sizes(chrom_sizes, species)` returns that same set
+  from any chromosome-size mapping, such as a BigWig header, so a preprocessing
+  step can rebuild the training folds without the FASTA.
+
   Cerberus ships the Borzoi human/mouse 8-fold definitions
   (`sequences_{species}.bed.gz`, 196,608 bp windows). Resolve them with
   `cerberus.fold_bed_path(...)`:
