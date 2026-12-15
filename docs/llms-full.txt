@@ -640,12 +640,41 @@ python tools/scatac_pseudobulk.py \
     fragments.tsv.bgz gene_activity.h5ad output_dir/ \
     --genome hg38 --groupby cell_type \
     --call-peaks --n-jobs 8
+
+# Several samples, cell labels in a table
+python tools/scatac_pseudobulk.py \
+    sampleA.fragments.tsv.gz sampleB.fragments.tsv.gz cells.tsv output_dir/ \
+    --genome hg38 --groupby cell_type \
+    --barcode-format "{barcode}___sampleA" "{barcode}___sampleB"
 ```
+
+**Cell metadata.** The second argument is an AnnData `.h5ad` (cell IDs in
+`obs_names`) or a tab-separated table with a header and the cell IDs in the
+first column (`.csv` for commas, `.gz` allowed). `--groupby` names the column
+with the group label.
+
+**Several fragment files.** Give one fragment file per sample or run before the
+metadata argument. The same barcode string can name different cells in
+different files, so `--barcode-format` says how a barcode in each file appears
+as a cell ID in the metadata, with a `{barcode}` placeholder: one format for
+all files, or one per file in the same order. Each file is imported with only
+the metadata cells that fit its format, and cells are pooled across files by
+group label. The default `{barcode}` uses the barcode itself as the cell ID.
 
 **Tn5 shift.** 10x-style fragment files are already shifted +4/−5. The default
 `--shift-right 1` moves the right cut site one base so that both cuts of a
 Tn5 insertion fall on the same base (+4/−4); `--no-shift` keeps the file's
 coordinates.
+
+**Reruns.** Without `--overwrite`, a rerun skips the stages whose outputs
+already exist and reuses the fragments imported by an earlier run
+(`_snap_fragments.h5ad` for one fragment file whose barcodes are the cell IDs,
+otherwise `_snap_fragments.h5ads` and `_snap_fragments/`). The cells are
+labelled from the metadata given to each run, so a new `--groupby` column or
+edited labels need no new import. A rerun stops with an error if the reused
+fragments hold cells that the metadata no longer lists. Changes to what is
+imported (fragment files, `--barcode-format`, shifts, `--min-num-fragments`)
+need `--overwrite`.
 
 Key options:
 
@@ -653,11 +682,12 @@ Key options:
 |---|---|
 | `--genome` | Built-in genome (hg38, hg19, mm10, mm39) or use `--chrom-sizes` for custom |
 | `--groupby` | obs column to group cells by (default: `cell_type`) |
+| `--barcode-format` | Cell ID of a fragment-file barcode, e.g. `{barcode}___sampleA`; one for all files or one per file (default: `{barcode}`) |
 | `--shift-left` / `--shift-right` / `--no-shift` | Extra Tn5 shift on top of the fragment file's own (default: right +1) |
 | `--call-peaks` | Call peaks with MACS3 after BigWig generation |
 | `--bulk-peaks` | Also call bulk (all-cells) peaks with MACS3 (slow, off by default) |
 | `--no-merge` | Disable merging per-group peaks into `bulk_merge.narrowPeak.bed.gz` |
-| `--overwrite` | Re-generate all outputs even if they already exist |
+| `--overwrite` | Import the fragments again and re-generate all outputs even if they already exist |
 | `--counting-strategy` | `insertion` (Tn5 cut sites), `fragment`, or `paired-insertion` |
 | `--normalization` | `raw`, `CPM`, `RPKM`, or `BPM` |
 | `--n-jobs` | Total concurrent thread/process budget (default: max(4, cpu_count//2)) |

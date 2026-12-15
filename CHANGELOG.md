@@ -14,6 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   adapter is introduced.
 
 ### Added
+- **`tools/scatac_pseudobulk.py`: several fragment files and table metadata.**
+  The tool takes one or more fragment files; `--barcode-format` (one per file,
+  with a `{barcode}` placeholder) maps a barcode in each file to a cell ID in
+  the metadata, so a barcode string shared by two samples stays two cells.
+  Files are imported separately and joined in a SnapATAC2 `AnnDataSet`. A
+  rerun without `--overwrite` reuses the imported fragments and labels the
+  cells from the metadata it is given, so a new `--groupby` column (`sample`
+  included) or edited labels need no new import. The metadata argument may be
+  a tab- or comma-separated table (cell IDs in the first column) as well as an
+  `.h5ad`. `main()` accepts `argv`.
 - **`tools/scatac_normalize_pseudobulk.py` records `target_scale`.**
   `normalization_metadata.json` holds `mean(library_size) / 1e6`, the constant
   that puts the CPM-scale output back on a count-like scale. It is meant for

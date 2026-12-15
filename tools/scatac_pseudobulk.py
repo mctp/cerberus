@@ -17,6 +17,25 @@ better models Tn5 sequence bias. By default, this tool applies an additional
 +4/-5 convention to the +4/-4 convention. Use --no-shift to keep the
 original 10x coordinates.
 
+Several fragment files
+----------------------
+More than one fragment file can be given (one per sample or run). The same
+barcode string can then name different cells in different files, so
+``--barcode-format`` says how a barcode in each file maps to a cell ID in the
+metadata: one format per fragment file, each with a ``{barcode}`` placeholder,
+for example ``"{barcode}___sampleA"``. Cells are pooled across files by their
+group label.
+
+Reruns
+------
+Without ``--overwrite``, a rerun skips the stages whose outputs already exist
+and reuses the imported fragments (``_snap_fragments.h5ad``; with several
+fragment files or a ``--barcode-format``, ``_snap_fragments.h5ads`` and
+``_snap_fragments/``). The cells are labelled from the metadata of each run, so
+a new ``--groupby`` column or edited labels need no new import. Changes to what
+is imported (fragment files, ``--barcode-format``, shifts,
+``--min-num-fragments``) need ``--overwrite``.
+
 Output layout (all files in output_dir/):
     cell_type_A.bw
     cell_type_A.narrowPeak.bed.gz
@@ -42,9 +61,16 @@ Usage:
     python tools/scatac_pseudobulk.py \\
         fragments.tsv.bgz gene_activity.h5ad output_dir/ \\
         --genome hg38 --groupby cell_type --no-shift
+
+    # Two samples whose barcodes collide, cell labels in a TSV:
+    python tools/scatac_pseudobulk.py \\
+        sampleA.fragments.tsv.gz sampleB.fragments.tsv.gz cells.tsv output_dir/ \\
+        --genome hg38 --groupby cell_type \\
+        --barcode-format "{barcode}___sampleA" "{barcode}___sampleB"
 """
 
 import argparse
+import csv
 import gzip
 import logging
 import multiprocessing
@@ -52,6 +78,7 @@ import os
 import shutil
 import statistics
 import warnings
+from collections.abc import Iterable, Sequence
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Literal
@@ -96,6 +123,261 @@ def load_chrom_sizes(path: Path) -> dict[str, int]:
             if len(parts) >= 2:
                 chrom_sizes[parts[0]] = int(parts[1])
     return chrom_sizes
+
+
+_BARCODE_PLACEHOLDER = "{barcode}"
+_SNAP_DATASET_SUFFIX = ".h5ads"
+# obs columns of a joined fragment store (several fragment files): the key of
+# each cell's fragment file and the cell's metadata ID.  The names are private
+# so that a metadata column such as "sample" can still be the --groupby column.
+_FILE_KEY_COL = "_fragment_file"
+_CELL_ID_COL = "_cell_id"
+
+
+def load_cell_groups(path: Path, groupby: str) -> dict[str, str]:
+    """Load the cell ID -> group label mapping from cell metadata.
+
+    Args:
+        path: An AnnData ``.h5ad`` (cell IDs are ``obs_names``), or a delimited
+            text table with a header whose first column holds the cell IDs
+            (tab-separated, or comma-separated for ``.csv``; ``.gz`` allowed).
+        groupby: Name of the column holding the group label.
+
+    Returns:
+        Dict mapping each cell ID to its group label (as a string).
+    """
+    name = path.name[:-3] if path.name.endswith(".gz") else path.name
+    if name.endswith(".h5ad"):
+        adata_meta = ad.read_h5ad(path, backed="r")
+        try:
+            cell_ids = list(adata_meta.obs_names)
+            labels = [str(g) for g in adata_meta.obs[groupby]]
+        finally:
+            adata_meta.file.close()
+        return dict(zip(cell_ids, labels, strict=True))
+
+    delimiter = "," if name.endswith(".csv") else "\t"
+    opener = gzip.open if path.name.endswith(".gz") else open
+    groups: dict[str, str] = {}
+    with opener(path, "rt", newline="") as handle:
+        reader = csv.reader(handle, delimiter=delimiter)
+        header = next(reader, None)
+        if header is None or groupby not in header:
+            raise ValueError(
+                f"Column {groupby!r} not found in {path}; header: {header}"
+            )
+        col = header.index(groupby)
+        if col == 0:
+            raise ValueError(
+                f"The first column of {path} must hold the cell IDs, not {groupby!r}"
+            )
+        for row in reader:
+            if not row:
+                continue
+            if row[0] in groups:
+                raise ValueError(f"Duplicate cell ID {row[0]!r} in {path}")
+            groups[row[0]] = row[col]
+    return groups
+
+
+def raw_barcodes_for_format(
+    cell_ids: Iterable[str], barcode_format: str
+) -> dict[str, str]:
+    """Map the barcodes of one fragment file to metadata cell IDs.
+
+    ``barcode_format`` contains exactly one ``{barcode}`` placeholder and
+    describes how a barcode in the fragment file appears in the metadata, e.g.
+    ``"{barcode}___sampleA"``. Cell IDs that do not fit the format belong to
+    other fragment files and are left out.
+
+    Returns:
+        Dict mapping the barcode as written in the fragment file to its cell ID.
+    """
+    if barcode_format.count(_BARCODE_PLACEHOLDER) != 1:
+        raise ValueError(
+            f"--barcode-format must contain {_BARCODE_PLACEHOLDER} exactly once, "
+            f"got {barcode_format!r}"
+        )
+    prefix, suffix = barcode_format.split(_BARCODE_PLACEHOLDER)
+    affix = len(prefix) + len(suffix)
+    raw_to_cell: dict[str, str] = {}
+    for cell_id in cell_ids:
+        if (
+            len(cell_id) > affix
+            and cell_id.startswith(prefix)
+            and cell_id.endswith(suffix)
+        ):
+            raw_to_cell[cell_id[len(prefix) : len(cell_id) - len(suffix)]] = cell_id
+    return raw_to_cell
+
+
+def _open_store(path: Path, mode: str = "r") -> Any:
+    """Open the fragment store: one AnnData, or an AnnDataSet of several."""
+    if path.suffix == _SNAP_DATASET_SUFFIX:
+        return snap.read_dataset(path, mode=mode)  # type: ignore[arg-type]
+    return snap.read(path, backed=mode)  # type: ignore[arg-type]
+
+
+def _import_one(
+    fragments: Path,
+    store: Path,
+    genome: str | None,
+    chrom_sizes_path: Path | None,
+    whitelist: list[str],
+    min_num_fragments: int,
+    shift_left: int,
+    shift_right: int,
+) -> int:
+    """Import one fragment file into its own backed AnnData; return its cell count."""
+    chrom_sizes = (
+        GENOME_ALIASES[genome] if genome else load_chrom_sizes(chrom_sizes_path)  # type: ignore[arg-type]
+    )
+    data = snap.pp.import_fragments(
+        fragments,
+        chrom_sizes=chrom_sizes,
+        file=store,
+        sorted_by_barcode=False,
+        whitelist=whitelist,
+        min_num_fragments=min_num_fragments,
+        shift_left=shift_left,
+        shift_right=shift_right,
+        n_jobs=1,
+    )
+    n_obs = int(data.n_obs)
+    data.close()
+    return n_obs
+
+
+def _import_fragment_files(
+    args: argparse.Namespace,
+    barcode_formats: Sequence[str],
+    cell_ids: Sequence[str],
+    dataset_path: Path,
+) -> None:
+    """Import several fragment files and join them into one AnnDataSet.
+
+    Each file is imported with its own whitelist (the metadata cells that fit
+    that file's barcode format), so a barcode string shared by two files stays
+    two cells. The metadata ID of every cell is written to
+    ``obs[_CELL_ID_COL]`` in the order SnapATAC2 concatenates the files, so
+    :func:`_label_store` can label the cells on every run.
+    """
+    store_dir = dataset_path.parent / "_snap_fragments"
+    store_dir.mkdir(parents=True, exist_ok=True)
+    jobs: list[tuple[str, Path, Path, dict[str, str]]] = []
+    for idx, (fragments, barcode_format) in enumerate(
+        zip(args.fragments, barcode_formats, strict=True)
+    ):
+        raw_to_cell = raw_barcodes_for_format(cell_ids, barcode_format)
+        if not raw_to_cell:
+            logger.warning(
+                f"No metadata cell fits {barcode_format!r}; skipping {fragments}"
+            )
+            continue
+        name = f"{idx:03d}"
+        jobs.append((name, fragments, store_dir / f"{name}.h5ad", raw_to_cell))
+    if not jobs:
+        raise ValueError(
+            "No metadata cell fits any --barcode-format. "
+            "Check that the formats match the cell IDs."
+        )
+
+    def submit(
+        pool: ProcessPoolExecutor | None, job: tuple[str, Path, Path, dict[str, str]]
+    ) -> Any:
+        _, fragments, store, raw_to_cell = job
+        store.unlink(missing_ok=True)
+        call_args = (
+            fragments,
+            store,
+            args.genome,
+            args.chrom_sizes,
+            list(raw_to_cell),
+            args.min_num_fragments,
+            args.shift_left,
+            args.shift_right,
+        )
+        return pool.submit(_import_one, *call_args) if pool else _import_one(*call_args)
+
+    logger.info(f"Importing {len(jobs)} fragment files...")
+    workers = max(1, min(args.n_jobs, len(jobs)))
+    if workers == 1:
+        counts = [submit(None, job) for job in jobs]
+    else:
+        mp_ctx = multiprocessing.get_context("forkserver")
+        with ProcessPoolExecutor(max_workers=workers, mp_context=mp_ctx) as pool:
+            counts = [fut.result() for fut in [submit(pool, job) for job in jobs]]
+
+    members: list[tuple[str, Path]] = []
+    raw_to_cell_by_name: dict[str, dict[str, str]] = {}
+    for (name, fragments, store, raw_to_cell), n_obs in zip(jobs, counts, strict=True):
+        logger.info(
+            f"  {fragments}: {n_obs} of {len(raw_to_cell)} labelled cells imported"
+        )
+        if n_obs > 0:
+            members.append((name, store))
+            raw_to_cell_by_name[name] = raw_to_cell
+    if not members:
+        raise ValueError(
+            "No overlapping barcodes between the fragment files and the cell metadata. "
+            "Check that barcode formats match."
+        )
+
+    dataset_path.unlink(missing_ok=True)
+    dataset = snap.AnnDataSet(
+        adatas=members, filename=dataset_path, add_key=_FILE_KEY_COL
+    )
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore", message="_import_from_c", category=DeprecationWarning
+        )
+        file_keys = dataset.obs[_FILE_KEY_COL].to_list()
+    dataset.obs[_CELL_ID_COL] = [
+        raw_to_cell_by_name[key][barcode]
+        for key, barcode in zip(file_keys, dataset.obs_names, strict=True)
+    ]
+    dataset.close()
+
+
+def _label_store(
+    data: Any, cell_to_group: dict[str, str], groupby: str, joined: bool
+) -> None:
+    """Write the group labels of the metadata, and the bulk label, into the store.
+
+    Runs on every invocation, also when the store is reused from an earlier
+    run, so a new ``--groupby`` column or edited labels take effect without
+    importing the fragments again.
+
+    Args:
+        data: The open fragment store.
+        cell_to_group: Cell ID -> group label, from the metadata of this run.
+        groupby: obs column the labels are written to.
+        joined: The store joins several fragment files and keeps each cell's
+            ID in ``obs[_CELL_ID_COL]``; otherwise the ``obs_names`` are the
+            cell IDs.
+
+    Raises:
+        ValueError: If a cell of the store is not in the metadata, that is,
+            the store was imported with other metadata or barcode formats.
+    """
+    if joined:
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "ignore", message="_import_from_c", category=DeprecationWarning
+            )
+            cell_ids = data.obs[_CELL_ID_COL].to_list()
+    else:
+        cell_ids = list(data.obs_names)
+    missing = [cell_id for cell_id in cell_ids if cell_id not in cell_to_group]
+    if missing:
+        raise ValueError(
+            f"{len(missing)} cells of the fragment store are not in the cell "
+            f"metadata (first: {missing[0]!r}); the store was imported with other "
+            "metadata or barcode formats. Rerun with --overwrite to import the "
+            "fragments again."
+        )
+    data.obs[groupby] = [cell_to_group[cell_id] for cell_id in cell_ids]
+    data.obs[_BULK_GROUP_COL] = [_BULK_GROUP_VAL] * len(cell_ids)
 
 
 def _bgzip_and_tabix(bed_path: Path) -> Path:
@@ -188,7 +470,7 @@ def _export_coverage(
         format="%(asctime)s %(name)s %(levelname)s %(message)s",
     )
     jobs = n_jobs if n_jobs is not None else args.n_jobs
-    data = snap.read(snap_h5ad, backed="r")
+    data = _open_store(snap_h5ad)
     output_files = snap.ex.export_coverage(
         data,
         groupby=groupby,
@@ -245,7 +527,7 @@ def _call_peaks(
         format="%(asctime)s %(name)s %(levelname)s %(message)s",
     )
     jobs = n_jobs if n_jobs is not None else args.n_jobs
-    data = snap.read(snap_h5ad, backed="r")
+    data = _open_store(snap_h5ad)
     logger.info("Calling peaks with MACS3...")
     peaks = snap.tl.macs3(
         data,
@@ -405,7 +687,7 @@ def _merge_peaks(
     return _bgzip_and_tabix(bed_path)
 
 
-def main() -> None:
+def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         description="Generate pseudobulk BigWig files and call peaks from scATAC-seq fragments (SnapATAC2).",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -414,12 +696,20 @@ def main() -> None:
     parser.add_argument(
         "fragments",
         type=Path,
-        help="Fragment file (.tsv.gz or .tsv.bgz)",
+        nargs="+",
+        help=(
+            "Fragment file (.tsv.gz or .tsv.bgz). Give several to pool samples "
+            "or runs; see --barcode-format."
+        ),
     )
     parser.add_argument(
         "h5ad",
         type=Path,
-        help="AnnData h5ad file with cell metadata",
+        help=(
+            "Cell metadata: an AnnData .h5ad (cell IDs in obs_names), or a "
+            "tab-separated table (.tsv/.txt, .csv for commas, optionally .gz) "
+            "with a header and the cell IDs in the first column."
+        ),
     )
     parser.add_argument(
         "output_dir",
@@ -439,6 +729,19 @@ def main() -> None:
         "--chrom-sizes",
         type=Path,
         help="Chromosome sizes file (.fai or .chrom.sizes)",
+    )
+
+    parser.add_argument(
+        "--barcode-format",
+        type=str,
+        nargs="+",
+        default=[_BARCODE_PLACEHOLDER],
+        help=(
+            "How a barcode in a fragment file appears as a cell ID in the "
+            "metadata, with a {barcode} placeholder, e.g. '{barcode}___sampleA'. "
+            "Give one format for all fragment files or one per file, in order. "
+            "(default: '{barcode}', the barcode is the cell ID)"
+        ),
     )
 
     # Grouping
@@ -632,7 +935,24 @@ def main() -> None:
         help="Enable verbose logging",
     )
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+
+    if len(args.barcode_format) == 1:
+        barcode_formats = args.barcode_format * len(args.fragments)
+    elif len(args.barcode_format) == len(args.fragments):
+        barcode_formats = list(args.barcode_format)
+    else:
+        parser.error(
+            f"--barcode-format takes one format or one per fragment file "
+            f"({len(args.fragments)}), got {len(args.barcode_format)}"
+        )
+    for barcode_format in barcode_formats:
+        if barcode_format.count(_BARCODE_PLACEHOLDER) != 1:
+            parser.error(
+                f"--barcode-format must contain {_BARCODE_PLACEHOLDER} exactly "
+                f"once, got {barcode_format!r}"
+            )
+    single_file = len(args.fragments) == 1 and barcode_formats == [_BARCODE_PLACEHOLDER]
 
     # --no-shift overrides both shift values to 0
     if args.no_shift:
@@ -663,11 +983,8 @@ def main() -> None:
 
     # Load cell metadata first to use as whitelist during import
     logger.info(f"Loading cell metadata from {args.h5ad}...")
-    adata_meta = ad.read_h5ad(args.h5ad, backed="r")
-    meta_barcodes = list(adata_meta.obs_names)
-    groupby_series = adata_meta.obs[args.groupby]
-    barcode_to_group = dict(zip(meta_barcodes, groupby_series, strict=True))
-    adata_meta.file.close()
+    barcode_to_group = load_cell_groups(args.h5ad, args.groupby)
+    meta_barcodes = list(barcode_to_group)
     logger.info(f"Loaded {len(meta_barcodes)} barcodes from metadata")
 
     # Resolve normalization (snapatac2 expects None for raw)
@@ -734,25 +1051,41 @@ def main() -> None:
         logger.info("All done.")
         return
 
-    # Import fragments into a backed AnnData via snapatac2
+    # Import fragments into a backed AnnData via snapatac2 (several fragment
+    # files: one AnnData each, joined into an AnnDataSet).
     # Reuse existing snap h5ad from a previous run if present (unless --overwrite)
-    snap_h5ad = out_dir / "_snap_fragments.h5ad"
+    snap_h5ad = out_dir / (
+        "_snap_fragments.h5ad"
+        if single_file
+        else f"_snap_fragments{_SNAP_DATASET_SUFFIX}"
+    )
 
     data: Any = None
     if not args.overwrite and snap_h5ad.exists() and snap_h5ad.stat().st_size > 0:
         try:
-            data = snap.read(snap_h5ad, backed="r+")
-            logger.info(f"Reusing existing fragment store: {snap_h5ad}")
+            data = _open_store(snap_h5ad, "r+")
         except (Exception, BaseException):
             logger.warning(
                 f"Existing fragment store is corrupt, re-importing: {snap_h5ad}"
             )
             snap_h5ad.unlink(missing_ok=True)
             data = None
+        if data is not None and not single_file and _CELL_ID_COL not in data.obs:
+            # Labelling a joined store needs the cell IDs it keeps.
+            logger.warning(
+                f"Existing fragment store has no cell IDs, re-importing: {snap_h5ad}"
+            )
+            data.close()
+            data = None
+        if data is not None:
+            logger.info(f"Reusing existing fragment store: {snap_h5ad}")
+    if data is None and not single_file:
+        _import_fragment_files(args, barcode_formats, meta_barcodes, snap_h5ad)
+        data = _open_store(snap_h5ad, "r+")
     if data is None:
-        logger.info(f"Importing fragments from {args.fragments}...")
+        logger.info(f"Importing fragments from {args.fragments[0]}...")
         data = snap.pp.import_fragments(
-            args.fragments,
+            args.fragments[0],
             chrom_sizes=chrom_sizes,
             file=snap_h5ad,
             sorted_by_barcode=False,
@@ -770,12 +1103,12 @@ def main() -> None:
             "Check that barcode formats match."
         )
 
-    # Transfer groupby column to snap data
-    imported_barcodes = list(data.obs_names)
-    data.obs[args.groupby] = [str(barcode_to_group[b]) for b in imported_barcodes]
-
-    # Add bulk group column (all cells get the same label)
-    data.obs[_BULK_GROUP_COL] = [_BULK_GROUP_VAL] * data.n_obs
+    # Label the cells from this run's metadata, in a reused store as well.
+    try:
+        _label_store(data, barcode_to_group, args.groupby, joined=not single_file)
+    except ValueError:
+        data.close()
+        raise
 
     # Log group sizes (snapatac2 obs uses Polars)
     with warnings.catch_warnings():
