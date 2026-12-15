@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   adapter is introduced.
 
 ### Added
+- **`tools/scatac_normalize_pseudobulk.py` records `target_scale`.**
+  `normalization_metadata.json` holds `mean(library_size) / 1e6`, the constant
+  that puts the CPM-scale output back on a count-like scale. It is meant for
+  `--target-scale` / `DataConfig.target_scale`, so no second set of count-scale
+  BigWigs is needed.
 - **`tools/scatac_normalize_pseudobulk.py --specific-gini-std K`** writes
   `specific_peaks.bed`: peaks whose Gini across groups on the normalized peak
   heights exceeds `mean + K * SD` (CREsted's `filter_regions_on_specificity`).

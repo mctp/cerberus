@@ -22,6 +22,11 @@ the ``train_*`` tools take (``--fold-type``, ``--num-folds``, ``--fold-bed``,
 peaks of the validation and test folds never enter the fit.  Pass the split
 the model will be trained with.  ``--fit-peaks all`` uses every peak given.
 
+The output BigWigs are on the CPM scale.  ``normalization_metadata.json``
+records ``target_scale`` (mean library size / 1e6); pass it to training as
+``--target-scale`` to put the targets back on a count-like scale without
+writing a second set of BigWigs.
+
 Output layout:
     output_dir/
         <group>.bw                         # CPM + constitutive-scaled BigWigs
@@ -1067,6 +1072,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
 
     final_scales = cpm_scales * baseline_weights
+    known_sizes = [size for size in library_sizes if size is not None]
+    target_scale = (
+        float(np.mean(known_sizes) / 1_000_000.0)
+        if len(known_sizes) == len(library_sizes)
+        else None
+    )
     specific_threshold: float | None = None
     n_specific: int | None = None
     if args.specific_gini_std is not None:
@@ -1153,6 +1164,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         ),
         "val_fold": args.val_fold if args.fit_peaks == "train" else None,
         "test_fold": args.test_fold if args.fit_peaks == "train" else None,
+        "target_scale": target_scale,
         "specific_gini_std": args.specific_gini_std,
         "specific_gini_threshold": specific_threshold,
         "n_specific_peaks": n_specific,
@@ -1176,6 +1188,12 @@ def main(argv: Sequence[str] | None = None) -> None:
         handle.write("\n")
 
     logger.info("Wrote summary: %s", output_dir / "normalization_summary.tsv")
+    if target_scale is not None:
+        logger.info(
+            "Output BigWigs are on the CPM scale; train with --target-scale %.6f "
+            "(mean library size / 1e6) for count-like targets",
+            target_scale,
+        )
     logger.info("Wrote anchor diagnostics: %s", output_dir / "constitutive_anchor_peaks.tsv")
     logger.info("All done.")
 

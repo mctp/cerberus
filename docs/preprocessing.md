@@ -261,6 +261,23 @@ python tools/scatac_normalize_pseudobulk.py \
     --top-k-percent 0.01 --gini-std-threshold 1.0
 ```
 
+### Count scale at training time (`target_scale`)
+
+The output BigWigs are on the CPM scale: `raw × 1e6 / library_size × baseline_weight`.
+Count losses and `log1p`-style pseudocounts expect count-like values, so the
+tracks are multiplied back by one constant shared by all groups:
+
+```text
+target_scale = mean(library_size[group] for group in groups) / 1e6
+```
+
+The tool does not write a second set of BigWigs for this. It records
+`target_scale` in `normalization_metadata.json` and logs it; pass the value to
+training (`--target-scale` in the `train_*` tools, `DataConfig.target_scale` in
+code), where the `Scale` transform multiplies the targets as they are loaded.
+One constant for all groups keeps their relative normalisation. `target_scale`
+is `null` when `--input-scale cpm` is used and the library sizes are unknown.
+
 ### Group-specific peaks (`--specific-gini-std`)
 
 Multi-stage recipes fine-tune on the peaks that differ between groups.

@@ -1,8 +1,9 @@
 """Tests for the scATAC pseudobulk normaliser's math helpers.
 
 Pins the Gini calculation, the constitutive-anchor fit, and the
-argument-parser contract in isolation.  The training-fold peak filter is
-checked end to end on three-chromosome BigWigs written by the tests.
+argument-parser contract in isolation.  The training-fold peak filter and
+the ``target_scale`` record are checked end to end on three-chromosome
+BigWigs written by the tests.
 """
 
 from __future__ import annotations
@@ -196,7 +197,7 @@ def test_fit_constitutive_weights_rejects_unknown_anchor_set():
 
 
 # ---------------------------------------------------------------------------
-# Training-fold peaks (end to end on small BigWigs)
+# Training-fold peaks and target_scale (end to end on small BigWigs)
 # ---------------------------------------------------------------------------
 
 # chrom_partition with k=3 puts chr1 in fold 0 (test), chr2 in fold 1 (val)
@@ -308,6 +309,8 @@ def test_main_fits_weights_on_training_folds_only(tmp_path: Path):
     assert float(summary["b"]["baseline_weight"]) == pytest_approx(22.0 / 3.0)
     assert float(summary["b"]["final_scale"]) / float(summary["a"]["final_scale"]) == pytest_approx(2.0)
     assert int(summary["a"]["anchor_peaks"]) == 2
+    # Tracks stay on the CPM scale; the count-scale multiplier is recorded.
+    assert metadata["target_scale"] == pytest_approx((600 + 2200) / 2 / 1e6)
     out_a = pybigtools.open(str(tmp_path / "out" / "a.bw"))  # type: ignore[attr-defined]
     out_b = pybigtools.open(str(tmp_path / "out" / "b.bw"))  # type: ignore[attr-defined]
     assert float(out_a.values("chr3", 100, 101)[0]) == pytest_approx(2.0 * 1e6 / 600, rel=1e-5)
@@ -346,6 +349,11 @@ def test_main_writes_no_specific_peaks_by_default(tmp_path: Path):
     _summary, metadata = _normalize(tmp_path, "--num-folds", "3")
     assert not (tmp_path / "out" / "specific_peaks.bed").exists()
     assert metadata["n_specific_peaks"] is None
+
+
+def test_main_reports_no_target_scale_for_cpm_inputs(tmp_path: Path):
+    _summary, metadata = _normalize(tmp_path, "--num-folds", "3", "--input-scale", "cpm")
+    assert metadata["target_scale"] is None
 
 
 # ---------------------------------------------------------------------------
