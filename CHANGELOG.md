@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   adapter is introduced.
 
 ### Added
+- **`--fold-type` / `--num-folds` / `--fold-bed` on `tools/train_chrombpnet_multitask.py`
+  and `tools/train_pomeranian.py`.** Both tools hard-coded a five-fold
+  `chrom_partition` split and could only pick folds within it, so neither could
+  train on the region-level splits (AlphaGenome FOLD_1, Borzoi) that
+  `tools/train_chrombpnet.py` and `tools/scatac_normalize_pseudobulk.py`
+  already accept. The flag family now lives in `tools/_fold_cli.py`
+  (`add_fold_cli_args`, `fold_args_from_args`) and `tools/train_chrombpnet.py`
+  takes it from there; names, defaults and behaviour are unchanged.
 - **`tools/scatac_pseudobulk.py --blacklist`: blacklisted regions are left out
   when the tracks are built.** The BED is passed to SnapATAC2's coverage export
   and to MACS3. With `insertion` counting each cut site inside a blacklisted

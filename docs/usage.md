@@ -315,6 +315,35 @@ The `notebooks/` directory contains lower-level walkthroughs:
 
 For quick training on custom data, use the model-specific scripts in the `tools/` directory. All scripts accept any BigWig signal and BED/narrowPeak file and share the same CLI structure.
 
+### Choosing the fold partition
+
+`train_chrombpnet.py`, `train_chrombpnet_bias.py`, `train_chrombpnet_multitask.py`,
+`train_pomeranian.py` and `train_alphagenome.py` share one fold-partition flag
+family (`tools/_fold_cli.py`), with the same names and defaults as
+`tools/scatac_normalize_pseudobulk.py`:
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--fold-type` | `chrom_partition` | `chrom_partition` (whole chromosomes) or `bed_partition` (region-level) |
+| `--num-folds` | 5 | Number of folds |
+| `--fold-bed` | none | 4-column fold BED for `bed_partition` (e.g. `cerberus.fold_bed_path("human")`) |
+| `--val-fold` / `--test-fold` | 1 / 0 | Folds that are held out |
+
+Region-level folds (AlphaGenome FOLD_1, Borzoi) need `bed_partition`:
+
+```bash
+python tools/train_chrombpnet_multitask.py \
+    --targets-json targets.json \
+    --pretrained-bias models/chrombpnet_bias/single-fold/fold_0/model.pt \
+    --fold-type bed_partition --fold-bed sequences_human.bed.gz \
+    --num-folds 8 --val-fold 3 --test-fold 4 \
+    --output-dir models/chrombpnet_multitask
+```
+
+Pass the same arguments to the normalizer and the trainer: anchor weights
+fitted on one split and a model trained on another is the mismatch these
+shared flags exist to prevent.
+
 *   `tools/train_bpnet.py`: Train a BPNet model.
     ```bash
     # Standard BPNet (2114bp -> 1000bp, canonical chrombpnet-pytorch settings)

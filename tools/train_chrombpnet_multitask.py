@@ -45,6 +45,7 @@ import torch
 
 # Sibling-tool import: works as a script (sys.path[0] == tools/) and from
 # pytest after the test shim adds tools/ to sys.path.
+from _fold_cli import add_fold_cli_args, fold_args_from_args  # noqa: E402
 from _pseudocount_cli import (  # noqa: E402  -- intentional after std imports
     add_pseudocount_cli_args,
     resolve_count_pseudocount_from_args,
@@ -373,6 +374,7 @@ def get_args() -> argparse.Namespace:
     parser.add_argument("--multi", action="store_true")
     parser.add_argument("--val-fold", type=int, default=1)
     parser.add_argument("--test-fold", type=int, default=0)
+    add_fold_cli_args(parser)
 
     # --- Data config ---
     parser.add_argument("--input-len", type=int, default=2114)
@@ -758,12 +760,8 @@ def main() -> None:
             name=args.genome,
             fasta_path=fasta_path,
             species=args.species,
-            fold_type="chrom_partition",
-            fold_args={
-                "k": 5,
-                "val_fold": args.val_fold,
-                "test_fold": args.test_fold,
-            },
+            fold_type=args.fold_type,
+            fold_args=fold_args_from_args(args),
             exclude_intervals=exclude_intervals,
         )
 
