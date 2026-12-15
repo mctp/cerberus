@@ -30,6 +30,7 @@ Output layout:
         normalization_summary.tsv
         normalization_metadata.json
         constitutive_anchor_peaks.tsv
+        specific_peaks.bed                 # with --specific-gini-std
         targets.json                       # multi-task training convenience
 
 Usage:
@@ -874,6 +875,18 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="Optional cap on constitutive baseline weights.",
     )
     parser.add_argument(
+        "--specific-gini-std",
+        type=float,
+        default=None,
+        help=(
+            "Also write specific_peaks.bed: peaks whose Gini across groups, "
+            "computed on the normalized peak heights, exceeds mean(gini) + "
+            "this * std(gini). The cutoff is fitted on the fit peaks and "
+            "applied to every peak (CREsted's filter_regions_on_specificity "
+            "uses 1.0). (default: off)"
+        ),
+    )
+    parser.add_argument(
         "--copy-peaks",
         action=argparse.BooleanOptionalAction,
         default=True,
@@ -1054,6 +1067,30 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
 
     final_scales = cpm_scales * baseline_weights
+    specific_threshold: float | None = None
+    n_specific: int | None = None
+    if args.specific_gini_std is not None:
+        # CREsted's filter_regions_on_specificity: Gini of the normalized peak
+        # heights across groups, cutoff mean + k * SD.  The cutoff is fitted on
+        # the fit peaks and applied to every peak.
+        specific_gini = _gini_per_peak(raw_matrix_all * final_scales[np.newaxis, :])
+        fit_gini = specific_gini[train_mask]
+        specific_threshold = float(fit_gini.mean() + args.specific_gini_std * fit_gini.std())
+        specific_mask = specific_gini > specific_threshold
+        n_specific = int(specific_mask.sum())
+        output_dir.mkdir(parents=True, exist_ok=True)
+        with (output_dir / "specific_peaks.bed").open("w") as handle:
+            for region, gini, keep in zip(all_regions, specific_gini, specific_mask, strict=True):
+                if keep:
+                    handle.write(f"{region.chrom}\t{region.start}\t{region.end}\t{gini:.6f}\n")
+        logger.info(
+            "Specific peaks: %d of %d have normalized Gini > %.4f (%d of %d fit peaks)",
+            n_specific,
+            n_peaks,
+            specific_threshold,
+            int(specific_mask[train_mask].sum()),
+            len(regions),
+        )
     rows: list[GroupNormalization] = []
     logger.info("Writing %d normalized BigWig(s) to %s", len(tracks), output_dir)
     for idx, track in enumerate(tracks):
@@ -1116,6 +1153,9 @@ def main(argv: Sequence[str] | None = None) -> None:
         ),
         "val_fold": args.val_fold if args.fit_peaks == "train" else None,
         "test_fold": args.test_fold if args.fit_peaks == "train" else None,
+        "specific_gini_std": args.specific_gini_std,
+        "specific_gini_threshold": specific_threshold,
+        "n_specific_peaks": n_specific,
         "input_scale": args.input_scale,
         "signal_stat": args.signal_stat,
         "target_region_width": args.target_region_width,

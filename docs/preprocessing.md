@@ -261,11 +261,25 @@ python tools/scatac_normalize_pseudobulk.py \
     --top-k-percent 0.01 --gini-std-threshold 1.0
 ```
 
+### Group-specific peaks (`--specific-gini-std`)
+
+Multi-stage recipes fine-tune on the peaks that differ between groups.
+`--specific-gini-std K` writes them as `specific_peaks.bed`
+(chrom, start, end, Gini). The rule is CREsted's
+`filter_regions_on_specificity`: the Gini of each peak across groups is computed
+on the normalized peak heights (after the baseline weights), and a peak is
+specific when its Gini exceeds `mean(gini) + K * std(gini)`; CREsted uses
+`K = 1`. The mean and SD are taken over the fit peaks (the training folds by
+default) and the cutoff is applied to every peak given, so the validation and
+test peaks do not move the cutoff. `normalization_metadata.json` records
+`specific_gini_threshold` and `n_specific_peaks`.
+
 Outputs per group:
 
 | File | Contents |
 |---|---|
 | `<group>.bw` | Normalised BigWig (CPM × baseline weight) |
+| `specific_peaks.bed` | With `--specific-gini-std`: peaks with a high Gini across groups |
 | `<group>.narrowPeak.bed.gz` | Copied from input (if present) |
 | `normalization_summary.tsv` | Per-group: library size, CPM scale, anchor count, baseline weight, final scale |
 | `constitutive_anchor_peaks.tsv` | Diagnostic: chosen anchor peak indices and Gini values |

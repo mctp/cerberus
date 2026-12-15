@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   adapter is introduced.
 
 ### Added
+- **`tools/scatac_normalize_pseudobulk.py --specific-gini-std K`** writes
+  `specific_peaks.bed`: peaks whose Gini across groups on the normalized peak
+  heights exceeds `mean + K * SD` (CREsted's `filter_regions_on_specificity`).
+  The cutoff is fitted on the fit peaks and applied to every peak.
 - **`cerberus.standard_chrom_sizes(chrom_sizes, species)`**: the standard
   chromosomes `create_genome_config` builds folds on, from any chromosome-size
   mapping.

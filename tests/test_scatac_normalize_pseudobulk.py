@@ -327,6 +327,27 @@ def test_main_fit_peaks_all_uses_held_out_peaks(tmp_path: Path):
     assert float(summary["b"]["final_scale"]) / float(summary["a"]["final_scale"]) == pytest_approx(600 / 2200)
 
 
+def test_main_writes_specific_peaks(tmp_path: Path):
+    """--specific-gini-std: Gini of the normalized heights, cutoff fitted on
+    the training peaks.  After normalization the two chr3 training peaks are
+    equal in both groups (Gini 0), so the cutoff is 0 and only the held-out
+    peaks, where b is 20 times a, are specific."""
+    _summary, metadata = _normalize(tmp_path, "--num-folds", "3", "--specific-gini-std", "1.0")
+    rows = [line.split("\t") for line in (tmp_path / "out" / "specific_peaks.bed").read_text().splitlines()]
+    assert [(r[0], int(r[1]), int(r[2])) for r in rows] == [("chr1", 100, 200), ("chr2", 100, 200)]
+    # Two groups with values 1 and 20: Gini = (20 - 1) / (2 * 21).
+    assert float(rows[0][3]) == pytest_approx(19 / 42, rel=1e-4)
+    assert metadata["n_specific_peaks"] == 2
+    assert metadata["specific_gini_threshold"] == pytest_approx(0.0, rel=1e-9) or metadata["specific_gini_threshold"] < 1e-9
+    assert metadata["specific_gini_std"] == 1.0
+
+
+def test_main_writes_no_specific_peaks_by_default(tmp_path: Path):
+    _summary, metadata = _normalize(tmp_path, "--num-folds", "3")
+    assert not (tmp_path / "out" / "specific_peaks.bed").exists()
+    assert metadata["n_specific_peaks"] is None
+
+
 # ---------------------------------------------------------------------------
 # Argument parser smoke
 # ---------------------------------------------------------------------------
