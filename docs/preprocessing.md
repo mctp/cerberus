@@ -109,6 +109,42 @@ narrowPeak summit when available, otherwise on the peak center. The default
 window is 1000 bp (`--target-region-width`) and the default statistic is the
 BigWig `sum` over that window (`--signal-stat`).
 
+### Training peaks only
+
+The anchor weights are fitted on the peaks of the training folds only
+(`--fit-peaks train`, the default). The weights become part of the training
+targets, so fitting them on validation or test peaks would let held-out signal
+set the scale of the targets. The fold arguments are the ones the `train_*`
+tools take, with the same defaults:
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--fold-type` | `chrom_partition` | `chrom_partition` or `bed_partition` |
+| `--num-folds` | 5 | Number of folds |
+| `--fold-bed` | none | Fold BED for `bed_partition` (for example `cerberus.fold_bed_path("human")`) |
+| `--val-fold` / `--test-fold` | 1 / 0 | Folds that are held out |
+| `--species` | `human` | Sets the standard chromosomes the folds are built on |
+
+Pass the split the model will be trained with. Folds are built with
+`cerberus.genome.create_genome_folds` on the species' standard chromosomes
+(`cerberus.standard_chrom_sizes` of the BigWig header), and each peak is routed
+by the fold that owns the centre of its scoring window, as
+`partition_intervals_by_fold` does in training. Peaks owned by the validation
+or test fold are left out, and so are peaks owned by no fold (other
+chromosomes, gaps between region-level folds). The fitted weight is then
+applied to the whole BigWig, held-out chromosomes included.
+`normalization_metadata.json` records `n_peaks`, `n_fit_peaks` and the fold
+arguments. `--fit-peaks all` fits on every peak given, for example when
+`--peaks` already holds training peaks only.
+
+```bash
+# Region-level folds: AlphaGenome FOLD_1 on the Borzoi regions
+python tools/scatac_normalize_pseudobulk.py \
+    path/to/pseudobulk_dir path/to/output_dir \
+    --fold-type bed_partition --fold-bed sequences_human.bed.gz \
+    --num-folds 8 --val-fold 3 --test-fold 4
+```
+
 The scored peak-by-group matrix is first converted to CPM units:
 
 ```text

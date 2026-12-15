@@ -1,17 +1,19 @@
 """Tests for the scATAC pseudobulk normaliser's math helpers.
 
 Pins the Gini calculation, the constitutive-anchor fit, and the
-argument-parser contract.  The full BigWig I/O pipeline is not
-exercised here (it requires real BigWig fixtures), but the pure
-numerical helpers are pinned in isolation.
+argument-parser contract in isolation.  The training-fold peak filter is
+checked end to end on three-chromosome BigWigs written by the tests.
 """
 
 from __future__ import annotations
 
+import csv
+import json
 import sys
 from pathlib import Path
 
 import numpy as np
+import pybigtools
 
 _TOOLS_DIR = Path(__file__).resolve().parent.parent / "tools"
 if str(_TOOLS_DIR) not in sys.path:
@@ -19,9 +21,12 @@ if str(_TOOLS_DIR) not in sys.path:
 
 from tools.scatac_normalize_pseudobulk import (  # noqa: E402
     AnchorSet,
+    PeakRegion,
     _fit_constitutive_weights,
     _gini_per_peak,
     _parse_args,
+    _training_peak_mask,
+    main,
 )
 
 
@@ -191,6 +196,138 @@ def test_fit_constitutive_weights_rejects_unknown_anchor_set():
 
 
 # ---------------------------------------------------------------------------
+# Training-fold peaks (end to end on small BigWigs)
+# ---------------------------------------------------------------------------
+
+# chrom_partition with k=3 puts chr1 in fold 0 (test), chr2 in fold 1 (val)
+# and chr3 in fold 2 (training).
+_CHROMS = {"chr1": 3000, "chr2": 2000, "chr3": 1000}
+_PEAKS = [("chr1", 100, 200), ("chr2", 100, 200), ("chr3", 100, 200), ("chr3", 300, 400)]
+
+
+def _write_inputs(tmp_path: Path) -> tuple[Path, Path]:
+    """Two groups whose held-out peaks would reverse the weights if used.
+
+    Training peaks (chr3): a = 2 per base, b = 1 per base.  Held-out peaks
+    (chr1, chr2): a = 1 per base, b = 10 per base.
+    """
+    pseudobulk = tmp_path / "pseudobulk"
+    pseudobulk.mkdir()
+    per_base = {"a": {"chr1": 1.0, "chr2": 1.0, "chr3": 2.0}, "b": {"chr1": 10.0, "chr2": 10.0, "chr3": 1.0}}
+    for group, values in per_base.items():
+        records = [(chrom, start, end, values[chrom]) for chrom, start, end in _PEAKS]
+        bw = pybigtools.open(str(pseudobulk / f"{group}.bw"), "w")  # type: ignore[attr-defined]
+        bw.write(_CHROMS, iter(records))
+    peaks = tmp_path / "peaks.bed"
+    peaks.write_text("".join(f"{c}\t{s}\t{e}\n" for c, s, e in _PEAKS))
+    return pseudobulk, peaks
+
+
+def _normalize(tmp_path: Path, *extra: str) -> tuple[dict[str, dict[str, str]], dict]:
+    pseudobulk, peaks = _write_inputs(tmp_path)
+    out = tmp_path / "out"
+    main(
+        [
+            str(pseudobulk),
+            str(out),
+            "--peaks",
+            str(peaks),
+            "--library-size-source",
+            "bigwig-sum",
+            "--target-region-width",
+            "0",
+            "--top-k-percent",
+            "1.0",
+            "--gini-std-threshold",
+            "-10",
+            "--min-anchor-peaks",
+            "1",
+            "--no-copy-peaks",
+            *extra,
+        ]
+    )
+    with (out / "normalization_summary.tsv").open() as handle:
+        summary = {row["group"]: row for row in csv.DictReader(handle, delimiter="\t")}
+    metadata = json.loads((out / "normalization_metadata.json").read_text())
+    return summary, metadata
+
+
+def test_training_peak_mask_chrom_partition():
+    regions = [
+        PeakRegion(index=i, chrom=c, start=s, end=e, score_start=s, score_end=e)
+        for i, (c, s, e) in enumerate(_PEAKS)
+    ]
+    # chrY is not a peak chromosome; chrM never enters the folds.
+    sizes = {**_CHROMS, "chrM": 16000}
+    mask = _training_peak_mask(
+        regions, sizes, species="human", fold_type="chrom_partition",
+        num_folds=3, fold_bed=None, val_fold=1, test_fold=0,
+    )
+    assert mask.tolist() == [False, False, True, True]
+    with pytest_raises(ValueError, "--test-fold"):
+        _training_peak_mask(
+            regions, sizes, species="human", fold_type="chrom_partition",
+            num_folds=3, fold_bed=None, val_fold=1, test_fold=3,
+        )
+
+
+def test_training_peak_mask_bed_partition_drops_unowned_peaks(tmp_path: Path):
+    """Region-level folds: a peak outside every fold region is not training."""
+    fold_bed = tmp_path / "folds.bed"
+    fold_bed.write_text("chr1\t0\t3000\tfold0\nchr2\t0\t2000\tfold1\nchr3\t0\t250\tfold2\n")
+    regions = [
+        PeakRegion(index=i, chrom=c, start=s, end=e, score_start=s, score_end=e)
+        for i, (c, s, e) in enumerate(_PEAKS)
+    ]
+    mask = _training_peak_mask(
+        regions, dict(_CHROMS), species="human", fold_type="bed_partition",
+        num_folds=3, fold_bed=fold_bed, val_fold=1, test_fold=0,
+    )
+    # chr3:300-400 lies outside the fold2 region (chr3:0-250).
+    assert mask.tolist() == [False, False, True, False]
+    with pytest_raises(ValueError, "--fold-bed is required"):
+        _training_peak_mask(
+            regions, dict(_CHROMS), species="human", fold_type="bed_partition",
+            num_folds=3, fold_bed=None, val_fold=1, test_fold=0,
+        )
+
+
+def test_main_fits_weights_on_training_folds_only(tmp_path: Path):
+    """Default --fit-peaks train: only chr3 peaks set the weights, so the two
+    groups' training peaks end at the same height."""
+    summary, metadata = _normalize(tmp_path, "--num-folds", "3")
+    assert metadata["fit_peaks"] == "train"
+    assert metadata["n_peaks"] == 4
+    assert metadata["n_fit_peaks"] == 2
+    assert (metadata["fold_type"], metadata["val_fold"], metadata["test_fold"]) == (
+        "chrom_partition", 1, 0,
+    )
+    # Library sizes: a = 600, b = 2200.  CPM anchor means on chr3: a = 200e6/600,
+    # b = 100e6/2200, so b is scaled up to a.
+    assert float(summary["a"]["baseline_weight"]) == pytest_approx(1.0)
+    assert float(summary["b"]["baseline_weight"]) == pytest_approx(22.0 / 3.0)
+    assert float(summary["b"]["final_scale"]) / float(summary["a"]["final_scale"]) == pytest_approx(2.0)
+    assert int(summary["a"]["anchor_peaks"]) == 2
+    out_a = pybigtools.open(str(tmp_path / "out" / "a.bw"))  # type: ignore[attr-defined]
+    out_b = pybigtools.open(str(tmp_path / "out" / "b.bw"))  # type: ignore[attr-defined]
+    assert float(out_a.values("chr3", 100, 101)[0]) == pytest_approx(2.0 * 1e6 / 600, rel=1e-5)
+    assert float(out_b.values("chr3", 100, 101)[0]) == pytest_approx(2.0 * 1e6 / 600, rel=1e-5)
+
+
+def test_main_fit_peaks_all_uses_held_out_peaks(tmp_path: Path):
+    """--fit-peaks all restores the fit on every peak.  Here all signal lies in
+    the four peaks, so both groups have the same CPM anchor mean and b is no
+    longer scaled up by 22/3 as in the training-only fit."""
+    summary, metadata = _normalize(tmp_path, "--num-folds", "3", "--fit-peaks", "all")
+    assert metadata["fit_peaks"] == "all"
+    assert metadata["n_fit_peaks"] == 4
+    assert metadata["fold_type"] is None
+    assert float(summary["a"]["baseline_weight"]) == pytest_approx(1.0)
+    assert float(summary["b"]["baseline_weight"]) == pytest_approx(1.0)
+    assert float(summary["b"]["final_scale"]) / float(summary["a"]["final_scale"]) == pytest_approx(600 / 2200)
+
+
+# ---------------------------------------------------------------------------
 # Argument parser smoke
 # ---------------------------------------------------------------------------
 
@@ -210,6 +347,12 @@ def test_parse_args_defaults_round_trip(tmp_path: Path):
     assert args.top_k_percent == 0.01
     assert args.gini_std_threshold == 1.0
     assert args.anchor_set == "per-group"
+    # Fold defaults match the train_* tools.
+    assert args.fit_peaks == "train"
+    assert (args.fold_type, args.num_folds, args.val_fold, args.test_fold) == (
+        "chrom_partition", 5, 1, 0,
+    )
+    assert args.species == "human"
 
 
 def test_parse_args_accepts_shared_anchor_set(tmp_path: Path):
@@ -224,3 +367,8 @@ def test_parse_args_accepts_shared_anchor_set(tmp_path: Path):
 def pytest_approx(value, rel=1e-6):
     import pytest as _pytest
     return _pytest.approx(value, rel=rel)
+
+
+def pytest_raises(exc: type[BaseException], match: str):
+    import pytest as _pytest
+    return _pytest.raises(exc, match=match)

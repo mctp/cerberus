@@ -16,6 +16,12 @@ The normalization has two stages:
    anchor level.  With ``--anchor-set shared``, every group is instead averaged
    over the same peaks: those that are anchors in all groups.
 
+The weights are fitted on training peaks only.  The fold arguments are the ones
+the ``train_*`` tools take (``--fold-type``, ``--num-folds``, ``--fold-bed``,
+``--val-fold``, ``--test-fold``, ``--species``) with the same defaults, so the
+peaks of the validation and test folds never enter the fit.  Pass the split
+the model will be trained with.  ``--fit-peaks all`` uses every peak given.
+
 Output layout:
     output_dir/
         <group>.bw                         # CPM + constitutive-scaled BigWigs
@@ -30,6 +36,12 @@ Usage:
     python tools/scatac_normalize_pseudobulk.py \\
         path/to/pseudobulk path/to/pseudobulk_cpm_constitutive \\
         --group-summary path/to/group_summary.tsv
+
+    # Region-level folds (for example AlphaGenome FOLD_1 on the Borzoi regions):
+    python tools/scatac_normalize_pseudobulk.py \\
+        path/to/pseudobulk path/to/pseudobulk_cpm_constitutive \\
+        --fold-type bed_partition --fold-bed sequences_human.bed.gz \\
+        --num-folds 8 --val-fold 3 --test-fold 4
 
     # If the input BigWigs were already generated with --normalization CPM:
     python tools/scatac_normalize_pseudobulk.py \\
@@ -273,6 +285,48 @@ def _load_peak_regions(
     if not regions:
         raise ValueError(f"No usable peak intervals found in {peaks}")
     return regions
+
+
+def _training_peak_mask(
+    regions: Sequence[PeakRegion],
+    chrom_sizes: dict[str, int],
+    *,
+    species: str,
+    fold_type: str,
+    num_folds: int,
+    fold_bed: Path | None,
+    val_fold: int,
+    test_fold: int,
+) -> np.ndarray:
+    """Mark the peaks that belong to the training folds.
+
+    Folds are built with :func:`cerberus.genome.create_genome_folds` on the
+    species' standard chromosomes and each peak is routed by the fold that
+    owns the centre of its scoring window, as
+    :func:`cerberus.samplers.partition_intervals_by_fold` does in training.
+    Peaks owned by the validation or test fold, and peaks owned by no fold
+    (other chromosomes, gaps between region-level folds), are left out.
+    """
+    from cerberus.genome import create_genome_folds, standard_chrom_sizes
+    from cerberus.samplers import owning_fold
+
+    for name, fold in (("--val-fold", val_fold), ("--test-fold", test_fold)):
+        if not 0 <= fold < num_folds:
+            raise ValueError(f"{name} must be in [0, {num_folds}), got {fold}")
+    fold_args: dict[str, object] = {"k": num_folds}
+    if fold_type == "bed_partition":
+        if fold_bed is None:
+            raise ValueError("--fold-bed is required when --fold-type=bed_partition")
+        fold_args["path"] = str(fold_bed)
+    folds = create_genome_folds(
+        standard_chrom_sizes(chrom_sizes, species), fold_type, fold_args
+    )
+    held_out = {val_fold, test_fold}
+    mask = np.zeros(len(regions), dtype=bool)
+    for idx, region in enumerate(regions):
+        owner = owning_fold(folds, region.chrom, region.score_start, region.score_end)
+        mask[idx] = owner is not None and owner not in held_out
+    return mask
 
 
 def _score_interval(
@@ -663,6 +717,37 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--fit-peaks",
+        choices=["train", "all"],
+        default="train",
+        help=(
+            "Peaks the anchor weights are fitted on. train: only peaks of the "
+            "training folds, as defined by the fold arguments below (pass the "
+            "split used for training). all: every peak given. (default: train)"
+        ),
+    )
+    parser.add_argument("--species", type=str, default="human")
+    parser.add_argument(
+        "--fold-type",
+        type=str,
+        default="chrom_partition",
+        choices=["chrom_partition", "bed_partition"],
+        help=(
+            "Fold strategy, as in the train_* tools. Use bed_partition with "
+            "--fold-bed/--num-folds for region-level folds such as Borzoi. "
+            "(default: chrom_partition)"
+        ),
+    )
+    parser.add_argument("--num-folds", type=int, default=5)
+    parser.add_argument(
+        "--fold-bed",
+        type=Path,
+        default=None,
+        help="4-column BED(.gz) with chrom/start/end/fold labels for bed_partition.",
+    )
+    parser.add_argument("--val-fold", type=int, default=1)
+    parser.add_argument("--test-fold", type=int, default=0)
+    parser.add_argument(
         "--groups",
         nargs="*",
         default=None,
@@ -906,14 +991,47 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     regions = _load_peak_regions(consensus_peaks, chrom_sizes, target_region_width)
     logger.info("Loaded %d scoring regions from %s", len(regions), consensus_peaks)
+    n_peaks = len(regions)
+    all_regions = regions
+    train_mask = np.ones(n_peaks, dtype=bool)
+    if args.fit_peaks == "train":
+        train_mask = _training_peak_mask(
+            regions,
+            chrom_sizes,
+            species=args.species,
+            fold_type=args.fold_type,
+            num_folds=args.num_folds,
+            fold_bed=args.fold_bed,
+            val_fold=args.val_fold,
+            test_fold=args.test_fold,
+        )
+        regions = [region for region, keep in zip(regions, train_mask, strict=True) if keep]
+        logger.info(
+            "Fitting anchors on %d of %d peaks: training folds of %s "
+            "(k=%d, val fold %d, test fold %d)",
+            len(regions),
+            n_peaks,
+            args.fold_type,
+            args.num_folds,
+            args.val_fold,
+            args.test_fold,
+        )
+        if not regions:
+            raise ValueError(
+                "No peak falls in a training fold; check the fold arguments "
+                "or use --fit-peaks all."
+            )
+    else:
+        logger.info("Fitting anchors on all %d peaks (--fit-peaks all)", n_peaks)
 
     cpm_scales, library_sizes, library_sources = _resolve_cpm_scales(tracks, args)
 
     with tempfile.TemporaryDirectory(prefix="cerberus_scatac_norm_") as tmpdir:
         scoring_bed = Path(tmpdir) / "scoring_regions.bed"
-        _write_scoring_bed(regions, scoring_bed)
-        raw_matrix = _extract_peak_matrix(tracks, scoring_bed, args.signal_stat)
+        _write_scoring_bed(all_regions, scoring_bed)
+        raw_matrix_all = _extract_peak_matrix(tracks, scoring_bed, args.signal_stat)
 
+    raw_matrix = raw_matrix_all[train_mask]
     cpm_matrix = raw_matrix * cpm_scales[np.newaxis, :]
     (
         baseline_weights,
@@ -985,7 +1103,19 @@ def main(argv: Sequence[str] | None = None) -> None:
         "consensus_peaks": str(consensus_peaks),
         "groups": groups,
         "n_groups": len(groups),
-        "n_peaks": len(regions),
+        "n_peaks": n_peaks,
+        "fit_peaks": args.fit_peaks,
+        "n_fit_peaks": len(regions),
+        "species": args.species if args.fit_peaks == "train" else None,
+        "fold_type": args.fold_type if args.fit_peaks == "train" else None,
+        "num_folds": args.num_folds if args.fit_peaks == "train" else None,
+        "fold_bed": (
+            str(args.fold_bed)
+            if args.fit_peaks == "train" and args.fold_bed is not None
+            else None
+        ),
+        "val_fold": args.val_fold if args.fit_peaks == "train" else None,
+        "test_fold": args.test_fold if args.fit_peaks == "train" else None,
         "input_scale": args.input_scale,
         "signal_stat": args.signal_stat,
         "target_region_width": args.target_region_width,

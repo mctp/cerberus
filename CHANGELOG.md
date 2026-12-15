@@ -83,6 +83,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   be read without the Tn5 bias branch.
 
 ### Changed
+- **`tools/scatac_normalize_pseudobulk.py` fits the anchor weights on training
+  peaks only (`--fit-peaks train`, the new default).** The tool takes the fold
+  arguments of the `train_*` tools (`--fold-type`, `--num-folds`, `--fold-bed`,
+  `--val-fold`, `--test-fold`, `--species`, same defaults), builds the folds
+  with `create_genome_folds` and leaves out peaks owned by the validation or
+  test fold, or by no fold. Before, every peak given was used, so held-out
+  signal entered the scale of the training targets. `--fit-peaks all` restores
+  the old behaviour; use it when `--peaks` is already a training-only file.
+  `normalization_metadata.json` records `fit_peaks`, `n_fit_peaks` and the
+  fold arguments.
 - `cerberus.interpret.LogCountsReadout` is now the log-count
   `QuantityReadout`, and `AttributionTarget` computes its eight reductions
   through `Quantity` and `ContrastBasis`. Outputs and gradients are
