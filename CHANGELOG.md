@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   adapter is introduced.
 
 ### Added
+- **`tools/scatac_pseudobulk.py --blacklist`: blacklisted regions are left out
+  when the tracks are built.** The BED is passed to SnapATAC2's coverage export
+  and to MACS3. With `insertion` counting each cut site inside a blacklisted
+  region is dropped; with `fragment` counting every overlapping fragment is.
+  The artifacts therefore never enter the BigWig totals the normalizer uses as
+  library sizes.
 - **`tools/scatac_pseudobulk.py`: several fragment files and table metadata.**
   The tool takes one or more fragment files; `--barcode-format` (one per file,
   with a `{barcode}` placeholder) maps a barcode in each file to a cell ID in

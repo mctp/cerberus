@@ -17,6 +17,16 @@ better models Tn5 sequence bias. By default, this tool applies an additional
 +4/-5 convention to the +4/-4 convention. Use --no-shift to keep the
 original 10x coordinates.
 
+Blacklist
+---------
+``--blacklist`` takes a BED file of regions whose signal is left out when the
+tracks are built (and when peaks are called). With the default ``insertion``
+counting, each cut site inside a blacklisted region is dropped and the rest of
+the fragment is kept; with ``fragment`` counting, SnapATAC2 drops every
+fragment that overlaps a blacklisted region. Removing these artifacts here
+keeps them out of the BigWig totals that ``scatac_normalize_pseudobulk.py``
+uses as library sizes.
+
 Several fragment files
 ----------------------
 More than one fragment file can be given (one per sample or run). The same
@@ -62,10 +72,10 @@ Usage:
         fragments.tsv.bgz gene_activity.h5ad output_dir/ \\
         --genome hg38 --groupby cell_type --no-shift
 
-    # Two samples whose barcodes collide, cell labels in a TSV:
+    # Two samples whose barcodes collide, cell labels in a TSV, blacklist removed:
     python tools/scatac_pseudobulk.py \\
         sampleA.fragments.tsv.gz sampleB.fragments.tsv.gz cells.tsv output_dir/ \\
-        --genome hg38 --groupby cell_type \\
+        --genome hg38 --groupby cell_type --blacklist hg38-blacklist.bed \\
         --barcode-format "{barcode}___sampleA" "{barcode}___sampleB"
 """
 
@@ -476,6 +486,7 @@ def _export_coverage(
         groupby=groupby,
         selections=selections,
         bin_size=args.bin_size,
+        blacklist=args.blacklist,
         normalization=normalization,
         min_frag_length=args.min_frag_length,
         max_frag_length=args.max_frag_length,
@@ -533,6 +544,7 @@ def _call_peaks(
         data,
         groupby=groupby,
         qvalue=args.peak_qvalue,
+        blacklist=args.blacklist,
         selections=set(selections) if selections else None,
         n_jobs=jobs,
         inplace=False,
@@ -741,6 +753,17 @@ def main(argv: Sequence[str] | None = None) -> None:
             "metadata, with a {barcode} placeholder, e.g. '{barcode}___sampleA'. "
             "Give one format for all fragment files or one per file, in order. "
             "(default: '{barcode}', the barcode is the cell ID)"
+        ),
+    )
+    parser.add_argument(
+        "--blacklist",
+        type=Path,
+        default=None,
+        help=(
+            "BED file of blacklisted regions to leave out of the BigWigs and "
+            "of peak calling. Insertion counting drops the cut sites inside "
+            "these regions; fragment counting drops every overlapping "
+            "fragment. (default: none)"
         ),
     )
 
@@ -952,6 +975,8 @@ def main(argv: Sequence[str] | None = None) -> None:
                 f"--barcode-format must contain {_BARCODE_PLACEHOLDER} exactly "
                 f"once, got {barcode_format!r}"
             )
+    if args.blacklist is not None and not args.blacklist.exists():
+        parser.error(f"--blacklist not found: {args.blacklist}")
     single_file = len(args.fragments) == 1 and barcode_formats == [_BARCODE_PLACEHOLDER]
 
     # --no-shift overrides both shift values to 0
@@ -980,6 +1005,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     else:
         chrom_sizes = load_chrom_sizes(args.chrom_sizes)
         logger.info(f"Loaded {len(chrom_sizes)} chromosomes from {args.chrom_sizes}")
+
+    if args.blacklist is None:
+        logger.info("No --blacklist given: blacklisted regions stay in the tracks")
+    else:
+        logger.info(f"Leaving out blacklisted regions from {args.blacklist}")
 
     # Load cell metadata first to use as whitelist during import
     logger.info(f"Loading cell metadata from {args.h5ad}...")

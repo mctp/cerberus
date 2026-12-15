@@ -84,7 +84,9 @@ passes:
 
 1. **CPM scaling** converts raw coverage to counts-per-million using each
    group's library size. Library sizes are read from `group_summary.tsv` when
-   available, or computed from each BigWig's total signal.
+   available, or computed from each BigWig's total signal. Build the BigWigs
+   with `tools/scatac_pseudobulk.py --blacklist` so blacklisted regions are not
+   part of that total.
 2. **Constitutive-anchor baseline rescaling** fits one additional scalar per
    group. The scalar is estimated from strong peaks that are low-specificity
    across groups, then applied to the entire group BigWig.

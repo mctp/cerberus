@@ -121,7 +121,7 @@ def two_samples(tmp_path: Path) -> dict[str, Path]:
         [
             ("chr1", 1000, 1100, "AAA", 1),
             ("chr1", 2000, 2300, "AAA", 1),
-            ("chr1", 4900, 5100, "BBB", 1),
+            ("chr1", 4900, 5100, "BBB", 1),  # right cut inside the blacklist
             ("chr1", 7000, 7100, "CCC", 1),  # unlabelled cell
             ("chr2", 100, 300, "AAA", 2),  # duplicate count is ignored
         ],
@@ -137,11 +137,14 @@ def two_samples(tmp_path: Path) -> dict[str, Path]:
     )
     cells = tmp_path / "cells.tsv"
     cells.write_text("cell\tcell_type\nAAA___a\tx\nBBB___a\ty\nAAA___b\ty\n")
+    blacklist = tmp_path / "blacklist.bed"
+    blacklist.write_text("chr1\t5000\t5400\n")
     return {
         "chrom_sizes": chrom_sizes,
         "a": frag_a,
         "b": frag_b,
         "cells": cells,
+        "blacklist": blacklist,
     }
 
 
@@ -184,6 +187,20 @@ def test_several_fragment_files_keep_colliding_barcodes_apart(
     }
     bulk = _records(out / "bulk.bw")
     assert sum(v for recs in bulk.values() for _, _, v in recs) == 12.0
+
+
+def test_blacklist_drops_cut_sites_inside_blacklisted_regions(
+    two_samples: dict[str, Path], tmp_path: Path
+):
+    """Insertion counting drops the cut at 5100 (inside chr1:5000-5400) and
+    keeps the other end of the same fragment at 4900."""
+    out = tmp_path / "out"
+    _run(two_samples, out, "--blacklist", str(two_samples["blacklist"]))
+    assert _records(out / "y.bw") == {
+        "chr1": _cuts(1050, 1150, 4900),
+        "chr2": _cuts(400, 500),
+    }
+    assert _records(out / "x.bw")["chr1"] == _cuts(1000, 1100, 2000, 2300)
 
 
 def test_single_fragment_file_with_h5ad_metadata(
