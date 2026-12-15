@@ -106,8 +106,8 @@ every group over the same anchors instead.
 
 For each consensus peak, the script scores a fixed-width window centered on the
 narrowPeak summit when available, otherwise on the peak center. The default
-window is 1000 bp (`--peak-window`) and the default statistic is the BigWig
-`sum` over that window (`--peak-stat`).
+window is 1000 bp (`--target-region-width`) and the default statistic is the
+BigWig `sum` over that window (`--signal-stat`).
 
 The scored peak-by-group matrix is first converted to CPM units:
 

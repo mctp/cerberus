@@ -560,12 +560,18 @@ python tools/scatac_pseudobulk.py \
     --call-peaks --n-jobs 8
 ```
 
+**Tn5 shift.** 10x-style fragment files are already shifted +4/−5. The default
+`--shift-right 1` moves the right cut site one base so that both cuts of a
+Tn5 insertion fall on the same base (+4/−4); `--no-shift` keeps the file's
+coordinates.
+
 Key options:
 
 | Flag | Description |
 |---|---|
 | `--genome` | Built-in genome (hg38, hg19, mm10, mm39) or use `--chrom-sizes` for custom |
 | `--groupby` | obs column to group cells by (default: `cell_type`) |
+| `--shift-left` / `--shift-right` / `--no-shift` | Extra Tn5 shift on top of the fragment file's own (default: right +1) |
 | `--call-peaks` | Call peaks with MACS3 after BigWig generation |
 | `--bulk-peaks` | Also call bulk (all-cells) peaks with MACS3 (slow, off by default) |
 | `--no-merge` | Disable merging per-group peaks into `bulk_merge.narrowPeak.bed.gz` |
