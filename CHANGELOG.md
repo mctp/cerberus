@@ -164,6 +164,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so existing imports keep working; the code itself is unchanged.
 
 ### Fixed
+- **`tools/train_chrombpnet_multitask.py` and `tools/train_pomeranian.py`
+  ignored `--val-fold` / `--test-fold`.** Both put the folds in
+  `GenomeConfig.fold_args` but never passed them to `train_single`, whose own
+  defaults (`test_fold=0`, `val_fold=1`) then won: single-fold runs trained on
+  and validated against folds the caller had not asked for, silently. Both now
+  forward them; `--multi` walks every fold and takes neither.
 - **`MultitaskBPNetCosineLoss` no longer overflows float32 into NaN**:
   the loss recovers linear counts as `exp(log_counts) - pseudocount`, and
   a count head that starts well below the target count scale can

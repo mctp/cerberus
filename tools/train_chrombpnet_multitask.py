@@ -999,6 +999,12 @@ def main() -> None:
         logger.info("Precision and Hardware Args:\n%s", pformat(precision_args))
 
         train_fn = train_multi if args.multi else train_single
+        # train_single defaults to test_fold=0 / val_fold=1, so --val-fold and
+        # --test-fold have to be forwarded; train_multi walks every fold
+        # itself and takes neither.
+        fold_kwargs = (
+            {} if args.multi else {"test_fold": args.test_fold, "val_fold": args.val_fold}
+        )
         train_fn(
             genome_config=genome_config,
             data_config=data_config,
@@ -1014,6 +1020,7 @@ def main() -> None:
             enable_progress_bar=not args.silent,
             accumulate_grad_batches=args.accumulate_grad_batches,
             seed=args.seed,
+            **fold_kwargs,
             **precision_args,
         )
 

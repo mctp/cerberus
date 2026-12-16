@@ -713,3 +713,55 @@ def test_export_accessibility_checkpoints_strips_to_acc_only(tmp_path: Path):
     assert set(acc_state_dict.keys()) == {"iconv.weight", "profile_conv.weight"}
     assert torch.equal(acc_state_dict["iconv.weight"], torch.zeros(2, 4, 3))
     assert torch.equal(acc_state_dict["profile_conv.weight"], torch.ones(1, 2, 3))
+
+
+def test_val_and_test_folds_reach_train_single(monkeypatch, tmp_path):
+    """Regression: the tool defined --val-fold / --test-fold but never passed
+    them to train_single, so its defaults (test 0, val 1) silently won and
+    every single-fold run trained on a split the user did not ask for."""
+    import tools.train_chrombpnet_multitask as tool
+
+    spec = tmp_path / "targets.json"
+    bigwigs = {}
+    for task in ("a", "b"):
+        path = tmp_path / f"{task}.bw"
+        path.touch()
+        bigwigs[task] = str(path)
+    spec.write_text(json.dumps(bigwigs))
+    peaks = tmp_path / "peaks.bed"
+    peaks.write_text("chr1\t0\t2114\n")
+    bias = tmp_path / "bias.pt"
+    bias.touch()
+
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(tool, "train_single", lambda **kw: captured.update(kw))
+    monkeypatch.setattr(tool, "create_genome_config", lambda **kw: kw)
+    monkeypatch.setattr(tool, "DataConfig", lambda **kw: kw)
+    monkeypatch.setattr(tool, "SamplerConfig", lambda **kw: kw)
+    monkeypatch.setattr(tool, "ModelConfig", lambda **kw: kw)
+    monkeypatch.setattr(tool, "_export_accessibility_checkpoints", lambda root: None)
+    monkeypatch.setattr(tool, "_plot_training_curves", lambda root: None)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "train_chrombpnet_multitask.py",
+            "--targets-json",
+            str(spec),
+            "--peaks",
+            str(peaks),
+            "--pretrained-bias",
+            str(bias),
+            "--fasta",
+            str(tmp_path / "genome.fa"),
+            "--output-dir",
+            str(tmp_path / "out"),
+            "--val-fold",
+            "3",
+            "--test-fold",
+            "4",
+        ],
+    )
+    tool.main()
+    assert captured["test_fold"] == 4
+    assert captured["val_fold"] == 3

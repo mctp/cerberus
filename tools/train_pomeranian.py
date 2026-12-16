@@ -488,12 +488,17 @@ def main():
         )
     else:
         logging.info("Starting Single Fold Training (train_single)...")
+        # train_single defaults to test_fold=0 / val_fold=1, so --val-fold and
+        # --test-fold have to be forwarded; train_multi walks every fold
+        # itself and takes neither.
         train_single(
             genome_config=genome_config,
             data_config=data_config,
             sampler_config=sampler_config,
             model_config=model_config,
             train_config=train_config,
+            test_fold=args.test_fold,
+            val_fold=args.val_fold,
             num_workers=args.num_workers,
             in_memory=False,
             root_dir=str(output_dir),
