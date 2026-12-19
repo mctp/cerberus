@@ -43,7 +43,9 @@ new_cerberus = cerberus_config.model_copy(
 
 `cerberus.components` assigns every configuration key to one of nine experiment components, so two runs
 can be compared component by component. The readout is two independent choices and is compared as two
-units, `readout.quantity` and `readout.basis`.
+units, `readout.quantity` and `readout.basis`. [Experiment Components](experiment_components.md) is the
+architecture plan: it marks which of the options below are implemented, gives the configuration keys that
+select each one, and describes `tools/run_experiment.py`, which runs an experiment from one configuration.
 
 | Component | Options |
 |---|---|

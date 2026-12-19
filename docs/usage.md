@@ -313,6 +313,13 @@ The `notebooks/` directory contains lower-level walkthroughs:
 
 ## Generic Training Tools
 
+To run an experiment from one configuration (a trunk, a Tn5 bias option, an objective and a
+recipe that share an output type, with the preprocessing, evaluation and interpretation steps
+around them), use `tools/run_experiment.py`: files are merged in order, `--set key=value`
+overrides single values, and `run.stages` picks the stages to run. It is described in
+[Experiment Components](experiment_components.md#the-configuration), with example files under
+`examples/configs/`.
+
 For quick training on custom data, use the model-specific scripts in the `tools/` directory. All scripts accept any BigWig signal and BED/narrowPeak file and share the same CLI structure.
 
 ### Choosing the fold partition

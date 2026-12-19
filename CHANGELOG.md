@@ -58,6 +58,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   objective overlay, the AlphaGenome 1 fine-tune, the run settings and the
   steps of the three other stages. The Tn5 bias model is a run of its own
   (`model_bias.yaml`).
+- **`docs/experiment_components.md`: the architecture plan.** A flow diagram of
+  the four stages (preprocess, train, evaluate, interpret) with the status of
+  every part, the blocks of the configuration, the output contracts that
+  decide which parts combine, one table of swappable parts for the protocol,
+  for training and for evaluation and interpretation with the keys that
+  select each option, what is not built yet, and the rules for changes.
+  `tests/test_experiment.py` builds four accessibility trunks x three bias
+  modes x four objectives from configuration (a forward and a backward pass
+  each) and runs train, evaluate and interpret end to end on a synthetic
+  genome on the CPU.
 - **`Quantity("log_counts")` reads scalar log-count models
   (`AlphaGenomeFinetune`); new `cerberus.output.LogCountOutput`.**
   `Quantity.predicted` took only a profile + count output, so
@@ -258,6 +268,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   function returned normally and `tools/export_bigwig.py` exited 0 with an
   empty or unreadable track. The function now removes the incomplete file and
   raises the error, or a `RuntimeError` when the writer stopped by itself.
+- **`tools/generate_llms_txt.py` includes `experiment_components.md`** in
+  `docs/llms.txt` and `docs/llms-full.txt`.
 - **Eight more training tools ignored `--val-fold` / `--test-fold`**
   (`train_bpnet.py`, `train_asap.py`, `train_gopher.py`, `train_biasnet.py`,
   `train_dalmatian.py`, `train_dalmatian_multitask.py`,

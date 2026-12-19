@@ -395,6 +395,13 @@ The `notebooks/` directory contains lower-level walkthroughs:
 
 ## Generic Training Tools
 
+To run an experiment from one configuration (a trunk, a Tn5 bias option, an objective and a
+recipe that share an output type, with the preprocessing, evaluation and interpretation steps
+around them), use `tools/run_experiment.py`: files are merged in order, `--set key=value`
+overrides single values, and `run.stages` picks the stages to run. It is described in
+[Experiment Components](experiment_components.md#the-configuration), with example files under
+`examples/configs/`.
+
 For quick training on custom data, use the model-specific scripts in the `tools/` directory. All scripts accept any BigWig signal and BED/narrowPeak file and share the same CLI structure.
 
 ### Choosing the fold partition
@@ -1263,7 +1270,9 @@ new_cerberus = cerberus_config.model_copy(
 
 `cerberus.components` assigns every configuration key to one of nine experiment components, so two runs
 can be compared component by component. The readout is two independent choices and is compared as two
-units, `readout.quantity` and `readout.basis`.
+units, `readout.quantity` and `readout.basis`. [Experiment Components](experiment_components.md) is the
+architecture plan: it marks which of the options below are implemented, gives the configuration keys that
+select each one, and describes `tools/run_experiment.py`, which runs an experiment from one configuration.
 
 | Component | Options |
 |---|---|
@@ -1879,6 +1888,387 @@ Arguments passed to `CerberusDataModule.__init__` for hardware optimization:
     }
     ```
     *Note: `PeakSampler` automatically creates a complexity-matched background set using a `RandomSampler` as the candidate pool, excluding the peaks themselves. Set `background_ratio=0.0` to disable background sampling.*
+
+## Experiment Components  [experiment_components.md]
+
+# Experiment Components: Architecture Plan
+
+This page is the architecture plan of cerberus. It says what an experiment is made of, in which
+stage each part acts, how the stages connect, what each part can be swapped for, and which
+options exist today. Every refactor and new feature follows it ([rules](#rules-for-changes)).
+
+Status marks, used in the diagram and in every table:
+
+| Mark | Meaning |
+|---|---|
+| ✓ | Implemented and selectable from the configuration as described |
+| ◐ | Partly implemented: works with the limit stated next to it |
+| ○ | Planned: not in the library |
+
+## The design in five rules
+
+1. **One experiment is one configuration.** It is a mapping, usually merged from a few YAML
+   files, and it covers the whole experiment: how the signal tracks are made, what is trained,
+   how the trained model is evaluated and interpreted. Its training part is the five blocks of
+   the `hparams.yaml` every run already writes, so there is no second format.
+2. **Four stages, any subset.** `preprocess` → `train` → `evaluate` → `interpret`. One command
+   runs the stages the configuration describes; `run.stages` picks some of them. Stages pass
+   each other files only: preprocessing writes tracks and peaks, training writes the run
+   directory, and every later stage reads the model from the run directory. So a stage can run
+   alone, later, or again, without the stages before it.
+3. **Inside training, a part is chosen in the configuration.** A model, a loss and a metric
+   collection are classes named by dotted path with their arguments (`model_cls` + `model_args`,
+   `loss_cls` + `loss_args`); a wrapper takes its inner part the same way (`accessibility_cls` +
+   `accessibility_args`, `base_loss_cls` + `base_loss_args`). A sampler, a fold type, an
+   optimizer and a scheduler are chosen by name. There is no registry of models: a new option is
+   a class, and a preset is a configuration file.
+4. **Outside training, a step is an existing tool.** A step names a script in `tools/` and gives
+   its arguments, spelled as in the tool's `--help`. The entry knows no tool by name, so a new
+   analysis is a new tool, and the entry does not change.
+5. **The output contract decides what composes.** A trunk, a bias wrapper, a loss, a metric
+   collection and a readout fit together when they agree on the model's output type
+   ([contracts](#output-contracts)).
+
+`tools/run_experiment.py` is the one entry. The library side is `cerberus.experiment`, which only
+merges and checks configurations. Training is `cerberus.train.train_single` (`train_multi` with
+`run.multi`), which reads the held-out folds from `genome_config.fold_args`.
+
+## Flow
+
+```mermaid
+flowchart TB
+    CFG[/"<b>One configuration</b><br/>YAML files + --set overlays<br/>✓ five blocks (the hparams.yaml format) + seed<br/>✓ preprocess · evaluate · interpret: steps<br/>✓ run: directory, stages, hardware"/]:::done
+
+    subgraph PRE["1 · PREPROCESS: steps of the preprocess block"]
+        direction LR
+        P1["<b>Signal tracks</b><br/>✓ scATAC pseudobulk:<br/>Tn5 insertions or fragment coverage<br/>◐ bulk ATAC: read coverage<br/>○ bulk Tn5 insertion tracks"]:::partial
+        P2["<b>Peak set</b><br/>◐ MACS3 per group<br/>and merged consensus"]:::partial
+        P3["<b>Track normalization</b><br/>✓ constitutive anchors,<br/>fitted on the training folds<br/>◐ target_scale copied by hand"]:::partial
+        P1 --> P2 --> P3
+    end
+
+    subgraph TRAIN["2 · TRAIN: the five blocks and the seed"]
+        direction LR
+        subgraph PROTO["Protocol"]
+            direction TB
+            T1["<b>Genome and folds</b><br/>✓ human · mouse by species<br/>✓ any genome in the full form<br/>✓ chrom_partition · bed_partition<br/>✓ one fold or every fold"]:::done
+            T2["<b>Regions</b><br/>✓ peak · negative_peak<br/>✓ interval · sliding_window · random<br/>◐ complexity_matched"]:::partial
+            T3["<b>Targets and window</b><br/>✓ BigWig · BigBed · BED<br/>✓ lengths · bin · scale · log1p<br/>○ per-task scale"]:::partial
+        end
+        subgraph MODEL["Model"]
+            direction TB
+            M1["<b>Architecture</b><br/>✓ BPNet · Pomeranian · Cherimoya<br/>✓ AlphaGenome 1 fine-tune<br/>✓ DeepPBMC · Gopher · ASAP"]:::done
+            M2["<b>Task structure</b><br/>✓ shared trunk, heads per task<br/>✓ single task<br/>○ FiLM · ○ task stack"]:::partial
+            M3["<b>Tn5 bias</b><br/>✓ none · frozen · profile_only<br/>✓ trainable · Dalmatian<br/>○ other bias classes"]:::partial
+            M4["<b>Pretraining</b><br/>✓ scratch · checkpoint<br/>✓ AlphaGenome weights<br/>○ safetensors · nested target"]:::partial
+        end
+        OBJ["<b>Objective</b><br/>✓ profile + count · Poisson<br/>✓ softmax KL · cosine<br/>✓ one-vs-rest · pairwise<br/>○ PCA or lineage weights<br/>○ two cross-task terms"]:::partial
+        REC["<b>Recipe</b><br/>✓ optimizer · schedule · EMA<br/>✓ checkpoint rule · augmentation<br/>✓ stage = run from a checkpoint<br/>○ composite rule · strata"]:::partial
+        SEED["<b>Seed</b><br/>✓ Python · NumPy · torch<br/>✓ samplers<br/>◐ set once for all folds of run.multi"]:::partial
+        PROTO --> MODEL --> OBJ --> REC
+        SEED --> REC
+    end
+
+    RUN[("<b>Run directory</b><br/>fold_k / model.pt<br/>fold_k / lightning_logs / version_N / hparams.yaml<br/>ensemble_metadata.yaml<br/>one &lt;stage&gt;.yaml per stage that ran")]:::done
+
+    subgraph EVAL["3 · EVALUATE: steps of the evaluate block"]
+        direction LR
+        E1["<b>Predicted tracks</b><br/>✓ one BigWig per task<br/>◐ profile models only"]:::partial
+        E2["<b>Held-out metrics</b><br/>✓ validation fold, every epoch<br/>◐ test peaks: single-task models<br/>○ multi-task · log-count models"]:::partial
+        E3["<b>Sequence edits</b><br/>✓ variant effects<br/>✓ motif insertion<br/>◐ edit panel: Python only"]:::partial
+    end
+
+    subgraph INT["4 · INTERPRET: steps of the interpret block"]
+        direction LR
+        I1["<b>Readout</b><br/>✓ nine target modes in a step<br/>✓ Quantity × ContrastBasis in Python<br/>○ quantity and basis by name in a step"]:::partial
+        I2["<b>Attribution</b><br/>✓ IG · ISM · first-order ISM<br/>◐ DeepLIFT-SHAP: BPNet only<br/>◐ saliency · expected IG: Python only"]:::partial
+        I3["<b>Motifs and tracks</b><br/>✓ TF-MoDISco and its report<br/>✓ attribution BigWig<br/>◐ TPCAV: single-task BPNet"]:::partial
+        I1 --> I2 --> I3
+    end
+
+    RECORD["<b>RECORD AND COMPARE</b><br/>✓ &lt;stage&gt;.yaml: what was asked<br/>✓ hparams.yaml: what was built<br/>✓ components.describe · diff · label<br/>○ comparison table with noise floors"]:::partial
+
+    CFG ==> PRE
+    PRE -.->|"by hand today:<br/>track paths, target_scale"| TRAIN
+    CFG ==> TRAIN ==> RUN
+    RUN ==> EVAL ==> RECORD
+    RUN ==> INT ==> RECORD
+
+    subgraph LEGEND["Status of a part"]
+        direction LR
+        L1["every listed option<br/>is implemented"]:::done
+        L2["some options are<br/>partial or planned"]:::partial
+    end
+
+    classDef done fill:#e6f4ea,stroke:#188038,color:#111111;
+    classDef partial fill:#fef7e0,stroke:#b06000,color:#111111;
+```
+
+A box is green only when every option listed for it is implemented. A box is a summary; the
+[tables](#swappable-parts) are complete. The configuration feeds every stage; the thick arrows
+are the files one stage leaves for the next, and the dotted arrow is the one hand-off that is
+not automatic.
+
+## The configuration
+
+| Block | Holds | Read by | Schema |
+|---|---|---|---|
+| `genome_config` | genome, excluded regions, folds | train | `GenomeConfig`, or the short form with `species` (chromosomes read from the FASTA index) |
+| `data_config` | tracks, window, scale, augmentation | train | `DataConfig` |
+| `sampler_config` | regions | train | `SamplerConfig` |
+| `model_config` | architecture, task structure, Tn5 bias, pretraining, objective, training metrics | train | `ModelConfig` |
+| `train_config` | recipe | train | `TrainConfig` |
+| `seed` | the seed of the training run, default 42. A step takes it by reference: `seed: ${seed}` | train | integer |
+| `preprocess`, `evaluate`, `interpret` | the steps of the stage, by name, run in the order written | the stage | a step is `tool`, `args` and one key per flag |
+| `run` | `dir`: run directory<br>`stages`: stages to run (default: every configured stage)<br>`multi`: train every fold in turn<br>`train`: `num_workers`, `in_memory`, `val_batch_size`, `precision` (`full`, `mps`, `bf16`), `accelerator`, `devices` and any Lightning `Trainer` argument. It cannot set what the experiment fixes elsewhere: the five blocks, any key of `train_config` (`max_epochs`, `gradient_clip_val`), the seed, the run directory and the folds | the entry | `cerberus.experiment.RunConfig` |
+
+The first six rows define what is trained. In `run`, `dir` and `stages` do not define the
+experiment. `multi` does, because it decides which folds are held out, and so can the settings in
+`run.train` that change a result (precision, devices, gradient accumulation).
+`cerberus.components` labels them accordingly: `multi` as protocol, those settings as recipe.
+
+A step of a stage outside training:
+
+```yaml
+interpret:
+  attributions:                        # the step's name, free
+    tool: export_tfmodisco_inputs      # a script in tools/, without its suffix
+    checkpoint-dir: ${run.dir}         # a flag, spelled as in the tool's --help
+    split: test
+    n-examples: 2000
+    seed: ${seed}
+    attribution-method: integrated_gradients
+    target-mode: one_vs_rest_log_counts
+    target-channel: 0
+    output-dir: ${run.dir}/interpret/B_cell
+  motifs:
+    tool: run_tfmodisco
+    ohe-path: ${interpret.attributions.output-dir}/ohe.npz
+    attr-path: ${interpret.attributions.output-dir}/shap.npz
+    modisco-output: ${interpret.attributions.output-dir}/modisco_results.h5
+```
+
+- **Flags.** `true` gives the bare flag, `null` leaves the flag out, a list gives the flag
+  followed by its values. `false` is refused, because leaving a flag out does not switch off one
+  that is on by default: write the tool's own negative flag, `no-run-motifs: true`.
+- **`args`** is a list, passed as written before the flags: positional arguments, and a flag the
+  tool takes more than once (`args: [--motif, GATA=AGATAA, --motif, CTCF=CCCTC]`).
+- **References.** `${dotted.key}` is replaced by the value at that key, so paths follow
+  `run.dir`, fold flags follow `genome_config.fold_args`, and one step can name the output of
+  another. A value that is one reference and nothing else keeps its type (a number, a list,
+  `null`). Inside a YAML list, quote it (`args: ["${run.dir}"]`); on the command line, use
+  single quotes so the shell leaves it alone (`--set 'run.dir=runs/kl_seed${seed}'`). A
+  reference reads the configuration as written: a key left to its default has no value to
+  refer to, so write `fold_args.test_fold` and `fold_args.val_fold` when a step refers to them.
+
+### Running it
+
+```bash
+# every stage the configuration describes
+python tools/run_experiment.py examples/configs/protocol_atac_multitask.yaml \
+    examples/configs/recipe_adam.yaml examples/configs/model_pomeranian_bias.yaml \
+    examples/configs/objective_softmax_kl.yaml examples/configs/evaluate_tracks.yaml \
+    examples/configs/interpret_tfmodisco.yaml examples/configs/run_gpu.yaml \
+    --set run.dir=runs/pomeranian_kl10
+
+# swap one component: the recorded run, one value changed
+python tools/run_experiment.py runs/pomeranian_kl10/train.yaml \
+    --set model_config.loss_args.classification_weight=0 --set run.dir=runs/pomeranian_no_kl
+
+# stop after training
+python tools/run_experiment.py ... --set run.stages=train
+
+# one stage of a finished run: the model is read from run.dir, nothing is trained
+python tools/run_experiment.py runs/pomeranian_kl10/train.yaml --set run.stages=interpret
+
+# check the configuration and print it with every command, run nothing
+python tools/run_experiment.py ... --dry-run
+```
+
+- **Files** are merged in order. Mappings merge key by key; any other value replaces the earlier
+  one. A file per component (`protocol_*.yaml`, `recipe_*.yaml`, `model_*.yaml`,
+  `objective_*.yaml`, `interpret_*.yaml`) keeps each swap to one file. Merging never removes a
+  key, so a file laid over another keeps the keys it does not mention: swap a model by
+  *replacing* its file in the command, not by adding a second model file after it. Within one
+  file a key is written once: a second `interpret:` block is refused, since YAML would keep
+  only the last.
+- **`--set dotted.key=value`** replaces the value at that key, a whole mapping included. The
+  value is read as YAML: `10`, `1e-5`, `true`, `null`, `[a, b]`, `{k: v}`. To swap the model of
+  a recorded run, replace its mappings whole:
+  `--set model_config.model_cls=... --set 'model_config.model_args={...}'`. The tasks do not
+  have to be repeated there: `output_channels` is filled from `data_config.targets`.
+- **Checked before the first stage starts** (and by `--dry-run`): the top-level keys; the `run`
+  block; the shape of every step and that its tool exists; references; the selected stages; and,
+  when `train` is selected, the five blocks against their schemas, the fold indices (for one
+  fold, the test and the validation fold must differ), the precision preset, that `run_test` is not asked
+  for, and that the fold is not already trained. `--dry-run` prints the checked configuration
+  on standard output, with references as written, and then, as comments, the stages and the
+  command of every step with its references resolved. That output is a configuration file:
+  passed back, also with another `run.dir`, it is the same experiment.
+- **Checked when its stage runs:** the free-form arguments (`model_args`, `loss_args`,
+  `sampler_args`, `Trainer` arguments) by the class that takes them, data files by the code that
+  opens them, and the flags of a step by its tool. A step that fails stops the run; the stages
+  before it are done and recorded. Repeat its stage with `run.stages`. A stage repeats whole:
+  there is no selection of single steps.
+- **A finished run is a configuration.** Each stage, when it finishes, writes
+  `<run.dir>/<stage>.yaml`: the configuration as it was asked for, with the seed written out,
+  references kept as written, and `run.stages` set to that stage and the ones after it. Passed
+  back, the file repeats the run from that stage on and never an earlier stage; to run other
+  stages from it, set `run.stages`. It records the last invocation of that stage. An
+  `hparams.yaml` can be passed back too, but it holds the five blocks only: give the seed
+  (`--set seed=...`, else 42) and the `run` block with it.
+- **Preprocessing is an invocation of its own.** Training reads `data_config` as written, not
+  what the preprocess steps produce, so run `--set run.stages=preprocess` first and then put the
+  track paths and `target_scale` into `data_config`. A `preprocess` block that is passed runs
+  on every invocation unless `run.stages` leaves it out, and the entry warns when it runs
+  together with `train`. Keep the block in a file of its own, and pass that file only to make
+  the tracks.
+- **A protocol of two training runs is two configurations**: a bias model and then the model
+  that uses it, or a Base stage and then a Fine stage. The second names the first run's
+  `fold_k/model.pt` in `model_config.pretrained`.
+- **Folds.** One invocation trains one fold into `fold_<test_fold>/`; another fold of the same
+  experiment can be trained into the same run directory. For another fold, change `test_fold`
+  and `val_fold` together, or leave `val_fold` out, and the fold after the test fold
+  validates. Keep to that rule: equal folds are refused, because the checkpoint would be
+  selected on the test fold, and any other validation fold trains with a warning, because
+  the tools that read a run directory by fold role assume the rule (`ModelEnsemble`) and
+  would count training intervals as held out. `run.multi` trains every fold in turn, by the
+  same rule. The later stages choose what they read with their tools' own flags: `fold`
+  takes a fold index, `use_folds` takes roles (`test`, `val`, `train`).
+
+## Output contracts
+
+A combination trains when its parts accept the same output type. For the two count-only types
+the scale of the value matters as well, and nothing checks it: a `LogCountOutput` is a
+`PeakRegressionOutput`, so the losses and metric collections of either row also run on the
+other and read its values on the wrong scale. Pair them as the rows do.
+
+| Output type | Models that return it | Bias wrapper | Losses | Metric collections | Readout quantities |
+|---|---|---|---|---|---|
+| `ProfileCountOutput`: profile logits `(B, T, L)` and log counts `(B, T)` | `BPNet`, `MultitaskBPNet`, `Pomeranian`, `PomeranianK5`, `CherimoyaNative`, `ChromBPNet`, `MultitaskChromBPNet` | ✓ `BPNet`, `Pomeranian`, `PomeranianK5` or `CherimoyaNative` as `accessibility_cls`. `MultitaskBPNet` is not accepted there: the wrapper makes the task heads | profile + count family and every cross-task term | `BPNetMetricCollection`, `PomeranianMetricCollection`, `DefaultMetricCollection`, the one-vs-rest and differential collections | all four |
+| `LogCountOutput`: one log count per task `(B, T)`, a `PeakRegressionOutput` | `AlphaGenomeFinetune` | ○ none (no profile to add a bias to) | `LogCountSoftmaxKLLoss` | `LogCountRegressionMetricCollection` | ◐ `log_counts` only |
+| `PeakRegressionOutput`: one value of linear signal per task `(B, T)` | `DeepPBMC` | ○ none | `CosineMSELogLoss` | `DeepPBMCMetricCollection` | ○ none |
+| `ProfileLogRates`: binned log rates `(B, T, L)` | `GlobalProfileCNN` (Gopher), `ConvNeXtDCNN` (ASAP) | ○ none | `ProfilePoissonNLLLoss`, the `Coupled*` losses | `DefaultMetricCollection` | ○ none |
+| `FactorizedProfileCountOutput` | `Dalmatian` (BiasNet + Pomeranian signal) | built in | `DalmatianLoss` around a profile + count loss | as `ProfileCountOutput` | `branch: total` only |
+
+## Swappable parts
+
+### Protocol
+
+Fixed within a comparison: two runs that differ here are not on the same benchmark. The first
+four rows are steps of the `preprocess` stage; the rest are keys of the training blocks.
+
+| Part | Options | Selected by |
+|---|---|---|
+| Signal tracks from scATAC fragments | ✓ Tn5 insertion sites<br>✓ fragment coverage<br>◐ `paired-insertion`: offered, fails in the SnapATAC2 backend<br>✓ Tn5 shift: default, none, custom<br>✓ blacklist<br>✓ raw, CPM, RPKM, BPM | step `scatac_pseudobulk`: `counting-strategy`, `shift-left`, `shift-right`, `no-shift`, `blacklist`, `normalization`, `groupby`, `groups` |
+| Peak set | ◐ MACS3 per-group peaks and merged consensus (needs `macs3`; no test) | step `scatac_pseudobulk`: `call-peaks`, `peak-qvalue`, `no-merge` |
+| Track normalization | ✓ constitutive-anchor weights fitted on the training folds or on all peaks<br>✓ anchor set per group or shared<br>✓ reference max, median, mean<br>◐ the fitted `target_scale` is copied into `data_config.target_scale` by hand<br>◐ fitted for one split: with `run.multi`, the training folds of the other folds differ from the ones the fit used | step `scatac_normalize_pseudobulk`: `fit-peaks`, `anchor-set`, `reference-strategy`, and the fold flags as references to `genome_config` |
+| Signal tracks from bulk ATAC | ◐ read coverage from BAM (`bamCoverage`, no Tn5 shift)<br>○ BAM to Tn5 insertion tracks | step `preprocess_bam_bed_for_cerberus`; its repeated flags go in `args: [--bam, r1.bam, --bam, r2.bam, --bed, peaks.bed]` |
+| Genome | ✓ human and mouse through the `species` short form<br>✓ any genome in the full form | `genome_config.species` with `fasta_path`, or `allowed_chroms` + `chrom_sizes` |
+| Excluded regions | ✓ any number of BED lists | `genome_config.exclude_intervals` |
+| Fold partition | ✓ `chrom_partition`: whole chromosomes in `k` folds<br>✓ `bed_partition`: regions labelled in a BED, including the packaged 8-fold Borzoi split (its path: `cerberus.fold_bed_path("human")`) | `genome_config.fold_type`, `genome_config.fold_args.k`, `genome_config.fold_args.path` |
+| Held-out folds | ✓ one test fold and one validation fold. Defaults: test fold 0, validation fold the one after the test fold<br>◐ another validation fold: trains with a warning, and reading the run by fold role (`use_folds`) is then wrong<br>✓ every fold in turn | `genome_config.fold_args.test_fold`, `genome_config.fold_args.val_fold`; `run.multi` |
+| Regions | ✓ `peak`: peaks and complexity-matched background<br>✓ `peak_fixed_background`<br>✓ `negative_peak`<br>✓ `interval`<br>✓ `sliding_window`<br>✓ `random`<br>◐ `complexity_matched` on its own: Python only | `sampler_config.sampler_type`, `sampler_config.sampler_args` |
+| Tracks | ✓ BigWig signal<br>✓ BigBed mask<br>✓ BED mask<br>◐ another format through `register_extractor`: Python only | `data_config.targets`, `data_config.inputs` (name to file) |
+| Tasks | ✓ any number. Tasks are ordered by the sorted names of `data_config.targets`, and `channel-index` and `target-channel` of the later stages count in that order | `data_config.targets`. `model_config.model_args.output_channels` is filled with the same names, in that order, when it is not written. A model uses only how many there are, but tools name its outputs by position in the list, so a written list in another order is refused. Arguments that repeat the number of tasks (`loss_args.num_tasks`, `metrics_args.num_tasks`) are written by hand and must equal it |
+| Window | ✓ input and output length<br>✓ sum-binned output | `data_config.input_len`, `data_config.output_len`, `data_config.output_bin_size`, `sampler_config.padded_size` |
+| Target scale | ✓ one multiplier for all tracks<br>✓ log1p<br>◐ square root, arcsinh, mean or max binning: Python only<br>○ one scale per task | `data_config.target_scale`, `data_config.log_transform` |
+| Sequence input | ✓ `ACGT` or `AGCT` one-hot<br>✓ extra input tracks | `data_config.encoding`, `data_config.use_sequence`; extra tracks in `data_config.inputs` with matching `model_args.input_channels` |
+| Panel manifest | ○ one file per panel with its tasks, lineage tree and fitted PCA, from which its `ContrastBasis` objects are built | |
+
+### Training
+
+| Component | Options | Selected by |
+|---|---|---|
+| Architecture | ✓ `BPNet` (CNN)<br>✓ `Pomeranian`: `norm` rms, group or none; `gate` on or off<br>✓ `PomeranianK5`<br>✓ `CherimoyaNative`<br>✓ `AlphaGenomeFinetune`: AlphaGenome 1 trunk, one log-count head per task; input length a multiple of 2048, so it changes the protocol too<br>✓ `DeepPBMC`, `GlobalProfileCNN`, `ConvNeXtDCNN`: stand-alone models | Without a bias branch: `model_config.model_cls` and `model_config.model_args`.<br>Behind the bias wrapper: `model_args.accessibility_cls` and `model_args.accessibility_args` |
+| Task structure | ✓ shared trunk, one profile and one count head per task<br>✓ single task<br>◐ independent: one single-task run per task; the runs are not yet presented as one model<br>○ task stack: N single-task models as one N-output model<br>○ FiLM conditioning | Two or more tasks: `MultitaskBPNet`, `MultitaskChromBPNet`, `CherimoyaNative`, or `predict_total_count: false` on `Pomeranian`.<br>One task: `BPNet`, `ChromBPNet` |
+| Tn5 bias | ✓ none<br>✓ frozen pretrained bias branch, profile and counts<br>✓ `profile_only`: bias enters the profile, not the count<br>✓ trainable bias branch<br>✓ `Dalmatian`: bias trained on background with separated gradients (Pomeranian signal only)<br>○ a bias class other than BPNet<br>○ "no bias" as an option of the same wrapper | None: the trunk class itself.<br>Bias: `model_cls: cerberus.models.chrombpnet.MultitaskChromBPNet` (or `ChromBPNet`), `model_args.bias_args`, `model_args.bias_count_mode`, a `pretrained` entry with `target: bias_model`, a `freeze` entry with `pattern: bias_model`.<br>The bias model is a run of its own, trained first: `examples/configs/model_bias.yaml` (`BPNet` on `sampler_type: negative_peak`). Every key of `bias_args` must equal the bias run's `model_args`: another residual architecture loads without an error and computes something else.<br>`Dalmatian`: `model_cls: cerberus.models.dalmatian.Dalmatian`, `loss_cls: cerberus.loss.DalmatianLoss` with `base_loss_cls`, `base_loss_args` and `bias_weight`, `sampler_args.background_ratio` above 0, and an input length that fits its two branches (the model says which) |
+| Pretraining | ✓ from scratch<br>✓ a checkpoint loaded into the whole model or a named sub-module<br>✓ released AlphaGenome weights<br>✓ any module frozen by name<br>○ nested target (`accessibility_model.stem`)<br>○ `.safetensors` checkpoints and a key-prefix include list | `model_config.pretrained` (`weights_path`, `source`, `target`; all three keys are required), `model_config.freeze`, `model_args.weights` for `AlphaGenomeFinetune` |
+| Objective, base term | ✓ multinomial profile + log-count MSE (`BPNetLoss`, `MultitaskBPNetLoss`, `MSEMultinomialLoss`)<br>✓ Poisson (`PoissonMultinomialLoss`, `BPAITACPoissonNLLLoss`)<br>◐ negative binomial: integer targets only<br>✓ profile only (`ProfileJSDLoss`)<br>✓ log-count regression (`LogCountSoftmaxKLLoss`, `CosineMSELogLoss`) | `model_config.loss_cls`, `model_config.loss_args`, `model_config.count_pseudocount` (in scaled units; defaults to 0, and the profile + count losses take `log(count + pseudocount)`, so write it: with 0, one window without reads makes the loss NaN) |
+| Objective, cross-task term | ✓ softmax KL across tasks<br>✓ cosine and dynamic cosine<br>✓ one-vs-rest Huber (`loss_args.num_tasks` is required: the number of targets)<br>✓ pairwise delta, one task pair<br>○ two cross-task terms in one objective (each class adds exactly one)<br>○ PCA-weighted or lineage-weighted count loss<br>○ binned cross-cell KL, count penalty<br>○ a term on a `ContrastBasis` chosen in the configuration | `loss_cls`: `MultitaskBPNetSoftmaxKLLoss`, `MultitaskBPNetCosineLoss`, `MultitaskBPNetDynamicCosineLoss`, `MultitaskBPNetOneVsRestLoss`, `MultitaskBPNetJointDifferentialLoss`; weights in `loss_args` |
+| Objective, term weights | ✓ fixed weights<br>✓ count weight from the training fold (`alpha: adaptive`)<br>✓ learned uncertainty weights | `loss_args`; `loss_cls: cerberus.loss.UncertaintyWeightedLoss` with `base_loss_cls` |
+| Recipe, optimizer and schedule | ✓ any `timm` optimizer name<br>✓ `muon_adamw`<br>✓ constant rate (`default`), `warmup_cosine`, any `timm` scheduler<br>✓ EMA of the weights<br>✓ gradient clipping<br>✓ early stopping | `train_config.optimizer`, `learning_rate`, `weight_decay`, `adam_eps`, `optimizer_args`, `scheduler_type`, `scheduler_args`, `ema_decay`, `gradient_clip_val`, `patience`, `max_epochs`, `batch_size`; precision and gradient accumulation in `run.train` |
+| Recipe, checkpoint selection | ✓ any logged loss term or metric<br>○ a composite rule as a named metric<br>○ metrics per stratum of regions | `train_config.checkpoint_monitor`, `train_config.checkpoint_mode` |
+| Recipe, augmentation | ✓ jitter<br>✓ reverse complement, random or paired | `data_config.max_jitter`, `data_config.reverse_complement`, `data_config.reverse_complement_mode` |
+| Recipe, stages | ✓ a stage is a run that starts from the previous run's `model.pt`, with its own regions and schedule<br>○ resuming an interrupted run | a second run with `model_config.pretrained` set to the first run's `fold_k/model.pt` |
+| Seed | ✓ one seed for Python, NumPy, torch and the samplers<br>◐ with `run.multi` it is set once, before the first fold, so a fold trained in turn does not repeat the same fold trained alone | top-level `seed` |
+
+### Evaluation and interpretation
+
+Every part with a tool is a step of the `evaluate` or `interpret` stage. A part marked "Python
+only" is a library function without a tool, so it cannot be a step yet.
+
+| Part | Options | Selected by |
+|---|---|---|
+| Predicted tracks | ✓ one BigWig per task, genome-wide or on one region, from one fold or the ensemble<br>◐ a BED of regions: the step fails when two regions overlap or lie within about one stride of each other<br>◐ models with a profile only: the step fails for a count-only model | step `export_bigwig`: `channel-index`, `region`, `regions-bed`, `use_folds`, `stride` |
+| Held-out prediction metrics | ✓ the metric collection, on the validation fold every epoch<br>◐ observed and predicted log counts on test peaks: single-task models only<br>○ test-fold metrics for multi-task and log-count models<br>○ `run.train.run_test: true`, for any model: `CerberusModule` has no `test_step`, so the entry refuses it before training<br>○ per-region correlation across tasks, strata of regions | `model_config.metrics_cls`; step `export_predictions` |
+| Variant effects | ✓ reference and alternate allele scores from a VCF or a table | step `score_variants`: `vcf` or `variants`, `use_folds` |
+| Motif insertion | ✓ response to motifs inserted into the original or a dinucleotide-shuffled sequence | step `score_motif_insertions`: `intervals-path`, `meme-path`, `background-mode` |
+| Edit panel | ◐ Python only (`cerberus.evaluate_locus`): occlusion selectivity, window choice, SNV fidelity, retrieval ratio, block bootstrap and paired differences<br>○ a tool that runs it on a run directory | |
+| Readout | ✓ in a step, nine target modes: log counts, one-vs-rest, pairwise delta, profile window sum, predicted count window sum, profile shape, single bins; task by its index among the sorted target names<br>✓ accessibility branch of a bias wrapper<br>✓ Python: `Quantity` (four outputs, two branches) × `ContrastBasis` (`absolute`, `one_vs_rest`, `pairwise`, `lineage`, `pca`, `custom`)<br>○ quantity and basis by name in a step; lineage, PCA and custom bases are Python only until then<br>○ non-linear "target minus the largest other task" | step `export_tfmodisco_inputs`: `target-mode`, `target-channel`, `target-cond-a`, `target-cond-b`, `window-start`, `window-end`, `chrombpnet-accessibility-only` (or `no-chrombpnet-accessibility-only`).<br>Python: `cerberus.Quantity`, `cerberus.ContrastBasis` |
+| Attribution | ✓ in a step: integrated gradients, in-silico mutagenesis, first-order (Taylor) ISM<br>◐ DeepLIFT-SHAP in a step: BPNet with ReLU only<br>◐ saliency, input × gradient, expected integrated gradients: Python only<br>○ occlusion as a named estimator<br>○ one estimator set for the step and the library | step `export_tfmodisco_inputs`: `attribution-method`, `ig-steps`, `ism-start`, `ism-end`, `split`, `n-examples`, `seed`.<br>Python: `cerberus.interpret` |
+| Attribution checks | ◐ Python only: step and reference convergence, contribution offset, window additivity, map agreement | |
+| Motif discovery | ✓ TF-MoDISco, with the optional report against a motif database | step `run_tfmodisco`: `max-seqlets`, `modisco-window`, `run-report`, `meme-db`, `no-run-motifs` |
+| Attribution tracks | ✓ attribution scores as a BigWig | step `export_attribution_bigwig` |
+| Concept attribution | ◐ TPCAV: single-task BPNet only | step `run_tpcav` |
+| Model access | ✓ any PyTorch model in a run directory (`ModelEnsemble`)<br>○ task stack<br>○ AlphaGenome 2 API (forward only) | the run directory; Python: `cerberus.ReadoutBackend` |
+| Record and compare | ✓ `<stage>.yaml` (what was asked) and `hparams.yaml` (what was built, per fold)<br>✓ `components.describe`, `diff`, `label` over the whole configuration, steps and `run` included<br>◐ labels follow key names: a change of `model_cls` counts as architecture, task structure and Tn5 bias together, and is reported as confounded<br>○ comparison table with noise floors | `cerberus.components` |
+
+## What is not built yet
+
+In the order in which each one limits a run from one configuration.
+
+| Gap | Effect today | Smallest change that closes it |
+|---|---|---|
+| Held-out metrics for multi-task and log-count models | the `evaluate` stage exports tracks and scores edits, but no step reports test-fold metrics for these models. `run.train.run_test: true` is refused for every model: the test would fail after the model is saved | `test_step` and test metrics in `CerberusModule`, so that `run.train.run_test: true` works |
+| Preprocessing results reach training by hand | `target_scale` and the track and peak paths are typed into `data_config`, so `preprocess` and `train` of a new dataset are two invocations | the normalization tool writes its result as a `data_config` fragment, which the next invocation takes as a file |
+| The flags of a step are checked late | a misspelled flag of an `interpret` step is found when that step starts, after training | every tool exposes its parser (`_build_arg_parser()`), and the check before the first stage parses each step with it |
+| Steps name readouts the tools' way | a step takes `target-mode` and a task index; the lineage, PCA and custom bases and the checks are Python only | the attribution tool takes `Quantity` and `ContrastBasis` by name; the edit panel and the checks get a tool |
+| Count-only models in the later stages | `AlphaGenomeFinetune` and `DeepPBMC` train from configuration; `export_bigwig` fails for them, and the other evaluate and interpret tools were not run on them | run them; a tool that reads profile logits takes its readout from `Quantity` instead |
+| A run that ends with NaN weights is not detected | training exits normally (a zero `count_pseudocount` with an empty window does it), and the entry goes on to evaluate and interpret that model | `train_single` raises when the monitored value of the selected checkpoint is not finite |
+| Seeding inside `train_single` | the entry seeds Python, NumPy and torch once per invocation, so fold 1 of a `run.multi` run differs from fold 1 trained alone with the same seed | `train_single` seeds everything from its `seed` argument (this changes every `tools/train_*.py` too) |
+| Some tools report failure with exit status 0 | `export_predictions` returns 0 when it writes no prediction; `export_bigwig` writes an empty track for a region on an unknown chromosome (with a warning) or past the end of its chromosome (without one). The entry continues after both | these tools exit non-zero |
+| Predicted tracks on a BED of neighbouring regions | the windows of a region reach up to one stride past its end, so the predictions of close regions overlap and the BigWig writer rejects them; `predict_to_bigwig` raises | regions whose windows meet are predicted as one island |
+| The interval lists of a run are not read by every tool | `fold_k/intervals_test.bed`, the held-out regions of a run, starts with a header line that `score_motif_insertions` rejects | the BED reader skips a header line |
+| Labels follow key names | wrapper class and pretraining target are not read, so some single swaps are labelled as confounded | labels read values: wrapper class, `pretrained` target, AlphaGenome weights |
+| The per-model training scripts | thirteen `tools/train_*.py` remain next to the entry and call the same `train_single`; their fate (kept for bug fixes only, or removed) is not decided | a decision, then one example configuration per script that is kept |
+| Options marked ○ in the tables | | each is one class, one row above and one cell in the swap matrix |
+
+What the tests run (`tests/test_experiment.py`): every combination of four accessibility trunks,
+three bias modes and four objectives builds from configuration and runs a forward and a backward
+pass (the swap matrix); the example files compose, every flag of their steps is a flag of its
+tool, their normalization and interpretation steps are accepted by the parsers of their
+tools, and the example bias model computes the same function as the bias branch it is loaded
+into; and on a small synthetic genome the entry trains, exports a predicted track and
+attribution scores, runs the interpret stage alone on the finished run, trains a second fold
+next to the first, and repeats a run exactly from its seed. The other tools were not run through
+the entry.
+
+## Rules for changes
+
+1. **Place the change first.** Find its stage and part on this page. If it fits none, or the plan
+   would have to change, ask before writing code. Do not add a stage, a block or an entry point.
+2. **A new option is a class or a configuration value** in training, **or a tool** in the other
+   stages. It is not a new `tools/train_*.py`, not a script that chains tools, and not a flag on
+   the entry. A preset is a configuration file under `examples/configs/`.
+3. **Every stage runs through `tools/run_experiment.py`, and the entry stays generic.**
+   `cerberus.experiment` and the entry name no tool, model, loss or flag.
+4. **A tool stands alone.** It reads the run directory or files, takes everything as arguments,
+   creates its output directory, writes files, and exits non-zero when it fails. It does not
+   import another tool.
+5. **Every key belongs to a component.** Map a new key in `cerberus.components.RULES`;
+   `components.unmapped` stays empty for the example configurations. A key that fixes several
+   components is reported as confounded, not hidden.
+6. **Shared pieces are written once.** `ContrastBasis`, `Quantity`, the interpret backends,
+   `cerberus.experiment` and `cerberus.train.resolve_folds` are reused, not reimplemented next
+   to a new feature.
+7. **Match the output contract.** A new model returns one of the output types above; a new loss,
+   metric or quantity states which types it accepts and fails clearly on the others.
+8. **Keep the plan true in the same change.** Update the status marks on this page, the swap
+   matrix in `tests/test_experiment.py` and the example files when an option is added, finished
+   or removed.
+9. **Existing behaviour stays.** Old checkpoints and `hparams.yaml` files keep loading; existing
+   model classes change only additively or with identical outputs.
 
 ## Samplers  [samplers.md]
 

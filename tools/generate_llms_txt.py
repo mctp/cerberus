@@ -23,6 +23,7 @@ NAV_PAGES = [
     ("Quick Start", "usage.md"),
     ("Workflow", "workflow.md"),
     ("Configuration", "configuration.md"),
+    ("Experiment Components", "experiment_components.md"),
     ("Samplers", "samplers.md"),
     ("Core Components", "components.md"),
     ("Prediction", "prediction.md"),
