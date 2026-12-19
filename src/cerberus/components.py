@@ -35,7 +35,11 @@ Two further categories are not components:
 - ``record``: provenance, names and logging options that cannot change a result.
 
 Keys are dotted paths into the configuration (``model_config.loss_args.alpha``). The table covers
-both the library's own configuration (``hparams.yaml``, ``*_config.json``) and the normalized run
+the experiment configuration of :mod:`cerberus.experiment` (``run.dir`` and ``run.stages`` are
+``record``, ``run.multi`` is ``protocol``, the settings of ``run.train`` that can change a result
+are ``recipe``; the steps of ``preprocess``, ``evaluate`` and ``interpret`` are ``protocol``,
+except the flags that choose the estimator and the readout of an ``interpret`` step),
+the library's own configuration (``hparams.yaml``, ``*_config.json``) and the normalized run
 configuration used for runs trained outside :func:`cerberus.train.train_single` (top-level
 ``schema`` key, see :data:`RUN_CONFIG_SCHEMA`). The two score-time components are read from a
 ``score_config`` block::
@@ -221,6 +225,35 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("score_config.readout.quantity*", ("readout.quantity",)),
     ("score_config.readout.basis*", ("readout.basis",)),
     ("score_config.attribution*", ("attribution",)),
+    # Experiment configuration (cerberus.experiment): the run and the stages around training.
+    # run.multi decides the held-out folds. In run.train only the listed keys cannot change a
+    # result; precision, devices and any other Trainer argument can.
+    ("run.dir", (RECORD,)),
+    ("run.stages", (RECORD,)),
+    ("run.multi", (PROTOCOL,)),
+    ("run.train.num_workers", (RECORD,)),
+    ("run.train.in_memory", (RECORD,)),
+    ("run.train.val_batch_size", (RECORD,)),
+    ("run.train.accelerator", (RECORD,)),
+    ("run.train.enable_progress_bar", (RECORD,)),
+    ("run.train*", ("recipe",)),
+    # A step is a tool and its flags, so the score-time components of an interpret step are
+    # matched by the flag names of the attribution tools. target-mode names the quantity and
+    # the kind of basis together (TARGET_REDUCTION_READOUT).
+    ("interpret.*.attribution-method", ("attribution",)),
+    ("interpret.*.ig-steps", ("attribution",)),
+    ("interpret.*.ism-*", ("attribution",)),
+    ("interpret.*.dls-*", ("attribution",)),
+    ("interpret.*off-simplex-gradient-correction", ("attribution",)),
+    ("interpret.*.target-mode", ("readout.quantity", "readout.basis")),
+    ("interpret.*.target-channel", ("readout.basis",)),
+    ("interpret.*.target-cond-*", ("readout.basis",)),
+    ("interpret.*.window-*", ("readout.quantity",)),
+    ("interpret.*.bin-index", ("readout.quantity",)),
+    ("interpret.*chrombpnet-accessibility-only", ("readout.quantity",)),
+    ("preprocess*", (PROTOCOL,)),
+    ("evaluate*", (PROTOCOL,)),
+    ("interpret*", (PROTOCOL,)),
     # Library configuration (cerberus.config).
     ("model_config.model_cls", ("architecture", "task_structure", "tn5_bias")),
     ("model_config.loss_cls", ("objective",)),

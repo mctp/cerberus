@@ -46,6 +46,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on a finished run; `--dry-run` prints the checked configuration, itself a
   configuration file, and the resolved command of every step as a comment.
   The seed also seeds torch, so weight initialization repeats.
+- **`cerberus.components` labels the keys of an experiment configuration.**
+  `run.dir` and `run.stages` are `record`, `run.multi` is `protocol`, and the
+  settings of `run.train` that can change a result are `recipe`. The steps of
+  `preprocess`, `evaluate` and `interpret` are `protocol`, except the flags
+  of an `interpret` step that choose the estimator (`attribution`) and the
+  readout (`readout.quantity`, `readout.basis`).
 - **`Quantity("log_counts")` reads scalar log-count models
   (`AlphaGenomeFinetune`); new `cerberus.output.LogCountOutput`.**
   `Quantity.predicted` took only a profile + count output, so
