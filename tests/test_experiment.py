@@ -1,16 +1,23 @@
-"""Tests for ``cerberus.experiment``: one experiment, from preprocessing to interpretation, as
-one configuration.
+"""Tests for ``cerberus.experiment`` and ``tools/run_experiment.py``: one experiment, from
+preprocessing to interpretation, as one configuration.
 
 - the swap matrix: every combination of accessibility trunk, Tn5 bias option and objective that
   ``docs/experiment_components.md`` marks as implemented builds from configuration alone and
   runs a forward and a backward pass;
 - loading: files merge, ``--set`` replaces, references resolve, unknown keys and malformed
-  steps are rejected, stages are selected.
+  steps are rejected, stages are selected;
+- steps: a step of the configuration becomes the command line of an existing tool;
+- end to end on a small synthetic genome on the CPU: the entry trains with the configured folds
+  and seed, then evaluates and interprets the run with the existing tools, and runs one stage
+  alone.
 """
 
 from __future__ import annotations
 
+import os
 import random
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +30,7 @@ import yaml
 from cerberus.config import DataConfig, ModelConfig
 from cerberus.experiment import (
     STAGES,
+    RunConfig,
     dump_experiment,
     experiment_config,
     load_experiment,
@@ -31,6 +39,7 @@ from cerberus.experiment import (
     step_arguments,
 )
 from cerberus.module import instantiate_metrics_and_loss, instantiate_model
+from tools import run_experiment as tool
 
 TASKS = ["a", "b", "c"]
 INPUT_LEN, OUTPUT_LEN = 256, 128
@@ -340,6 +349,36 @@ def test_a_dumped_experiment_loads_back_unchanged(tmp_path: Path):
     assert load_experiment([path])["seed"] == 42
 
 
+@pytest.mark.parametrize(
+    "content, message",
+    [
+        ({"seed": 1}, "run.dir is not set"),
+        ({"run": {"dir": "runs/a"}}, "describes no stage"),
+        (
+            {"run": {"dir": "runs/a"}, "evaluate": {"t": {"tool": "export_nothing"}}},
+            "No tool named 'export_nothing'",
+        ),
+        (
+            # A reference that names nothing is reported as such, not as a missing run.dir.
+            {
+                "run": {"dir": "runs/a"},
+                "evaluate": {"t": {"tool": "export_bigwig", "args": ["${run.dirs}"]}},
+            },
+            "no value at 'run.dirs'",
+        ),
+    ],
+)
+def test_the_entry_refuses_before_any_stage(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    content: dict[str, Any],
+    message: str,
+):
+    with pytest.raises(SystemExit):
+        tool.main([str(_write(tmp_path / "experiment.yaml", content)), "--dry-run"])
+    assert message in capsys.readouterr().err
+
+
 def test_references_follow_their_keys():
     experiment = {
         "seed": 3,
@@ -521,6 +560,79 @@ def test_a_wrong_short_genome_form_is_a_configuration_error(
         experiment_config(load_experiment([tiny["config"]], [override]))
 
 
+# ---------------------------------------------------------------- steps and the train stage
+
+
+def test_step_command_spells_flags_as_the_tool_does():
+    command = tool.step_command(
+        {
+            "tool": "export_bigwig",
+            "args": ["runs/a"],
+            "output": "runs/a/pred.bw",
+            "channel-index": 0,
+            "use_folds": None,
+            "overwrite": True,
+            "groups": ["B_cell", "T_cell"],
+        }
+    )
+    assert command == [
+        sys.executable,
+        str(tool.TOOLS / "export_bigwig.py"),
+        "runs/a",
+        "--output", "runs/a/pred.bw",
+        "--channel-index", "0",
+        "--overwrite",
+        "--groups", "B_cell", "T_cell",
+    ]  # fmt: skip
+    assert tool.step_command({"tool": "preprocess_bam_bed_for_cerberus"})[0] == "bash"
+    # An unknown tool is named together with the ones that exist.
+    with pytest.raises(
+        ValueError, match="No tool named 'export_nothing'.*export_bigwig"
+    ):
+        tool.step_command({"tool": "export_nothing"})
+    # Leaving a flag out does not switch off one that is on by default, so false is refused.
+    with pytest.raises(ValueError, match="no-run-motifs: true"):
+        step_arguments({"tool": "run_tfmodisco", "run-motifs": False})
+    assert step_arguments({"tool": "run_tfmodisco", "no-run-motifs": True}) == [
+        "--no-run-motifs"
+    ]
+
+
+def test_train_stage_passes_the_run_settings(
+    tiny: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+):
+    calls: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(tool, "train_single", lambda **kw: calls.append(("single", kw)))
+    monkeypatch.setattr(tool, "train_multi", lambda **kw: calls.append(("multi", kw)))
+    config = experiment_config(load_experiment([tiny["config"]]))
+
+    run = RunConfig(train={"num_workers": 3, "accumulate_grad_batches": 4})
+    tool.train(config, 5, run.multi, Path("runs/a"), tool.train_settings(run))
+    kind, kwargs = calls[-1]
+    assert kind == "single"
+    assert (kwargs["root_dir"], kwargs["seed"], kwargs["num_workers"]) == (
+        Path("runs/a"),
+        5,
+        3,
+    )
+    assert kwargs["accumulate_grad_batches"] == 4
+    assert (kwargs["precision"], kwargs["accelerator"]) == ("32-true", "auto")
+    assert kwargs["model_config"] == config.model_config_
+    assert "test_fold" not in kwargs  # train_single reads the folds from genome_config
+
+    bf16 = {"precision": "bf16", "accelerator": "gpu", "devices": 2, "strategy": "ddp"}
+    run = RunConfig(multi=True, train=bf16)
+    tool.train(config, 5, run.multi, Path("runs/a"), tool.train_settings(run))
+    kind, kwargs = calls[-1]
+    assert kind == "multi"
+    assert (kwargs["precision"], kwargs["devices"]) == ("bf16-mixed", 2)
+    assert (
+        kwargs["strategy"] == "ddp"
+    )  # a setting written out wins over the precision preset
+    with pytest.raises(ValueError, match="precision must be one of"):
+        tool.train_settings(RunConfig(train={"precision": "bf32"}))
+
+
 def test_tasks_are_named_once_by_the_targets(tiny: dict[str, Any]):
     """``output_channels`` is filled from the sorted target names, so replacing the whole
     ``model_args`` of a run (the way to swap its model) keeps the tasks."""
@@ -554,3 +666,270 @@ def test_tasks_are_named_once_by_the_targets(tiny: dict[str, Any]):
     # A list that names other tasks than the targets is still refused.
     with pytest.raises(ValueError, match="do not match data targets"):
         channels("[a, b]")
+
+
+# ---------------------------------------------------------------- end to end on the CPU
+
+_CPU = {
+    "accelerator": "cpu",
+    "devices": 1,
+    "num_workers": 0,
+    "enable_progress_bar": False,
+}
+
+
+def _run(tiny: dict[str, Any], out: Path, *extra: str) -> Path:
+    settings = yaml.safe_dump(_CPU, default_flow_style=True).strip()
+    tool.main(
+        [
+            str(tiny["config"]),
+            "--set",
+            f"run.dir={out}",
+            "--set",
+            f"run.train={settings}",
+            *extra,
+        ]
+    )
+    return out
+
+
+def _weights(run: Path, fold: int = 0) -> dict[str, torch.Tensor]:
+    return torch.load(
+        run / f"fold_{fold}" / "model.pt", map_location="cpu", weights_only=True
+    )
+
+
+def _same(a: dict[str, torch.Tensor], b: dict[str, torch.Tensor]) -> bool:
+    return a.keys() == b.keys() and all(torch.equal(a[k], b[k]) for k in a)
+
+
+@pytest.mark.filterwarnings("ignore")
+def test_end_to_end_seed_and_folds(
+    tiny: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    first = _run(tiny, tmp_path / "seed0")
+    hparams = yaml.safe_load(
+        (first / "fold_0" / "lightning_logs" / "version_0" / "hparams.yaml").read_text()
+    )
+    assert hparams["genome_config"]["fold_args"] == {
+        "k": 3,
+        "test_fold": 0,
+        "val_fold": 1,
+    }
+
+    # The record of the stage is the experiment as it was asked for, and runs again.
+    record = load_experiment([first / "train.yaml"])
+    assert record["seed"] == 0 and record["genome_config"]["species"] == "human"
+    assert experiment_config(record) == experiment_config(
+        load_experiment([tiny["config"]])
+    )
+
+    # Seed: the same seed repeats the run exactly, another seed does not.
+    assert _same(_weights(first), _weights(_run(tiny, tmp_path / "seed0_again")))
+    assert not _same(
+        _weights(first), _weights(_run(tiny, tmp_path / "seed1", "--set", "seed=1"))
+    )
+
+    # Folds: the configured fold is the one trained, and it goes next to the first fold.
+    # Without a validation fold, the fold after the test fold validates.
+    _run(
+        tiny,
+        first,
+        "--set", "genome_config.fold_args.test_fold=2",
+        "--set", "genome_config.fold_args.val_fold=null",
+    )  # fmt: skip
+    assert (first / "fold_2" / "model.pt").exists()
+    metadata = yaml.safe_load((first / "ensemble_metadata.yaml").read_text())
+    assert sorted(metadata["folds"]) == [0, 2]
+    hparams = yaml.safe_load(
+        (first / "fold_2" / "lightning_logs" / "version_0" / "hparams.yaml").read_text()
+    )
+    assert hparams["genome_config"]["fold_args"]["val_fold"] == 0
+
+    # A fold outside the partition stops the run before anything is written.
+    outside = tmp_path / "outside"
+    with pytest.raises(SystemExit):
+        _run(tiny, outside, "--set", "genome_config.fold_args.test_fold=3")
+    assert "test_fold=3 is not one of the 3 folds" in capsys.readouterr().err
+    assert not outside.exists()
+
+
+@pytest.mark.filterwarnings("ignore")
+def test_end_to_end_trunk_bias_objective_pretraining(
+    tiny: dict[str, Any], tmp_path: Path
+):
+    """Four components changed without a new script: Pomeranian accessibility trunk, a frozen
+    pretrained Tn5 bias branch, and the softmax-KL objective."""
+    block = model_block("pomeranian_group", "profile_and_counts", "softmax_kl")
+    wrapper = instantiate_model(ModelConfig.model_validate(block), _data_config())
+    bias_weights = tmp_path / "bias.pt"
+    torch.save(wrapper.bias_model.state_dict(), bias_weights)  # type: ignore[union-attr]
+
+    overlay = _write(
+        tmp_path / "pomeranian_bias_kl.yaml",
+        {
+            "model_config": {
+                **{key: block[key] for key in ("model_cls", "loss_cls")},
+                "pretrained": [
+                    {
+                        "weights_path": str(bias_weights),
+                        "source": None,
+                        "target": "bias_model",
+                    }
+                ],
+                "freeze": [{"pattern": "bias_model", "eval_mode": True}],
+            }
+        },
+    )
+    out = _run(
+        tiny,
+        tmp_path / "run",
+        str(overlay),
+        # --set replaces the whole mapping, so no BPNet argument is left behind.
+        "--set", f"model_config.model_args={yaml.safe_dump(block['model_args'], default_flow_style=True).strip()}",
+        "--set", f"model_config.loss_args={yaml.safe_dump(block['loss_args'], default_flow_style=True).strip()}",
+    )  # fmt: skip
+    trained = _weights(out)
+    bias_before = torch.load(bias_weights, weights_only=True)
+    assert all(
+        torch.equal(trained[f"bias_model.{k}"], v) for k, v in bias_before.items()
+    )
+    assert any(key.startswith("accessibility_model.") for key in trained)
+    record = yaml.safe_load((out / "train.yaml").read_text())
+    assert record["model_config"]["loss_cls"].endswith("MultitaskBPNetSoftmaxKLLoss")
+
+
+@pytest.mark.filterwarnings("ignore")
+def test_end_to_end_train_evaluate_interpret(
+    tiny: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    """One configuration carries a run through training, evaluation and interpretation with
+    the existing tools, and a later invocation runs one stage alone."""
+    stages = _write(
+        tmp_path / "stages.yaml",
+        {
+            "evaluate": {
+                "tracks": {
+                    "tool": "export_bigwig",
+                    "args": ["${run.dir}"],
+                    "output": "${run.dir}/evaluate/a.bw",
+                    "channel-index": 0,
+                    "region": "chr1:0-2000",
+                    "device": "cpu",
+                }
+            },
+            "interpret": {
+                "attributions": {
+                    "tool": "export_tfmodisco_inputs",
+                    "checkpoint-dir": "${run.dir}",
+                    "fold": "${genome_config.fold_args.test_fold}",
+                    "split": "test",
+                    "n-examples": 4,
+                    "batch-size": 4,
+                    "num-workers": 0,
+                    "device": "cpu",
+                    "attribution-method": "ism",
+                    "target-mode": "log_counts",
+                    "target-channel": 0,
+                    "output-dir": "${run.dir}/interpret/a",
+                }
+            },
+        },
+    )
+    out = tmp_path / "run"
+
+    _run(tiny, out, str(stages), "--dry-run")
+    printed = capsys.readouterr().out
+    assert (
+        "output-dir: ${run.dir}/interpret/a" in printed
+    )  # the configuration, as written
+    assert f"--output-dir {out}/interpret/a" in printed  # the command, resolved
+    assert not out.exists()  # checked and printed, nothing run
+    # What a dry run prints is the configuration: passed back with another run directory,
+    # every path follows it.
+    printed_file = tmp_path / "printed.yaml"
+    printed_file.write_text(printed)
+    moved = resolve_references(load_experiment([printed_file], ["run.dir=runs/b"]))
+    assert selected_stages(moved) == ["train", "evaluate", "interpret"]
+    assert moved["interpret"]["attributions"]["checkpoint-dir"] == "runs/b"
+
+    # A test that would fail after hours of training is refused before it.
+    with pytest.raises(SystemExit):
+        _run(tiny, out, "--set", "run.train.run_test=true")
+    assert "run_test needs a test_step" in capsys.readouterr().err
+    assert not out.exists()
+
+    # The folds are checked with run.multi too.
+    with pytest.raises(SystemExit):
+        _run(tiny, out, "--set", "run.multi=true", "--set", "genome_config.fold_args={}")  # fmt: skip
+    assert "needs k, the number of folds" in capsys.readouterr().err
+
+    # Equal folds would select the checkpoint on the test fold: refused before training.
+    with pytest.raises(SystemExit):
+        _run(tiny, out, "--set", "genome_config.fold_args.val_fold=0")
+    assert "test_fold and val_fold are both 0" in capsys.readouterr().err
+    assert not out.exists()
+
+    _run(tiny, out, str(stages))
+    model = out / "fold_0" / "model.pt"
+    scores = out / "interpret" / "a" / "shap.npz"
+    assert model.exists() and (out / "evaluate" / "a.bw").exists() and scores.exists()
+    # Each stage leaves a record that repeats the run from that stage on.
+    recorded = {
+        stage: yaml.safe_load((out / f"{stage}.yaml").read_text())["run"]["stages"]
+        for stage in ("train", "evaluate", "interpret")
+    }
+    assert recorded == {
+        "train": ["train", "evaluate", "interpret"],
+        "evaluate": ["evaluate", "interpret"],
+        "interpret": ["interpret"],
+    }
+
+    # One stage alone, on the finished run: the model is read, not trained again.
+    trained_at, scored_at = model.stat().st_mtime_ns, scores.stat().st_mtime_ns
+    _run(tiny, out, str(stages), "--set", "run.stages=interpret")
+    assert model.stat().st_mtime_ns == trained_at
+    assert scores.stat().st_mtime_ns > scored_at
+
+    # Training a fold that is already trained is refused.
+    capsys.readouterr()
+    with pytest.raises(SystemExit):
+        _run(tiny, out, str(stages))
+    assert "fold_0/model.pt exists" in capsys.readouterr().err
+    assert model.stat().st_mtime_ns == trained_at
+
+    # A step that fails stops the run and names itself. Here the tool fails while it
+    # predicts (no task 7), and leaves no empty track behind.
+    with pytest.raises(SystemExit, match="evaluate, step tracks failed"):
+        _run(
+            tiny, out, str(stages),
+            "--set", "run.stages=evaluate",
+            "--set", "evaluate.tracks.channel-index=7",
+            "--set", "evaluate.tracks.output=${run.dir}/evaluate/none.bw",
+        )  # fmt: skip
+    assert not (out / "evaluate" / "none.bw").exists()
+
+
+def test_dry_run_prints_a_configuration_and_nothing_else(
+    tiny: dict[str, Any], tmp_path: Path
+):
+    """Run as a command: standard output is a configuration file even when the check
+    warns, because warnings go to standard error."""
+    done = subprocess.run(
+        [
+            sys.executable,
+            str(tool.TOOLS / "run_experiment.py"),
+            str(tiny["config"]),
+            "--dry-run",
+            "--set", f"run.dir={tmp_path / 'run'}",
+            "--set", "preprocess={tracks: {tool: scatac_pseudobulk}}",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        env={**os.environ, "CUDA_VISIBLE_DEVICES": ""},
+    )  # fmt: skip
+    assert "preprocess and train run in one invocation" in done.stderr
+    printed = tmp_path / "printed.yaml"
+    printed.write_text(done.stdout)
+    assert selected_stages(load_experiment([printed])) == ["preprocess", "train"]

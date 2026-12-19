@@ -32,6 +32,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   FASTA index), and `1e-5` is read as a number. `selected_stages` gives the
   stages a configuration runs (all it describes, or those of `run.stages`),
   and `dump_experiment` writes a configuration that loads back unchanged.
+- **`tools/run_experiment.py`: the entry that runs an experiment
+  configuration.** It takes one or more configuration files and
+  `--set dotted.key=value` overrides. Before the first stage it checks the
+  shape of the configuration, the tool of every step and, for training, the
+  five blocks, the folds (for one fold, equal test and validation folds are
+  refused), the precision, and that `run_test` is not asked for while
+  `CerberusModule` has no `test_step`; the flags of a step are checked by its
+  tool when the step runs. It trains with `train_single` (or `train_multi`
+  with `run.multi`), runs the steps of the other stages, and after each stage
+  writes `<run.dir>/<stage>.yaml`, a configuration that repeats the run from
+  that stage on. `run.stages` runs some stages only, for example `interpret`
+  on a finished run; `--dry-run` prints the checked configuration, itself a
+  configuration file, and the resolved command of every step as a comment.
+  The seed also seeds torch, so weight initialization repeats.
 - **`Quantity("log_counts")` reads scalar log-count models
   (`AlphaGenomeFinetune`); new `cerberus.output.LogCountOutput`.**
   `Quantity.predicted` took only a profile + count output, so
