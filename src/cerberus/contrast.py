@@ -14,6 +14,8 @@ Constructors:
 - :meth:`ContrastBasis.lineage`: a shared (mean) row plus one balance per split of a task tree.
 - :meth:`ContrastBasis.pca`: principal directions fitted on a ``(N, T)`` target matrix.
 - :meth:`ContrastBasis.from_rows`: any user-given rows.
+- :meth:`ContrastBasis.from_name`: the basis a configuration or a command line names, by its
+  kind (``absolute``, ``one_vs_rest``, ``pairwise``) or by the file a basis was saved to.
 
 ``K`` need not equal ``T``. A basis used to reweight a loss should be orthonormal
 (:meth:`ContrastBasis.is_orthonormal`): the lineage basis of a sequential binary partition and the
@@ -34,7 +36,7 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
-from itertools import combinations
+from itertools import combinations, permutations
 from pathlib import Path
 from typing import Any
 
@@ -274,6 +276,53 @@ class ContrastBasis:
                     )
                 matrix[k] = vector
         return cls(names, tuple(str(n) for n in rows), matrix, "custom")
+
+    @classmethod
+    def from_name(cls, name: str | Path, tasks: Sequence[str]) -> ContrastBasis:
+        """The basis that a configuration or a command line names.
+
+        - ``"absolute"``, ``"one_vs_rest"``: one row per task (:meth:`absolute`,
+          :meth:`one_vs_rest`), named ``<task>`` and ``<task>_vs_rest``.
+        - ``"pairwise"``: both orders of every pair of tasks, so that ``b_minus_a`` is a row as
+          well as ``a_minus_b``.
+        - Any other value: the path of a basis written by :meth:`save`. A lineage, PCA or
+          custom basis is built from data that a name does not hold (splits, a fitted target
+          matrix, rows), so it is built once in Python, saved, and named by its file.
+
+        Args:
+            name: One of the three kinds above, or the path of a saved basis.
+            tasks: Task names in the order of the model's output channels. A saved basis must
+                be over these tasks in this order: its rows are weights by position.
+
+        Raises:
+            ValueError: If ``name`` is neither a buildable kind nor a file, or a saved basis
+                is over other tasks.
+        """
+        names = _task_names(tasks)
+        if name == "absolute":
+            return cls.absolute(names)
+        if name == "one_vs_rest":
+            return cls.one_vs_rest(names)
+        if name == "pairwise":
+            return cls.pairwise(names, list(permutations(names, 2)))
+        if name in KINDS:
+            raise ValueError(
+                f"A {name} basis is not built from its name: build it in Python, save it "
+                f"with ContrastBasis.save and name the file"
+            )
+        path = Path(name)
+        if not path.is_file():
+            raise ValueError(
+                f"Unknown basis {str(name)!r}: expected absolute, one_vs_rest, pairwise or "
+                f"the path of a basis saved with ContrastBasis.save"
+            )
+        basis = cls.load(path)
+        if basis.tasks != names:
+            raise ValueError(
+                f"The basis in {path} is over the tasks {basis.tasks}; the tasks here are "
+                f"{names}. Its rows are weights by position, so the two must be equal"
+            )
+        return basis
 
     # ------------------------------------------------------------------ use
 

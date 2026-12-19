@@ -100,7 +100,14 @@ class WeightedReadout(torch.nn.Module):
         self.register_buffer("weights", w)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return (self.readout(x) * self.weights).sum(-1)
+        values = self.readout(x)
+        if values.shape[-1] != self.weights.shape[0]:
+            # A model with one shared count would otherwise broadcast over the weights.
+            raise ValueError(
+                f"The readout gives {values.shape[-1]} value(s) per sequence and the "
+                f"weights name {self.weights.shape[0]} task(s)"
+            )
+        return (values * self.weights).sum(-1)
 
 
 class ContrastReadout(torch.nn.Module):

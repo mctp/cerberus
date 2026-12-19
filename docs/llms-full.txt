@@ -3328,6 +3328,11 @@ pca = ContrastBasis.pca(cells, train_log_counts)   # fit on training loci only
 pca.save(run_dir / "contrast_basis.json")          # and keep it with the run
 ```
 
+`ContrastBasis.from_name(name, tasks)` gives the basis that a configuration or a command line
+names: `"absolute"`, `"one_vs_rest"` and `"pairwise"` are built from the task names (pairwise
+with both orders of every pair, so `b_minus_a` is a row as well as `a_minus_b`), and any other
+value is the path of a saved basis, which must be over the same tasks in the same order.
+
 `basis.project_log(values)` is `basis.project(log(values))` for positive values such as counts
 plus a pseudocount; a pairwise basis takes the log of the ratio. `cerberus.contrast.pair_basis(n_tasks,
 minus, plus)` is the cached one-row basis `values[plus] - values[minus]` by channel index.
@@ -16272,7 +16277,14 @@ class WeightedReadout(torch.nn.Module):
         self.register_buffer("weights", w)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return (self.readout(x) * self.weights).sum(-1)
+        values = self.readout(x)
+        if values.shape[-1] != self.weights.shape[0]:
+            # A model with one shared count would otherwise broadcast over the weights.
+            raise ValueError(
+                f"The readout gives {values.shape[-1]} value(s) per sequence and the "
+                f"weights name {self.weights.shape[0]} task(s)"
+            )
+        return (values * self.weights).sum(-1)
 
 
 class ContrastReadout(torch.nn.Module):

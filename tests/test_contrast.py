@@ -419,3 +419,77 @@ def test_subset_keeps_rows_in_order():
     np.testing.assert_array_equal(sub.weights[1], basis.row("shared"))
     with pytest.raises(KeyError):
         basis.subset(["missing"])
+
+
+# --------------------------------------------------------------------------- by name
+
+
+def assert_same_basis(basis: ContrastBasis, expected: ContrastBasis) -> None:
+    assert (basis.tasks, basis.names, basis.kind) == (
+        expected.tasks,
+        expected.names,
+        expected.kind,
+    )
+    np.testing.assert_array_equal(basis.weights, expected.weights)
+
+
+def test_from_name_builds_the_kinds_that_a_name_defines():
+    assert_same_basis(
+        ContrastBasis.from_name("absolute", CELLS), ContrastBasis.absolute(CELLS)
+    )
+    assert_same_basis(
+        ContrastBasis.from_name("one_vs_rest", CELLS), ContrastBasis.one_vs_rest(CELLS)
+    )
+    # Pairwise by name holds both orders of every pair, so either direction is a row.
+    pairwise = ContrastBasis.from_name("pairwise", CELLS)
+    assert pairwise.kind == "pairwise"
+    assert len(pairwise.names) == len(CELLS) * (len(CELLS) - 1)
+    np.testing.assert_array_equal(
+        pairwise.row("CD14_minus_CD16"), -pairwise.row("CD16_minus_CD14")
+    )
+    np.testing.assert_array_equal(
+        pairwise.row("CD14_minus_CD16"),
+        ContrastBasis.pairwise(CELLS, [("CD14", "CD16")]).weights[0],
+    )
+
+
+def test_from_name_reads_a_saved_basis(tmp_path: Path):
+    """A lineage, PCA or custom basis is named by the file it was saved to."""
+    lineage = ContrastBasis.lineage(CELLS, SPLITS)
+    path = tmp_path / "lineage.json"
+    lineage.save(path)
+    assert_same_basis(ContrastBasis.from_name(path, CELLS), lineage)
+    assert_same_basis(ContrastBasis.from_name(str(path), list(CELLS)), lineage)
+
+    # Its rows are weights by position: other tasks, or another order, are refused.
+    with pytest.raises(ValueError, match="must be equal"):
+        ContrastBasis.from_name(path, CELLS[::-1])
+    with pytest.raises(ValueError, match="must be equal"):
+        ContrastBasis.from_name(path, CELLS[:-1])
+
+
+@pytest.mark.parametrize(
+    "name, message",
+    [
+        ("lineage", "A lineage basis is not built from its name"),
+        ("pca", "A pca basis is not built from its name"),
+        ("custom", "A custom basis is not built from its name"),
+        ("ovr", "Unknown basis 'ovr'"),
+        ("missing/basis.json", "Unknown basis 'missing/basis.json'"),
+    ],
+)
+def test_from_name_rejects_what_a_name_cannot_define(name: str, message: str):
+    with pytest.raises(ValueError, match=message):
+        ContrastBasis.from_name(name, CELLS)
+
+
+def test_weighted_readout_refuses_values_of_another_width():
+    """One shared count per sequence is not broadcast over the weights of seven tasks."""
+
+    class SharedCount(torch.nn.Module):
+        def forward(self, x: torch.Tensor) -> torch.Tensor:
+            return x.sum(dim=(1, 2)).unsqueeze(-1)  # (B, 1)
+
+    readout = WeightedReadout(SharedCount(), ContrastBasis.absolute(CELLS).row("NK"))
+    with pytest.raises(ValueError, match=r"gives 1 value\(s\).*name 7 task\(s\)"):
+        readout(torch.randn(2, 4, 10))

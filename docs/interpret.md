@@ -144,6 +144,11 @@ pca = ContrastBasis.pca(cells, train_log_counts)   # fit on training loci only
 pca.save(run_dir / "contrast_basis.json")          # and keep it with the run
 ```
 
+`ContrastBasis.from_name(name, tasks)` gives the basis that a configuration or a command line
+names: `"absolute"`, `"one_vs_rest"` and `"pairwise"` are built from the task names (pairwise
+with both orders of every pair, so `b_minus_a` is a row as well as `a_minus_b`), and any other
+value is the path of a saved basis, which must be over the same tasks in the same order.
+
 `basis.project_log(values)` is `basis.project(log(values))` for positive values such as counts
 plus a pseudocount; a pairwise basis takes the log of the ratio. `cerberus.contrast.pair_basis(n_tasks,
 minus, plus)` is the cached one-row basis `values[plus] - values[minus]` by channel index.
