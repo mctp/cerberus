@@ -1,9 +1,9 @@
 """Tests for the shared fold-partition CLI family (``tools/_fold_cli.py``).
 
-The flags are registered by ``train_chrombpnet.py``, ``train_pomeranian.py``,
-``train_chrombpnet_multitask.py`` and ``train_alphagenome.py``; this module
-pins the flag surface and the ``fold_args`` dict every one of them hands to
-``create_genome_config``.
+The flags are registered by the ``train_*`` tools that build their folds from
+the command line; this module pins the flag surface and the ``fold_args`` dict
+every one of them hands to ``create_genome_config``. ``test_train_tools_folds.py``
+runs the tools themselves.
 """
 
 from __future__ import annotations

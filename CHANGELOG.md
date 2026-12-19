@@ -29,6 +29,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   has no profile logits. A plain `PeakRegressionOutput` is still refused,
   because its scale is not stated: DeepPBMC's scalars are linear signal.
   Values for profile + count models are unchanged.
+- **`--fold-type` / `--num-folds` / `--fold-bed` on the remaining training
+  tools**: `train_bpnet.py`, `train_asap.py`, `train_gopher.py`,
+  `train_biasnet.py`, `train_dalmatian.py`, `train_dalmatian_multitask.py`,
+  `train_multitask_differential_bpnet.py` and
+  `train_chrombpnet_multitask_differential_parallel.py`. Each hard-coded a
+  five-fold `chrom_partition` split; they now take the flag family of
+  `tools/_fold_cli.py`, so the single-task models train on region-level splits
+  (AlphaGenome FOLD_1, Borzoi) or another number of folds. Defaults are
+  unchanged.
 - **`--fold-type` / `--num-folds` / `--fold-bed` on `tools/train_chrombpnet_multitask.py`
   and `tools/train_pomeranian.py`.** Both tools hard-coded a five-fold
   `chrom_partition` split and could only pick folds within it, so neither could
@@ -179,6 +188,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so existing imports keep working; the code itself is unchanged.
 
 ### Fixed
+- **Eight more training tools ignored `--val-fold` / `--test-fold`**
+  (`train_bpnet.py`, `train_asap.py`, `train_gopher.py`, `train_biasnet.py`,
+  `train_dalmatian.py`, `train_dalmatian_multitask.py`,
+  `train_multitask_differential_bpnet.py`,
+  `train_chrombpnet_multitask_differential_parallel.py`). As in the two tools
+  below, the flags reached `GenomeConfig.fold_args` and not `train_single`, so
+  every single-fold run used test fold 0 and validation fold 1. They are now
+  forwarded; `train_multitask_differential_bpnet.py` forwards them in both
+  phases, and now reads the `model.pt` of the fold it trained
+  (`fold_<test-fold>/` for a single-fold run, `fold_0/` with `--multi`, as
+  before) for Phase 2 and interpretation instead of the first one found under
+  the output directory, which a run with another `--test-fold` into the same
+  directory would have got wrong. A `--phase1-dir` named `fold_<n>` must be
+  the fold being trained.
+  `tests/test_train_tools_folds.py` runs each tool's `main()`.
 - **`tools/train_chrombpnet_multitask.py` and `tools/train_pomeranian.py`
   ignored `--val-fold` / `--test-fold`.** Both put the folds in
   `GenomeConfig.fold_args` but never passed them to `train_single`, whose own

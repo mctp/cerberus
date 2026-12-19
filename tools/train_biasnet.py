@@ -51,6 +51,7 @@ from cerberus.genome import create_genome_config
 from cerberus.train import train_multi, train_single
 from cerberus.utils import get_precision_kwargs
 
+from _fold_cli import add_fold_cli_args, fold_args_from_args
 from _pseudocount_cli import (
     add_pseudocount_cli_args,
     resolve_count_pseudocount_from_args,
@@ -147,6 +148,7 @@ def get_args():
         help="Validation fold (for single-fold training)",
     )
     parser.add_argument("--test-fold", type=int, default=0, help="Test fold")
+    add_fold_cli_args(parser)
 
     # Data hyperparameters
     parser.add_argument(
@@ -358,8 +360,8 @@ def main():
         name=args.genome,
         fasta_path=fasta_path,
         species=args.species,
-        fold_type="chrom_partition",
-        fold_args={"k": 5, "val_fold": args.val_fold, "test_fold": args.test_fold},
+        fold_type=args.fold_type,
+        fold_args=fold_args_from_args(args),
         exclude_intervals=exclude_intervals,
     )
 
@@ -547,6 +549,8 @@ def main():
         )
     else:
         logging.info("Starting Single Fold Training (train_single)...")
+        # A single-fold run trains on the folds the flags name; train_multi
+        # walks every fold and takes neither.
         train_single(
             genome_config=genome_config,
             data_config=data_config,
@@ -561,6 +565,8 @@ def main():
             val_batch_size=args.batch_size * 4,
             enable_progress_bar=not args.silent,
             seed=args.seed,
+            test_fold=args.test_fold,
+            val_fold=args.val_fold,
             **precision_args,
         )
 

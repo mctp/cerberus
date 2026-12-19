@@ -9,6 +9,7 @@ glob semantics.
 
 from __future__ import annotations
 
+import argparse
 import importlib.util
 import sys
 from pathlib import Path
@@ -106,12 +107,53 @@ def test_find_phase1_checkpoint_finds_nested_model_pt(tmp_path: Path):
     fold_dir.mkdir(parents=True)
     ckpt = fold_dir / "model.pt"
     ckpt.write_bytes(b"")
-    result = tool._find_phase1_checkpoint(tmp_path)
+    result = tool._find_phase1_checkpoint(tmp_path, 0)
     assert result == ckpt
+
+
+def test_find_phase1_checkpoint_reads_the_requested_fold(tmp_path: Path):
+    """A ``single-fold`` directory reused for another ``--test-fold`` holds
+    several folds; the checkpoint of the fold being trained is the one read."""
+    tool = _load_tool_module()
+    for fold in (0, 2, 10):
+        (tmp_path / f"fold_{fold}").mkdir()
+        (tmp_path / f"fold_{fold}" / "model.pt").write_bytes(b"")
+    for fold in (0, 2, 10):
+        expected = tmp_path / f"fold_{fold}" / "model.pt"
+        assert tool._find_phase1_checkpoint(tmp_path, fold) == expected
+        # ``--phase1-dir`` may also be the fold directory itself.
+        assert tool._find_phase1_checkpoint(tmp_path / f"fold_{fold}", fold) == expected
+    with pytest.raises(FileNotFoundError, match="test fold 1"):
+        tool._find_phase1_checkpoint(tmp_path, 1)
+    with pytest.raises(FileNotFoundError, match="test fold 2"):
+        tool._find_phase1_checkpoint(tmp_path / "fold_0", 2)
+
+
+def test_find_phase1_checkpoint_takes_a_copied_checkpoint_directory(tmp_path: Path):
+    """``--phase1-dir`` may be a directory that holds ``model.pt`` under a name
+    that says nothing about folds; a symlink named ``fold_<n>`` keeps its name."""
+    tool = _load_tool_module()
+    copied = tmp_path / "best_phase1"
+    copied.mkdir()
+    (copied / "model.pt").write_bytes(b"")
+    assert tool._find_phase1_checkpoint(copied, 3) == copied / "model.pt"
+    link = tmp_path / "fold_3"
+    link.symlink_to(copied, target_is_directory=True)
+    assert tool._find_phase1_checkpoint(link, 3) == link / "model.pt"
+    with pytest.raises(FileNotFoundError, match="test fold 1"):
+        tool._find_phase1_checkpoint(link, 1)
+
+
+def test_checkpoint_fold_is_the_test_fold_or_fold_zero_with_multi():
+    """A single-fold run reads the fold it trained; ``--multi`` trains every
+    fold and reads ``fold_0``, whatever ``--test-fold`` says."""
+    tool = _load_tool_module()
+    assert tool._checkpoint_fold(argparse.Namespace(multi=False, test_fold=3)) == 3
+    assert tool._checkpoint_fold(argparse.Namespace(multi=True, test_fold=3)) == 0
 
 
 def test_find_phase1_checkpoint_raises_if_missing(tmp_path: Path):
     """Clean error when no checkpoint exists under the given directory."""
     tool = _load_tool_module()
     with pytest.raises(FileNotFoundError, match="No model.pt"):
-        tool._find_phase1_checkpoint(tmp_path)
+        tool._find_phase1_checkpoint(tmp_path, 0)

@@ -37,6 +37,7 @@ _TOOLS_DIR = Path(__file__).resolve().parent
 if str(_TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(_TOOLS_DIR))
 
+from _fold_cli import add_fold_cli_args, fold_args_from_args  # noqa: E402
 from _pseudocount_cli import (  # noqa: E402
     add_pseudocount_cli_args,
     resolve_count_pseudocount_from_args,
@@ -104,6 +105,7 @@ def get_args() -> argparse.Namespace:
     parser.add_argument("--multi", action="store_true")
     parser.add_argument("--val-fold", type=int, default=1)
     parser.add_argument("--test-fold", type=int, default=0)
+    add_fold_cli_args(parser)
 
     # --- Data config ---
     parser.add_argument("--input-len", type=int, default=2114)
@@ -311,12 +313,8 @@ def main() -> None:
             name=args.genome,
             fasta_path=fasta_path,
             species=args.species,
-            fold_type="chrom_partition",
-            fold_args={
-                "k": 5,
-                "val_fold": args.val_fold,
-                "test_fold": args.test_fold,
-            },
+            fold_type=args.fold_type,
+            fold_args=fold_args_from_args(args),
             exclude_intervals=exclude_intervals,
         )
 
@@ -461,6 +459,13 @@ def main() -> None:
         logger.info("Precision and Hardware Args:\n%s", pformat(precision_args))
 
         train_fn = train_multi if args.multi else train_single
+        # A single-fold run trains on the folds the flags name; train_multi
+        # walks every fold and takes neither.
+        fold_kwargs = (
+            {}
+            if args.multi
+            else {"test_fold": args.test_fold, "val_fold": args.val_fold}
+        )
         train_fn(
             genome_config=genome_config,
             data_config=data_config,
@@ -475,6 +480,7 @@ def main() -> None:
             val_batch_size=args.batch_size * 4,
             enable_progress_bar=not args.silent,
             seed=args.seed,
+            **fold_kwargs,
             **precision_args,
         )
 

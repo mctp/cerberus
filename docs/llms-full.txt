@@ -399,10 +399,17 @@ For quick training on custom data, use the model-specific scripts in the `tools/
 
 ### Choosing the fold partition
 
-`train_chrombpnet.py`, `train_chrombpnet_bias.py`, `train_chrombpnet_multitask.py`,
-`train_pomeranian.py` and `train_alphagenome.py` share one fold-partition flag
-family (`tools/_fold_cli.py`), with the same names and defaults as
-`tools/scatac_normalize_pseudobulk.py`:
+Every `tools/train_*.py` script that builds its folds from the command line
+takes the same fold-partition flags, with the same names and defaults as
+`tools/scatac_normalize_pseudobulk.py`: the single-task tools (`train_bpnet.py`,
+`train_asap.py`, `train_gopher.py`, `train_biasnet.py`, `train_dalmatian.py`,
+`train_pomeranian.py`, `train_chrombpnet.py`, `train_chrombpnet_bias.py`) and the
+multi-task ones (`train_chrombpnet_multitask.py`, `train_dalmatian_multitask.py`,
+`train_multitask_differential_bpnet.py`,
+`train_chrombpnet_multitask_differential_parallel.py`). All but
+`train_chrombpnet_bias.py`, which declares the same flags itself, take them from
+`tools/_fold_cli.py`. `train_chrombpnet_multitask_differential.py` reads its
+folds from the Phase 1 run it fine-tunes.
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -425,6 +432,11 @@ python tools/train_chrombpnet_multitask.py \
 Pass the same arguments to the normalizer and the trainer: anchor weights
 fitted on one split and a model trained on another is the mismatch these
 shared flags exist to prevent.
+
+A single-fold run trains with `--test-fold` and `--val-fold` held out. With
+`--multi` the tool trains one model per fold (`--num-folds` of them), each with
+its own test and validation fold, so the two flags do not choose the folds that
+are trained.
 
 *   `tools/train_bpnet.py`: Train a BPNet model.
     ```bash

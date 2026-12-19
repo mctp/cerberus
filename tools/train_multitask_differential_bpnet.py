@@ -66,6 +66,7 @@ from cerberus.pseudocount import resolve_noise_floor_pseudocount
 from cerberus.train import train_multi, train_single
 from cerberus.utils import get_precision_kwargs
 
+from _fold_cli import add_fold_cli_args, fold_args_from_args
 from _pseudocount_cli import (
     add_pseudocount_cli_args,
     resolve_count_pseudocount_from_args,
@@ -135,6 +136,7 @@ def get_args() -> argparse.Namespace:
     grp.add_argument("--multi", action="store_true", help="Multi-fold CV")
     grp.add_argument("--val-fold", type=int, default=1)
     grp.add_argument("--test-fold", type=int, default=0)
+    add_fold_cli_args(grp)
 
     # --- Architecture ---
     grp = p.add_argument_group("Model architecture")
@@ -201,7 +203,9 @@ def get_args() -> argparse.Namespace:
     grp.add_argument("--skip-phase1", action="store_true",
                      help="Skip Phase 1; load existing model from --phase1-dir")
     grp.add_argument("--phase1-dir", default=None,
-                     help="Path to existing Phase 1 fold directory (used with --skip-phase1)")
+                     help="Existing Phase 1 directory holding fold_<test-fold>/model.pt "
+                          "(fold_0/model.pt with --multi), or the directory that "
+                          "holds model.pt (used with --skip-phase1)")
     grp.add_argument("--skip-phase2", action="store_true")
 
     # --- Interpretation ---
@@ -266,11 +270,37 @@ def _merge_and_write_peaks(peaks_a: Path, peaks_b: Path, out_bed: Path) -> Path:
     return out_bed
 
 
-def _find_phase1_checkpoint(phase1_dir: Path) -> Path:
-    """Find the ``model.pt`` written by ``train_single`` / ``train_multi``."""
-    candidates = sorted(phase1_dir.glob("**/model.pt"))
+def _checkpoint_fold(args: argparse.Namespace) -> int:
+    """Fold whose ``model.pt`` the next step reads.
+
+    The test fold of a single-fold run; fold 0 of a ``--multi`` run.
+    """
+    return 0 if args.multi else args.test_fold
+
+
+def _find_phase1_checkpoint(phase1_dir: Path, fold: int) -> Path:
+    """Find the ``model.pt`` of test fold ``fold`` under ``phase1_dir``.
+
+    ``train_single`` and ``train_multi`` write ``fold_<test_fold>/model.pt``.
+    ``phase1_dir`` is that fold directory or a directory above it, and a
+    directory above it can hold other folds from earlier runs, so only a
+    ``model.pt`` inside ``fold_<fold>/`` is taken. A directory that holds
+    ``model.pt`` itself and is not named ``fold_*`` (a copied checkpoint given
+    as ``--phase1-dir``) names no fold and is taken as it is.
+    """
+    root = phase1_dir.absolute()
+    fold_name = f"fold_{fold}"
+    if (root / "model.pt").is_file() and not root.name.startswith("fold_"):
+        return root / "model.pt"
+    candidates = [
+        path
+        for path in sorted(root.glob("**/model.pt"))
+        if fold_name in (root.name, *path.relative_to(root).parts)
+    ]
     if not candidates:
-        raise FileNotFoundError(f"No model.pt found under {phase1_dir}")
+        raise FileNotFoundError(
+            f"No model.pt of test fold {fold} ({fold_name}/) found under {phase1_dir}"
+        )
     return candidates[0]
 
 
@@ -399,6 +429,13 @@ def run_phase1(args: argparse.Namespace, merged_peaks: Path, output_dir: Path,
     logger.info("Phase 1 config:\n%s", pformat(model_config))
 
     train_fn = train_multi if args.multi else train_single
+    # A single-fold run trains on the folds the flags name; train_multi
+    # walks every fold and takes neither.
+    fold_kwargs = (
+        {}
+        if args.multi
+        else {"test_fold": args.test_fold, "val_fold": args.val_fold}
+    )
     train_fn(
         genome_config=genome_config,
         data_config=data_config,
@@ -413,6 +450,7 @@ def run_phase1(args: argparse.Namespace, merged_peaks: Path, output_dir: Path,
         val_batch_size=args.batch_size * 4,
         enable_progress_bar=not args.silent,
         seed=args.seed,
+        **fold_kwargs,
         **precision_kwargs,
     )
 
@@ -663,6 +701,13 @@ def run_phase2(
     logger.info("Phase 2 config:\n%s", pformat(model_config))
 
     train_fn = train_multi if args.multi else train_single
+    # A single-fold run trains on the folds the flags name; train_multi
+    # walks every fold and takes neither.
+    fold_kwargs = (
+        {}
+        if args.multi
+        else {"test_fold": args.test_fold, "val_fold": args.val_fold}
+    )
     train_fn(
         genome_config=genome_config,
         data_config=data_config,
@@ -677,6 +722,7 @@ def run_phase2(
         val_batch_size=args.phase2_batch_size * 4,
         enable_progress_bar=not args.silent,
         seed=args.seed,
+        **fold_kwargs,
         **precision_kwargs,
     )
 
@@ -684,7 +730,7 @@ def run_phase2(
     if int(os.environ.get("LOCAL_RANK", 0)) == 0:
         _plot_phase2_losses(phase2_dir)
 
-    return _find_phase1_checkpoint(phase2_dir)
+    return _find_phase1_checkpoint(phase2_dir, _checkpoint_fold(args))
 
 
 # ---------------------------------------------------------------------------
@@ -926,8 +972,8 @@ def main() -> None:
         name=args.genome,
         fasta_path=fasta_path,
         species=args.species,
-        fold_type="chrom_partition",
-        fold_args={"k": 5, "val_fold": args.val_fold, "test_fold": args.test_fold},
+        fold_type=args.fold_type,
+        fold_args=fold_args_from_args(args),
         exclude_intervals=exclude_intervals,
     )
 
@@ -949,7 +995,7 @@ def main() -> None:
     # Phase 2 reads rank-0-only outputs (``model.pt``) from Phase 1.
     # ``_train`` ends with a ``torch.distributed`` barrier so every rank
     # observes the checkpoint before this glob runs.
-    phase1_model_path = _find_phase1_checkpoint(phase1_dir)
+    phase1_model_path = _find_phase1_checkpoint(phase1_dir, _checkpoint_fold(args))
     logger.info("Phase 1 model: %s", phase1_model_path)
 
     # --- Phase 2 ---
@@ -963,7 +1009,9 @@ def main() -> None:
             raise FileNotFoundError(
                 f"--skip-phase2 set but {phase2_root} not found"
             )
-        phase2_model_path = _find_phase1_checkpoint(phase2_root)
+        phase2_model_path = _find_phase1_checkpoint(
+            phase2_root, _checkpoint_fold(args)
+        )
         logger.info("Skipping Phase 2; using existing %s", phase2_model_path)
 
     # --- Interpretation ---

@@ -1,0 +1,257 @@
+"""Fold flags of the ``train_*`` tools that used to hard-code a five-fold split.
+
+``train_bpnet.py``, ``train_asap.py``, ``train_biasnet.py``, ``train_gopher.py``,
+``train_dalmatian.py``, ``train_dalmatian_multitask.py``,
+``train_multitask_differential_bpnet.py`` and
+``train_chrombpnet_multitask_differential_parallel.py`` built their genome config
+with ``fold_type="chrom_partition"`` and ``k=5``, and did not pass ``--val-fold`` /
+``--test-fold`` to ``train_single``, whose defaults (test 0, val 1) then decided
+the split. Each tool is run here through ``main()`` with training and config
+construction replaced, so the test checks what reaches ``create_genome_config``
+and ``train_single`` / ``train_multi``.
+"""
+
+from __future__ import annotations
+
+import importlib
+import json
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+# Sibling-import shim: same pattern as test_train_chrombpnet_multitask.py, so the
+# tools' ``from _fold_cli import ...`` resolves under pytest.
+_TOOLS_DIR = Path(__file__).resolve().parent.parent / "tools"
+if str(_TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(_TOOLS_DIR))
+
+
+class _Fake:
+    """Stands in for a config object; the tools only pass these on."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        self.kwargs = kwargs
+
+
+def _single_task_argv(tmp_path: Path) -> list[str]:
+    return [
+        "--bigwig", "signal.bw",
+        "--peaks", "peaks.bed",
+        "--fasta", str(tmp_path / "genome.fa"),
+        "--data-dir", str(tmp_path / "data"),
+        "--output-dir", str(tmp_path / "out"),
+    ]  # fmt: skip
+
+
+def _targets_json_argv(tmp_path: Path) -> list[str]:
+    spec = tmp_path / "targets.json"
+    spec.write_text(json.dumps({"a": {"bigwig": "a.bw"}, "b": {"bigwig": "b.bw"}}))
+    return [
+        "--targets-json", str(spec),
+        "--peaks", "peaks.bed",
+        "--fasta", str(tmp_path / "genome.fa"),
+        "--data-dir", str(tmp_path / "data"),
+        "--output-dir", str(tmp_path / "out"),
+    ]  # fmt: skip
+
+
+def _parallel_argv(tmp_path: Path) -> list[str]:
+    return [*_targets_json_argv(tmp_path), "--pretrained-bias", "bias.pt"]
+
+
+def _differential_argv(tmp_path: Path) -> list[str]:
+    return [
+        "--bigwig-a", "a.bw", "--peaks-a", "a.bed",
+        "--bigwig-b", "b.bw", "--peaks-b", "b.bed",
+        "--fasta", str(tmp_path / "genome.fa"),
+        "--data-dir", str(tmp_path / "data"),
+        "--output-dir", str(tmp_path / "out"),
+        # Skips the datamodule that estimates the Phase 2 pseudocount from data.
+        "--phase2-pseudocount-override", "1.0",
+    ]  # fmt: skip
+
+
+def _nothing(*args: Any, **kwargs: Any) -> None:
+    return None
+
+
+# tool module -> (argv builder, extra attributes to replace, training calls per run)
+_TOOLS: dict[str, tuple[Callable[[Path], list[str]], dict[str, Any], int]] = {
+    "train_bpnet": (_single_task_argv, {}, 1),
+    "train_asap": (_single_task_argv, {}, 1),
+    "train_biasnet": (_single_task_argv, {}, 1),
+    "train_gopher": (_single_task_argv, {}, 1),
+    "train_dalmatian": (_single_task_argv, {}, 1),
+    "train_dalmatian_multitask": (_targets_json_argv, {}, 1),
+    "train_chrombpnet_multitask_differential_parallel": (
+        _parallel_argv,
+        {
+            "_export_accessibility_checkpoints": _nothing,
+            "_plot_training_curves": _nothing,
+        },
+        1,
+    ),
+    # Phase 1 and Phase 2 each train once, on the same folds.
+    "train_multitask_differential_bpnet": (
+        _differential_argv,
+        {
+            "_merge_and_write_peaks": _nothing,
+            "_find_phase1_checkpoint": lambda directory, fold: (
+                Path(directory) / f"fold_{fold}" / "model.pt"
+            ),
+            "_plot_phase2_losses": _nothing,
+        },
+        2,
+    ),
+}
+
+
+def _run_tool(
+    name: str,
+    fold_argv: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> tuple[dict[str, Any], list[tuple[str, dict[str, Any]]]]:
+    """Run ``tools/<name>.py``'s ``main()``; return the genome-config kwargs and the training calls."""
+    argv_builder, extra, _ = _TOOLS[name]
+    tool = importlib.import_module(f"tools.{name}")
+    genome: dict[str, Any] = {}
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    def fake_genome_config(**kwargs: Any) -> _Fake:
+        genome.update(kwargs)
+        return _Fake(**kwargs)
+
+    monkeypatch.setattr(tool, "train_single", lambda **kw: calls.append(("single", kw)))
+    monkeypatch.setattr(tool, "train_multi", lambda **kw: calls.append(("multi", kw)))
+    monkeypatch.setattr(tool, "create_genome_config", fake_genome_config)
+    for config_cls in ("DataConfig", "SamplerConfig", "ModelConfig", "TrainConfig"):
+        monkeypatch.setattr(tool, config_cls, _Fake)
+    for attribute, replacement in extra.items():
+        monkeypatch.setattr(tool, attribute, replacement)
+    monkeypatch.setattr(
+        sys, "argv", [f"{name}.py", *argv_builder(tmp_path), *fold_argv]
+    )
+    tool.main()
+    return genome, calls
+
+
+@pytest.mark.parametrize("name", sorted(_TOOLS))
+def test_fold_flags_reach_genome_config_and_train_single(
+    name: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """A region-level split (AlphaGenome FOLD_1, Borzoi) and the chosen validation and test folds
+    are the ones the run trains on."""
+    fold_argv = [
+        "--fold-type", "bed_partition",
+        "--fold-bed", "folds.bed.gz",
+        "--num-folds", "8",
+        "--val-fold", "3",
+        "--test-fold", "4",
+    ]  # fmt: skip
+    genome, calls = _run_tool(name, fold_argv, monkeypatch, tmp_path)
+    assert genome["fold_type"] == "bed_partition"
+    assert genome["fold_args"] == {
+        "k": 8,
+        "val_fold": 3,
+        "test_fold": 4,
+        "path": "folds.bed.gz",
+    }
+    assert [kind for kind, _ in calls] == ["single"] * _TOOLS[name][2]
+    for _, kwargs in calls:
+        assert kwargs["test_fold"] == 4
+        assert kwargs["val_fold"] == 3
+
+
+@pytest.mark.parametrize("name", sorted(_TOOLS))
+def test_default_folds_are_the_five_fold_chromosome_split(
+    name: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """Without fold flags the tools keep the split they always used."""
+    genome, calls = _run_tool(name, [], monkeypatch, tmp_path)
+    assert genome["fold_type"] == "chrom_partition"
+    assert genome["fold_args"] == {"k": 5, "val_fold": 1, "test_fold": 0}
+    for _, kwargs in calls:
+        assert kwargs["test_fold"] == 0
+        assert kwargs["val_fold"] == 1
+
+
+@pytest.mark.parametrize("name", sorted(_TOOLS))
+def test_multi_fold_runs_take_no_single_fold(
+    name: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """``train_multi`` walks every fold; it has no ``test_fold`` / ``val_fold`` argument."""
+    genome, calls = _run_tool(
+        name, ["--multi", "--num-folds", "4"], monkeypatch, tmp_path
+    )
+    assert genome["fold_args"]["k"] == 4
+    assert [kind for kind, _ in calls] == ["multi"] * _TOOLS[name][2]
+    for _, kwargs in calls:
+        assert "test_fold" not in kwargs
+        assert "val_fold" not in kwargs
+
+
+def test_differential_phases_read_the_checkpoint_of_the_fold_they_trained(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """Two single-fold runs into one output directory leave ``fold_0`` and ``fold_2`` side by
+    side. Phase 2 of the second run starts from Phase 1 of test fold 2, and interpretation
+    reads Phase 2 of test fold 2, not the first ``model.pt`` found."""
+    tool = importlib.import_module("tools.train_multitask_differential_bpnet")
+    phase2_starts: list[str] = []
+    interpreted: list[Path] = []
+
+    def fake_train_single(**kwargs: Any) -> None:
+        pretrained = kwargs["model_config"].kwargs["pretrained"]
+        if pretrained:
+            phase2_starts.append(pretrained[0].weights_path)
+        fold_dir = Path(kwargs["root_dir"]) / f"fold_{kwargs['test_fold']}"
+        fold_dir.mkdir(parents=True, exist_ok=True)
+        (fold_dir / "model.pt").write_bytes(b"")
+
+    monkeypatch.setattr(tool, "train_single", fake_train_single)
+    monkeypatch.setattr(tool, "create_genome_config", lambda **kw: _Fake(**kw))
+    for config_cls in ("DataConfig", "SamplerConfig", "ModelConfig", "TrainConfig"):
+        monkeypatch.setattr(tool, config_cls, _Fake)
+    monkeypatch.setattr(tool, "_merge_and_write_peaks", _nothing)
+    monkeypatch.setattr(tool, "_plot_phase2_losses", _nothing)
+    monkeypatch.setattr(
+        tool,
+        "run_interpretation",
+        lambda args, model_path, *rest: interpreted.append(model_path),
+    )
+
+    def run(*extra: str) -> None:
+        argv = [*_differential_argv(tmp_path), "--val-fold", "3", "--interpret", *extra]
+        monkeypatch.setattr(
+            sys, "argv", ["train_multitask_differential_bpnet.py", *argv]
+        )
+        tool.main()
+
+    run("--test-fold", "0")
+    run("--test-fold", "2")
+    phase1 = (tmp_path / "out" / "phase1" / "single-fold").resolve()
+    phase2 = (tmp_path / "out" / "phase2" / "single-fold").resolve()
+    assert phase2_starts == [
+        str(phase1 / "fold_0" / "model.pt"),
+        str(phase1 / "fold_2" / "model.pt"),
+    ]
+    assert interpreted == [
+        phase2 / "fold_0" / "model.pt",
+        phase2 / "fold_2" / "model.pt",
+    ]
+
+    # Reusing both phases reads the same fold's models.
+    run(
+        "--test-fold",
+        "2",
+        "--skip-phase1",
+        "--phase1-dir",
+        str(phase1),
+        "--skip-phase2",
+    )
+    assert len(phase2_starts) == 2
+    assert interpreted[-1] == phase2 / "fold_2" / "model.pt"
