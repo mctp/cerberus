@@ -133,6 +133,12 @@ predict_to_bigwig(
 )
 ```
 
+`predict_to_bigwig` raises when the track is not written in full: an error raised while
+predicting (for example a `channel_index` the model does not have) is raised as it is, and a
+write error of the BigWig writer as a `RuntimeError`. The incomplete file is removed. With
+`regions`, keep the regions more than one stride apart: the predictions of closer regions
+overlap, which the writer rejects.
+
 ## CLI Tools
 
 Cerberus provides command-line tools for common prediction tasks.

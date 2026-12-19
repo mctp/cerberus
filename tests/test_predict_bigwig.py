@@ -642,3 +642,68 @@ class TestPredictToBigwig:
 
             # close() should still be called via finally block
             mock_bw.close.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# predict_to_bigwig — failures, with the real BigWig writer
+# ---------------------------------------------------------------------------
+
+
+class TestPredictToBigwigFailures:
+    """pybigtools prints an error and returns normally; predict_to_bigwig must raise."""
+
+    @staticmethod
+    def _run(tmp_path, regions, fail_on_call=None, error: BaseException | None = None):
+        dataset, ensemble = _make_mock_ensemble_and_dataset(
+            input_len=100, output_len=50, count_pseudocount=0.0
+        )
+        output = ProfileCountOutput(
+            logits=torch.zeros(1, 1, 50),
+            log_counts=torch.full((1, 1), math.log(50.0)),
+        )
+        calls = []
+
+        def predict(*args, **kwargs):
+            calls.append(1)
+            if len(calls) == fail_on_call:
+                assert error is not None
+                raise error
+            for interval in args[0]:
+                yield output, [interval]
+
+        ensemble.predict_intervals_batched.side_effect = predict
+        path = tmp_path / "pred.bw"
+        predict_to_bigwig(
+            output_path=path,
+            dataset=dataset,
+            model_ensemble=ensemble,
+            regions=regions,
+            batch_size=1,
+        )
+        return path
+
+    FAR_APART = [Interval("chr1", 1000, 1200, "+"), Interval("chr1", 3000, 3200, "+")]
+
+    def test_a_complete_track_is_written(self, tmp_path):
+        import pybigtools
+
+        path = self._run(tmp_path, self.FAR_APART)
+        track = pybigtools.open(str(path))  # type: ignore[attr-defined]
+        assert len(list(track.records("chr1"))) > 0
+
+    @pytest.mark.parametrize(
+        "error", [RuntimeError("late failure"), KeyboardInterrupt()]
+    )
+    def test_an_error_while_predicting_is_raised(self, tmp_path, error):
+        """Also when a first region was already written, and also for an interrupt."""
+        with pytest.raises(type(error)):
+            self._run(tmp_path, self.FAR_APART, fail_on_call=2, error=error)
+        assert not (tmp_path / "pred.bw").exists()
+
+    def test_a_write_error_of_the_writer_is_raised(self, tmp_path):
+        """The windows of a region reach up to one stride past its end, so the predictions
+        of two regions 5 bp apart overlap, and the writer rejects overlapping values."""
+        near = [Interval("chr1", 1000, 1190, "+"), Interval("chr1", 1195, 1400, "+")]
+        with pytest.raises(RuntimeError, match="stopped before all predictions"):
+            self._run(tmp_path, near)
+        assert not (tmp_path / "pred.bw").exists()

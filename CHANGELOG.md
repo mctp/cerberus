@@ -204,6 +204,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `partition_intervals_by_fold` raises a `ValueError` for a `test_fold` or
   `val_fold` that is not one of the folds; it used to return an empty
   held-out set and train on everything.
+- **`predict_to_bigwig` raises when the track is not written in full.** The
+  BigWig writer prints and drops an error raised while it reads the
+  predictions (a `channel_index` the model does not have, a model without a
+  profile, an interrupt), and its own write errors (overlapping values, from
+  regions that overlap or lie within about one stride of each other), so the
+  function returned normally and `tools/export_bigwig.py` exited 0 with an
+  empty or unreadable track. The function now removes the incomplete file and
+  raises the error, or a `RuntimeError` when the writer stopped by itself.
 - **Eight more training tools ignored `--val-fold` / `--test-fold`**
   (`train_bpnet.py`, `train_asap.py`, `train_gopher.py`, `train_biasnet.py`,
   `train_dalmatian.py`, `train_dalmatian_multitask.py`,

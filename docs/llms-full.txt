@@ -2552,6 +2552,12 @@ predict_to_bigwig(
 )
 ```
 
+`predict_to_bigwig` raises when the track is not written in full: an error raised while
+predicting (for example a `channel_index` the model does not have) is raised as it is, and a
+write error of the BigWig writer as a `RuntimeError`. The incomplete file is removed. With
+`regions`, keep the regions more than one stride apart: the predictions of closer regions
+overlap, which the writer rejects.
+
 ## CLI Tools
 
 Cerberus provides command-line tools for common prediction tasks.
@@ -18663,6 +18669,11 @@ def predict_to_bigwig(
             When provided, only these regions are predicted (no blacklist filtering).
         channel_index: Output channel to write. BigWig is single-track, so
             multi-channel model outputs must be exported one channel at a time.
+
+    Raises:
+        Exception: The error raised while predicting, if any.
+        RuntimeError: If the BigWig writer stopped before the end of the predictions.
+            In both cases the incomplete file is removed.
     """
     genome_config = dataset.genome_config
     data_config = dataset.data_config
@@ -18774,12 +18785,40 @@ def predict_to_bigwig(
                         channel_index,
                     )
 
+    # pybigtools prints an error raised while it reads the stream, and its own write errors,
+    # and returns normally. So the stream records how it ended, and anything but a stream
+    # read to its end is raised here once the file is closed.
+    failures: list[BaseException] = []
+    read_to_the_end = False
+
+    def checked_stream() -> Iterable[tuple[str, int, int, float]]:
+        nonlocal read_to_the_end
+        try:
+            yield from stream_generator()
+        except GeneratorExit:  # the writer gave up; it has printed why
+            raise
+        except BaseException as error:
+            failures.append(error)
+            raise
+        read_to_the_end = True
+
     logger.info(f"Writing BigWig to {output_path}...")
     bw = pybigtools.open(str(output_path), "w")  # type: ignore
     try:
-        bw.write(genome_config.chrom_sizes, stream_generator())
+        bw.write(genome_config.chrom_sizes, checked_stream())
     finally:
         bw.close()
+    if read_to_the_end:
+        return
+    # An incomplete track is no prediction.
+    Path(output_path).unlink(missing_ok=True)
+    if failures:
+        raise failures[0]
+    raise RuntimeError(
+        f"The BigWig writer stopped before all predictions were written to {output_path}; "
+        "its message is printed above. Regions that overlap, or lie within about one "
+        "stride of each other, give overlapping values, which the writer rejects"
+    )
 
 
 def _reconstruct_linear_signal(
