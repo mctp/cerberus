@@ -43,7 +43,7 @@ Defines the "schema" for the application using Pydantic V2 `BaseModel` classes. 
 These are the main entry points.
 *   `dataset.py`: Ties together the Sampler (where), Extractors (what), and Transforms (how).
 *   `datamodule.py`: Wraps the dataset for PyTorch Lightning, managing distributed training concerns like worker seeding and splitting.
-*   `module.py`: `CerberusModule` ties together the Model, Optimizer, Scheduler, and Loss. It defines the training step.
+*   `module.py`: `CerberusModule` ties together the Model, Optimizer, Scheduler, and Loss. It defines the training, validation and test steps.
 *   `train.py`: High-level training workflows (`train_single`, `train_multi`) and orchestration.
 
 ### Model & Training (`loss.py`, `metrics.py`, `module.py`, `output.py`, `layers.py`)

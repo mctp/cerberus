@@ -125,3 +125,51 @@ def test_on_validation_epoch_end(base_config):
     assert "val_mse_profile" in metrics_arg
     assert "val_mse_log_counts" in metrics_arg
     assert kwargs.get("sync_dist") is True
+
+
+def test_test_step_and_epoch_end(base_config):
+    """The test fold is scored as the validation fold is, under ``test_`` and with a metric
+    collection of its own, so a test pass does not move the validation metrics."""
+    module = CerberusModule(
+        DummyModel(),
+        criterion=ProfilePoissonNLLLoss(log_input=True, full=False),
+        metrics=DefaultMetricCollection(),
+        train_config=base_config,
+    )
+    module.log = MagicMock()
+    module.log_dict = MagicMock()
+    batch = {
+        "inputs": torch.randn(5, 10),
+        "targets": torch.abs(torch.randn(5, 1)).unsqueeze(-1),
+    }
+
+    torch.manual_seed(0)
+    expected = module.validation_step(batch, 0)
+    module.val_metrics.reset()
+    loss = module.test_step(batch, 0)
+
+    assert torch.equal(loss, expected)
+    module.log.assert_any_call(
+        "test_loss", loss, prog_bar=True, batch_size=5, sync_dist=True
+    )
+    # Only the test collection saw the batch.
+    assert module.test_metrics["pearson"].update_count == 1  # type: ignore[union-attr]
+    assert module.val_metrics["pearson"].update_count == 0  # type: ignore[union-attr]
+
+    module.on_test_epoch_end()
+    (logged,), kwargs = module.log_dict.call_args
+    assert {"test_pearson", "test_mse_profile", "test_mse_log_counts"} <= set(logged)
+    assert kwargs.get("sync_dist") is True
+    assert module.test_metrics["pearson"].update_count == 0  # type: ignore[union-attr]
+
+
+def test_test_metrics_add_nothing_to_the_state_dict(base_config):
+    """A checkpoint written before ``test_step`` existed still loads strictly: the metric
+    collections hold no parameter and no persistent buffer."""
+    module = CerberusModule(
+        DummyModel(),
+        criterion=ProfilePoissonNLLLoss(log_input=True, full=False),
+        metrics=DefaultMetricCollection(),
+        train_config=base_config,
+    )
+    assert set(module.state_dict()) == {"model.layer.weight", "model.layer.bias"}

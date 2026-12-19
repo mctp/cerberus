@@ -230,6 +230,46 @@ where `p = count_pseudocount`, rather than the naive `logsumexp`, which would gi
 | `--max_batches` | Limit the number of batches processed (useful for quick checks). |
 | `--device` | Override device selection (`cuda`, `mps`, `cpu`). |
 
+### Held-out Metrics (`tools/export_metrics.py`)
+Scores a trained run on a held-out fold with the loss and the metric collection of its own
+configuration, and writes one JSON file. It works for any model that trains from
+configuration, single-task or multi-task.
+
+```bash
+python tools/export_metrics.py runs/pomeranian_kl10 \
+    --seed 42 --output runs/pomeranian_kl10/evaluate/test_metrics.json
+```
+
+As a step of the `evaluate` stage ([architecture plan](experiment_components.md)):
+
+```yaml
+evaluate:
+  metrics:
+    tool: export_metrics
+    args: ["${run.dir}"]
+    seed: ${seed}
+    output: ${run.dir}/evaluate/test_metrics.json
+```
+
+- **What is computed.** `CerberusModule.test_step`: the loss, its terms and the metric
+  collection, as in validation. `train_single(run_test=True)` (`run.train.run_test: true`)
+  runs the same step at the end of training on the selected checkpoint and logs the values as
+  `test_*` in `metrics.csv`; this tool runs it on a finished run. A run trained on several
+  devices runs that test pass on every rank, where Lightning may repeat regions to fill the
+  last batch; this tool scores each region once, on one device.
+- **Which model.** `fold_k/model.pt` of each trained fold, the weights every later stage
+  reads. `--fold K` scores one fold.
+- **Which regions.** The regions of the run's sampler on the test fold of each model, or on
+  its validation fold with `--split val`. `--seed` seeds the sampler: with the seed of the
+  training run, the background regions are the ones that run drew, and `--split val` repeats
+  the validation of the selected epoch.
+- **Output.** `{"run_dir", "split", "seed", "folds": {"<k>": {"test_fold", "val_fold",
+  "weights", "n_regions", "metrics": {...}}}}`. The default path is
+  `<run>/<split>_metrics.json`.
+- **Limit.** The loss is built as configured. A loss with trainable weights
+  (`UncertaintyWeightedLoss`) is not restored from the run, so its terms are those of its
+  initial weights; the metric collection does not depend on them.
+
 ### Score Variants (`tools/score_variants.py`)
 Scores the predicted effect of genomic variants (from VCF or TSV) by comparing model predictions on reference vs alternative sequences. See [Variant Effect Prediction](variants.md) for full documentation.
 

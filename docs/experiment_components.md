@@ -81,7 +81,7 @@ flowchart TB
     subgraph EVAL["3 · EVALUATE: steps of the evaluate block"]
         direction LR
         E1["<b>Predicted tracks</b><br/>✓ one BigWig per task<br/>◐ profile models only"]:::partial
-        E2["<b>Held-out metrics</b><br/>✓ validation fold, every epoch<br/>◐ test peaks: single-task models<br/>○ multi-task · log-count models"]:::partial
+        E2["<b>Held-out metrics</b><br/>✓ validation fold, every epoch<br/>✓ test fold: after training, or a step<br/>◐ per-peak table: single-task models<br/>◐ count-only models: not run"]:::partial
         E3["<b>Sequence edits</b><br/>✓ variant effects<br/>✓ motif insertion<br/>◐ edit panel: Python only"]:::partial
     end
 
@@ -207,8 +207,8 @@ python tools/run_experiment.py ... --dry-run
 - **Checked before the first stage starts** (and by `--dry-run`): the top-level keys; the `run`
   block; the shape of every step and that its tool exists; references; the selected stages; and,
   when `train` is selected, the five blocks against their schemas, the fold indices (for one
-  fold, the test and the validation fold must differ), the precision preset, that `run_test` is not asked
-  for, and that the fold is not already trained. `--dry-run` prints the checked configuration
+  fold, the test and the validation fold must differ), the precision preset, and that the
+  fold is not already trained. `--dry-run` prints the checked configuration
   on standard output, with references as written, and then, as comments, the stages and the
   command of every step with its references resolved. That output is a configuration file:
   passed back, also with another `run.dir`, it is the same experiment.
@@ -308,7 +308,7 @@ only" is a library function without a tool, so it cannot be a step yet.
 | Part | Options | Selected by |
 |---|---|---|
 | Predicted tracks | ✓ one BigWig per task, genome-wide or on one region, from one fold or the ensemble<br>◐ a BED of regions: the step fails when two regions overlap or lie within about one stride of each other<br>◐ models with a profile only: the step fails for a count-only model | step `export_bigwig`: `channel-index`, `region`, `regions-bed`, `use_folds`, `stride` |
-| Held-out prediction metrics | ✓ the metric collection, on the validation fold every epoch<br>◐ observed and predicted log counts on test peaks: single-task models only<br>○ test-fold metrics for multi-task and log-count models<br>○ `run.train.run_test: true`, for any model: `CerberusModule` has no `test_step`, so the entry refuses it before training<br>○ per-region correlation across tasks, strata of regions | `model_config.metrics_cls`; step `export_predictions` |
+| Held-out prediction metrics | ✓ the metric collection, on the validation fold every epoch<br>✓ the loss terms and the metric collection on the test fold, for a model that trains from configuration (`CerberusModule.test_step`): at the end of training, on the selected checkpoint, and as a step on a finished run, on `model.pt` of each fold<br>◐ with several devices the test pass at the end of training runs on every rank, and Lightning may repeat regions to fill the last batch; the step scores each region once, on one device<br>◐ in the step, a loss with trainable weights (`UncertaintyWeightedLoss`) is scored with its initial weights; the metric collection does not depend on them<br>◐ count-only models (`AlphaGenomeFinetune`, `DeepPBMC`): the step was not run on them<br>◐ observed and predicted log counts per test peak: single-task models only<br>○ per-region correlation across tasks, strata of regions | `model_config.metrics_cls`; `run.train.run_test: true`; step `export_metrics`: `split` (`test` or `val`), `fold`, `seed` (as a reference to the seed of the run), `output`; step `export_predictions` |
 | Variant effects | ✓ reference and alternate allele scores from a VCF or a table | step `score_variants`: `vcf` or `variants`, `use_folds` |
 | Motif insertion | ✓ response to motifs inserted into the original or a dinucleotide-shuffled sequence | step `score_motif_insertions`: `intervals-path`, `meme-path`, `background-mode` |
 | Edit panel | ◐ Python only (`cerberus.evaluate_locus`): occlusion selectivity, window choice, SNV fidelity, retrieval ratio, block bootstrap and paired differences<br>○ a tool that runs it on a run directory | |
@@ -327,7 +327,6 @@ In the order in which each one limits a run from one configuration.
 
 | Gap | Effect today | Smallest change that closes it |
 |---|---|---|
-| Held-out metrics for multi-task and log-count models | the `evaluate` stage exports tracks and scores edits, but no step reports test-fold metrics for these models. `run.train.run_test: true` is refused for every model: the test would fail after the model is saved | `test_step` and test metrics in `CerberusModule`, so that `run.train.run_test: true` works |
 | Preprocessing results reach training by hand | `target_scale` and the track and peak paths are typed into `data_config`, so `preprocess` and `train` of a new dataset are two invocations | the normalization tool writes its result as a `data_config` fragment, which the next invocation takes as a file |
 | The flags of a step are checked late | a misspelled flag of an `interpret` step is found when that step starts, after training | every tool exposes its parser (`_build_arg_parser()`), and the check before the first stage parses each step with it |
 | Steps name readouts the tools' way | a step takes `target-mode` and a task index; the lineage, PCA and custom bases and the checks are Python only | the attribution tool takes `Quantity` and `ContrastBasis` by name; the edit panel and the checks get a tool |
@@ -346,10 +345,12 @@ three bias modes and four objectives builds from configuration and runs a forwar
 pass (the swap matrix); the example files compose, every flag of their steps is a flag of its
 tool, their normalization and interpretation steps are accepted by the parsers of their
 tools, and the example bias model computes the same function as the bias branch it is loaded
-into; and on a small synthetic genome the entry trains, exports a predicted track and
-attribution scores, runs the interpret stage alone on the finished run, trains a second fold
-next to the first, and repeats a run exactly from its seed. The other tools were not run through
-the entry.
+into. On a small synthetic genome the entry trains with the test pass at the end, exports a
+predicted track, the test-fold metrics (equal to those of the test pass) and attribution scores,
+runs the interpret stage alone on the finished run, trains a second fold next to the first, and
+repeats a run exactly from its seed.
+
+The other tools were not run through the entry.
 
 ## Rules for changes
 

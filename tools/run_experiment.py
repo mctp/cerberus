@@ -43,7 +43,6 @@ from cerberus.experiment import (
     selected_stages,
     step_arguments,
 )
-from cerberus.module import CerberusModule
 from cerberus.train import resolve_folds, train_multi, train_single
 from cerberus.utils import get_precision_kwargs
 
@@ -173,15 +172,6 @@ def main(argv: list[str] | None = None) -> None:
         if "train" in stages:
             config = experiment_config(experiment)
             settings = train_settings(run)
-            if (
-                settings.get("run_test")
-                and CerberusModule.test_step is pl.LightningModule.test_step
-            ):
-                # Refused here: the test would fail after the model is trained and saved.
-                raise ValueError(
-                    "run.train.run_test needs a test_step in CerberusModule, which does "
-                    "not exist yet"
-                )
             # One fold is trained, or every fold in turn with run.multi.
             fold, val_fold = resolve_folds(config.genome_config)
             if run.multi:

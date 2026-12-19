@@ -16,7 +16,9 @@ preprocessing to interpretation, as one configuration.
 
 from __future__ import annotations
 
+import csv
 import importlib
+import json
 import os
 import random
 import subprocess
@@ -43,6 +45,7 @@ from cerberus.experiment import (
     step_arguments,
 )
 from cerberus.module import instantiate_metrics_and_loss, instantiate_model
+from tools import export_metrics
 from tools import run_experiment as tool
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples" / "configs"
@@ -1037,7 +1040,14 @@ def test_end_to_end_train_evaluate_interpret(
                     "channel-index": 0,
                     "region": "chr1:0-2000",
                     "device": "cpu",
-                }
+                },
+                "metrics": {
+                    "tool": "export_metrics",
+                    "args": ["${run.dir}"],
+                    "seed": "${seed}",
+                    "device": "cpu",
+                    "output": "${run.dir}/evaluate/test_metrics.json",
+                },
             },
             "interpret": {
                 "attributions": {
@@ -1074,12 +1084,6 @@ def test_end_to_end_train_evaluate_interpret(
     assert selected_stages(moved) == ["train", "evaluate", "interpret"]
     assert moved["interpret"]["attributions"]["checkpoint-dir"] == "runs/b"
 
-    # A test that would fail after hours of training is refused before it.
-    with pytest.raises(SystemExit):
-        _run(tiny, out, "--set", "run.train.run_test=true")
-    assert "run_test needs a test_step" in capsys.readouterr().err
-    assert not out.exists()
-
     # The folds are checked with run.multi too.
     with pytest.raises(SystemExit):
         _run(tiny, out, "--set", "run.multi=true", "--set", "genome_config.fold_args={}")  # fmt: skip
@@ -1091,10 +1095,55 @@ def test_end_to_end_train_evaluate_interpret(
     assert "test_fold and val_fold are both 0" in capsys.readouterr().err
     assert not out.exists()
 
-    _run(tiny, out, str(stages))
+    # run_test scores the test fold when training ends, with the selected checkpoint.
+    _run(tiny, out, str(stages), "--set", "run.train.run_test=true")
     model = out / "fold_0" / "model.pt"
     scores = out / "interpret" / "a" / "shap.npz"
     assert model.exists() and (out / "evaluate" / "a.bw").exists() and scores.exists()
+
+    # Held-out metrics, two routes to the same numbers: the test pass at the end of training
+    # (in the run's metrics.csv) and the evaluate step on the finished run, which reads
+    # model.pt and draws the test regions with the seed of the run.
+    with (
+        out / "fold_0" / "lightning_logs" / "version_0" / "metrics.csv"
+    ).open() as handle:
+        logged = [
+            {key: float(value) for key, value in row.items() if value}
+            for row in csv.DictReader(handle)
+        ]
+    at_training = {
+        key.removeprefix("test_"): value
+        for row in logged
+        for key, value in row.items()
+        if key.startswith("test_")
+    }
+    step = json.loads((out / "evaluate" / "test_metrics.json").read_text())
+    assert (step["split"], step["seed"], list(step["folds"])) == ("test", 0, ["0"])
+    scored = step["folds"]["0"]
+    assert (scored["test_fold"], scored["val_fold"]) == (0, 1)
+    assert scored["weights"] == str(model) and scored["n_regions"] > 0
+    assert {"loss", "pearson_log_counts"} <= set(at_training)
+    assert scored["metrics"] == pytest.approx(at_training, rel=1e-5, nan_ok=True)
+
+    # On the validation fold, the same tool repeats the validation of the selected epoch.
+    validation = tmp_path / "val_metrics.json"
+    export_metrics.main(
+        [str(out), "--split", "val", "--fold", "0", "--seed", "0", "--device", "cpu",
+         "--output", str(validation)]
+    )  # fmt: skip
+    at_validation = {
+        key.removeprefix("val_"): value
+        for row in logged
+        for key, value in row.items()
+        if key.startswith("val_")
+    }
+    assert json.loads(validation.read_text())["folds"]["0"]["metrics"] == pytest.approx(
+        at_validation, rel=1e-5, nan_ok=True
+    )
+    with pytest.raises(ValueError, match="--fold 2 is not a trained fold"):
+        export_metrics.main([str(out), "--fold", "2", "--device", "cpu"])
+    with pytest.raises(FileNotFoundError, match="is not a run directory"):
+        export_metrics.main([str(tmp_path), "--device", "cpu"])
     # Each stage leaves a record that repeats the run from that stage on.
     recorded = {
         stage: yaml.safe_load((out / f"{stage}.yaml").read_text())["run"]["stages"]

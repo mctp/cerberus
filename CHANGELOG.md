@@ -14,6 +14,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   adapter is introduced.
 
 ### Added
+- **Held-out metrics: `CerberusModule.test_step` and
+  `tools/export_metrics.py`.** `CerberusModule` scores a test fold as it
+  scores the validation fold (the loss, its terms and the metric collection,
+  logged as `test_*`), with a metric collection of its own that adds nothing
+  to the state dict, so older checkpoints load as before.
+  `train_single(run_test=True)` and `run.train.run_test: true` of an
+  experiment configuration now work: they failed before for every model,
+  because the module had no test step. `tools/export_metrics.py RUN_DIR`
+  runs the same step on a finished run, on `fold_k/model.pt` of each fold and
+  on its test fold (or `--split val`), and writes one JSON file; it is a step
+  of the `evaluate` stage for single-task and multi-task models alike. With
+  the seed of the training run it reproduces the test pass of that run, and
+  with `--split val` the validation of the selected epoch.
 - **`ContrastBasis.from_name(name, tasks)`**: the basis a configuration or a
   command line names. `absolute`, `one_vs_rest` and `pairwise` (both orders of
   every pair) are built from the task names; any other value is the path of a
@@ -41,8 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--set dotted.key=value` overrides. Before the first stage it checks the
   shape of the configuration, the tool of every step and, for training, the
   five blocks, the folds (for one fold, equal test and validation folds are
-  refused), the precision, and that `run_test` is not asked for while
-  `CerberusModule` has no `test_step`; the flags of a step are checked by its
+  refused) and the precision; the flags of a step are checked by its
   tool when the step runs. It trains with `train_single` (or `train_multi`
   with `run.multi`), runs the steps of the other stages, and after each stage
   writes `<run.dir>/<stage>.yaml`, a configuration that repeats the run from

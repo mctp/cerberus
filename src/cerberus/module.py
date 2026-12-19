@@ -116,6 +116,7 @@ class CerberusModule(pl.LightningModule):
 
         self.train_metrics = metrics.clone(prefix="train_")
         self.val_metrics = metrics.clone(prefix="val_")
+        self.test_metrics = metrics.clone(prefix="test_")
 
         logger.info(
             f"Initialized CerberusModule with model: {model.__class__.__name__}"
@@ -189,7 +190,8 @@ class CerberusModule(pl.LightningModule):
             k: v for k, v in batch.items() if k not in ("inputs", "targets")
         }
         batch_size = inputs.shape[0]
-        sync_dist = prefix == "val_"
+        # The epoch values of the held-out splits are averaged over the DDP ranks.
+        sync_dist = prefix != "train_"
 
         loss = self.criterion(outputs, targets, **batch_context)
         self.log(
@@ -206,9 +208,11 @@ class CerberusModule(pl.LightningModule):
             )
 
         # Metrics
-        metric_collection = (
-            self.train_metrics if prefix == "train_" else self.val_metrics
-        )
+        metric_collection = {
+            "train_": self.train_metrics,
+            "val_": self.val_metrics,
+            "test_": self.test_metrics,
+        }[prefix]
 
         if isinstance(outputs, tuple | list):
             outputs_detached = tuple(o.detach() for o in outputs)
@@ -228,6 +232,22 @@ class CerberusModule(pl.LightningModule):
         self, batch: dict[str, torch.Tensor], batch_idx: int
     ) -> torch.Tensor:
         return self._shared_step(batch, batch_idx, "val_")
+
+    def test_step(
+        self, batch: dict[str, torch.Tensor], batch_idx: int
+    ) -> torch.Tensor:
+        """The loss terms and the metric collection on one batch of a held-out fold.
+
+        The computation of :meth:`validation_step`, logged under ``test_``. ``trainer.test``
+        runs it: at the end of training with ``train_single(run_test=True)``, and on a
+        finished run with ``tools/export_metrics.py``.
+        """
+        return self._shared_step(batch, batch_idx, "test_")
+
+    def on_test_epoch_end(self) -> None:
+        metrics = self.test_metrics.compute()
+        self.log_dict(metrics, sync_dist=True)
+        self.test_metrics.reset()
 
     def on_after_backward(self) -> None:
         # Losses with trainable state may need gradients before Lightning
