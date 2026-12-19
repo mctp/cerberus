@@ -1,0 +1,32 @@
+# Stage preprocess: scATAC fragments -> one Tn5 insertion track and one peak set per group ->
+# tracks on a common scale. Each step is an existing tool; a key is the tool's flag as in its
+# --help, and `args` holds the positional arguments.
+#
+# The normalization is fitted on the training folds of the same split the model trains on:
+# the fold flags refer to genome_config (with bed_partition, add
+# `fold-bed: ${genome_config.fold_args.path}`).
+#
+# Run this stage on its own first (--set run.stages=preprocess). Then copy `target_scale` from
+# normalization_metadata.json into data_config.target_scale and point data_config.targets at
+# the normalized tracks: training reads data_config as written, not what these steps produce.
+
+preprocess:
+  pseudobulk:
+    tool: scatac_pseudobulk
+    args: [/path/to/fragments.tsv.gz, /path/to/cells.h5ad, /path/to/pseudobulk]
+    genome: ${genome_config.name}
+    groupby: cell_type
+    counting-strategy: insertion      # Tn5 insertion sites; fragment = fragment coverage
+    normalization: CPM
+    blacklist: ${genome_config.exclude_intervals.blacklist}
+    call-peaks: true
+  normalize:
+    tool: scatac_normalize_pseudobulk
+    args: [/path/to/pseudobulk, /path/to/pseudobulk_normalized]
+    input-scale: cpm
+    fit-peaks: train
+    species: ${genome_config.species}
+    fold-type: ${genome_config.fold_type}
+    num-folds: ${genome_config.fold_args.k}
+    test-fold: ${genome_config.fold_args.test_fold}
+    val-fold: ${genome_config.fold_args.val_fold}

@@ -1,0 +1,38 @@
+# Protocol: the genome and folds, the regions, and the tracks to predict.
+# Fixed within a comparison. Replace the /path/to entries.
+#
+#   python tools/run_experiment.py examples/configs/protocol_atac_multitask.yaml \
+#       examples/configs/recipe_adam.yaml examples/configs/model_bpnet.yaml \
+#       examples/configs/run_gpu.yaml --set run.dir=runs/bpnet
+
+genome_config:
+  name: hg38
+  fasta_path: /path/to/hg38.fa        # hg38.fa.fai must sit next to it
+  species: human                      # human or mouse: chromosome names and sizes come from
+                                      # the index. Another genome: write the full block.
+  fold_type: chrom_partition          # or bed_partition with fold_args.path
+  fold_args: {k: 5, test_fold: 0, val_fold: 1}   # written out, so that steps can refer to
+                                                 # them. For another fold, change both.
+  exclude_intervals:
+    blacklist: /path/to/blacklist.bed
+
+data_config:
+  inputs: {}
+  targets:                            # one track per task. Tasks are ordered by name (sorted),
+    B_cell: /path/to/B_cell.bw        # whatever the order here: B_cell is task 0, Monocyte 1,
+    Monocyte: /path/to/Monocyte.bw    # T_cell 2. The model gets these names as its
+    T_cell: /path/to/T_cell.bw        # output_channels; they are not repeated in model_args.
+  input_len: 2114
+  output_len: 1000
+  output_bin_size: 1
+  encoding: ACGT
+  log_transform: false
+  use_sequence: true
+  target_scale: 1.0                   # tools/scatac_normalize_pseudobulk.py reports it
+
+sampler_config:
+  sampler_type: peak
+  padded_size: 2626                   # at least input_len + 2 * data_config.max_jitter
+  sampler_args:
+    intervals_path: /path/to/peaks.bed
+    background_ratio: 0.0

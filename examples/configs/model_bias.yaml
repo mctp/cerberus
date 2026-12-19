@@ -1,0 +1,33 @@
+# Model: the Tn5 bias model. It is a run of its own, trained before the model that uses it:
+# a single-task BPNet on background regions (sampler negative_peak) of one track.
+#
+#   python tools/run_experiment.py examples/configs/protocol_atac_multitask.yaml \
+#       examples/configs/recipe_adam.yaml examples/configs/model_bias.yaml \
+#       examples/configs/run_gpu.yaml --set run.dir=runs/bias \
+#       --set 'data_config.targets={bulk: /path/to/bulk.bw}'
+#
+# Then name runs/bias/fold_0/model.pt in the `pretrained` entry of model_chrombpnet.yaml.
+# The model_args below are the defaults of the bias branch of ChromBPNet and
+# MultitaskChromBPNet. Every key of that wrapper's bias_args must have the value used here:
+# the residual architecture changes no parameter name, so weights trained with another one
+# load without an error and compute something else.
+
+sampler_config:
+  sampler_type: negative_peak
+  sampler_args: {background_ratio: 1.0}
+
+model_config:
+  name: BiasBPNet
+  model_cls: cerberus.models.bpnet.BPNet
+  model_args:
+    filters: 128
+    n_dilated_layers: 4
+    conv_kernel_size: 21
+    dil_kernel_size: 3
+    profile_kernel_size: 75
+    residual_architecture: residual_post-activation_conv   # BPNet alone defaults to pre-activation
+  loss_cls: cerberus.models.bpnet.BPNetLoss
+  loss_args: {alpha: adaptive, beta: 1.0}
+  metrics_cls: cerberus.models.bpnet.BPNetMetricCollection
+  metrics_args: {}
+  count_pseudocount: 1.0                              # in scaled units (after target_scale)

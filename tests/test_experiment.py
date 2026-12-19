@@ -7,6 +7,8 @@ preprocessing to interpretation, as one configuration.
 - loading: files merge, ``--set`` replaces, references resolve, unknown keys and malformed
   steps are rejected, stages are selected;
 - steps: a step of the configuration becomes the command line of an existing tool;
+- labels: every key of the experiment configuration maps to a component;
+- the example fragments under ``examples/configs`` compose into a valid experiment;
 - end to end on a small synthetic genome on the CPU: the entry trains with the configured folds
   and seed, then evaluates and interprets the run with the existing tools, and runs one stage
   alone.
@@ -14,6 +16,7 @@ preprocessing to interpretation, as one configuration.
 
 from __future__ import annotations
 
+import importlib
 import os
 import random
 import subprocess
@@ -27,6 +30,7 @@ import pytest
 import torch
 import yaml
 
+from cerberus import components
 from cerberus.config import DataConfig, ModelConfig
 from cerberus.experiment import (
     STAGES,
@@ -41,6 +45,7 @@ from cerberus.experiment import (
 from cerberus.module import instantiate_metrics_and_loss, instantiate_model
 from tools import run_experiment as tool
 
+EXAMPLES = Path(__file__).resolve().parent.parent / "examples" / "configs"
 TASKS = ["a", "b", "c"]
 INPUT_LEN, OUTPUT_LEN = 256, 128
 _CHROMS = {"chr1": 6000, "chr2": 6000, "chr3": 6000}
@@ -633,6 +638,103 @@ def test_train_stage_passes_the_run_settings(
         tool.train_settings(RunConfig(train={"precision": "bf32"}))
 
 
+# ---------------------------------------------------------------- examples/configs
+
+MODELS = {
+    "bpnet": ["recipe_adam.yaml", "model_bpnet.yaml"],
+    "bpnet_softmax_kl": [
+        "recipe_adam.yaml",
+        "model_bpnet.yaml",
+        "objective_softmax_kl.yaml",
+    ],
+    "chrombpnet": ["recipe_adam.yaml", "model_chrombpnet.yaml"],
+    "pomeranian_bias_softmax_kl": [
+        "recipe_adam.yaml",
+        "model_pomeranian_bias.yaml",
+        "objective_softmax_kl.yaml",
+    ],
+    "alphagenome": ["alphagenome_finetune.yaml"],
+    "bias": ["recipe_adam.yaml", "model_bias.yaml"],
+}
+STAGE_FILES = [
+    "preprocess_scatac.yaml",
+    "evaluate_tracks.yaml",
+    "interpret_tfmodisco.yaml",
+    "run_gpu.yaml",
+]
+
+
+@pytest.mark.parametrize("name", sorted(MODELS))
+def test_example_models_build(tiny: dict[str, Any], name: str):
+    """Protocol + recipe + model (+ objective) files give a valid experiment whose model and
+    loss build at full size. Only the file paths are overridden."""
+    root = tiny["root"]
+    overrides = [
+        f"genome_config.fasta_path={root / 'genome.fa'}",
+        "genome_config.exclude_intervals={}",
+        "model_config.pretrained=[]",  # the bias checkpoint
+    ]
+    if name == "alphagenome":
+        pytest.importorskip("alphagenome_pytorch")
+        overrides += [
+            "model_config.model_args.weights=null",
+            "model_config.model_args.precision=fp32",
+        ]
+    else:
+        # "adaptive" is resolved from the training fold by train_single.
+        overrides.append("model_config.loss_args.alpha=1.0")
+    if name == "bias":  # a single-task run on one track, as its header says
+        overrides.append("data_config.targets={bulk: bulk.bw}")
+    files = [
+        EXAMPLES / "protocol_atac_multitask.yaml",
+        *(EXAMPLES / f for f in MODELS[name]),
+    ]
+
+    config = experiment_config(load_experiment(files, overrides))
+    model_config, data_config = config.model_config_, config.data_config
+    # The tasks are named once, by the targets of the protocol.
+    tasks = sorted(data_config.targets)
+    assert model_config.model_args["output_channels"] == tasks
+    model = instantiate_model(model_config, data_config)
+    _, loss_fn = instantiate_metrics_and_loss(model_config)
+    outputs = model(torch.randn(2, 4, data_config.input_len))
+    assert torch.isfinite(
+        loss_fn(outputs, torch.rand(2, len(tasks), data_config.output_len) * 5)
+    )
+
+
+def test_example_bias_model_is_the_bias_branch_of_the_wrapper(tiny: dict[str, Any]):
+    """The weights of the example bias run load into the example ChromBPNet model and
+    compute the same function there. A residual architecture that differs between the two
+    changes no parameter name, so only the outputs can show it."""
+    paths = [
+        f"genome_config.fasta_path={tiny['root'] / 'genome.fa'}",
+        "genome_config.exclude_intervals={}",
+        "model_config.loss_args.alpha=1.0",
+    ]
+
+    def build(model_file: str, *overrides: str) -> torch.nn.Module:
+        files = [EXAMPLES / "protocol_atac_multitask.yaml", EXAMPLES / model_file]
+        config = experiment_config(
+            load_experiment(
+                [*files, EXAMPLES / "recipe_adam.yaml"], [*paths, *overrides]
+            )
+        )
+        return instantiate_model(config.model_config_, config.data_config).eval()
+
+    bias = build("model_bias.yaml", "data_config.targets={bulk: bulk.bw}")
+    for model_file in ("model_chrombpnet.yaml", "model_pomeranian_bias.yaml"):
+        wrapper = build(model_file, "model_config.pretrained=[]")
+        branch = wrapper.bias_model
+        assert isinstance(branch, torch.nn.Module)
+        branch.load_state_dict(bias.state_dict(), strict=True)
+        sequence = torch.randn(2, 4, 2114)
+        with torch.no_grad():
+            expected, got = bias(sequence), branch(sequence)
+        assert torch.equal(expected.logits, got.logits)
+        assert torch.equal(expected.log_counts, got.log_counts)
+
+
 def test_tasks_are_named_once_by_the_targets(tiny: dict[str, Any]):
     """``output_channels`` is filled from the sorted target names, so replacing the whole
     ``model_args`` of a run (the way to swap its model) keeps the tasks."""
@@ -666,6 +768,125 @@ def test_tasks_are_named_once_by_the_targets(tiny: dict[str, Any]):
     # A list that names other tasks than the targets is still refused.
     with pytest.raises(ValueError, match="do not match data targets"):
         channels("[a, b]")
+
+
+def _check_with_the_tool(step: dict[str, Any]) -> None:
+    """Every flag of a step is a flag its tool defines; where the tool exposes its parser,
+    the whole command line is parsed with it."""
+    command = tool.step_command(step)
+    source = Path(command[1]).read_text()
+    for flag in set(step) - {"tool", "args"}:
+        assert f'"--{flag}"' in source, f"{step['tool']} has no flag --{flag}"
+    module = importlib.import_module(f"tools.{step['tool']}")
+    if hasattr(module, "_parse_args"):
+        module._parse_args(command[2:])
+    elif hasattr(module, "_build_arg_parser"):
+        module._build_arg_parser().parse_args(command[2:])
+
+
+def test_example_stages_compose_into_tool_commands():
+    """All fragments together are one experiment with four stages. Every key maps to a
+    component, and every step is a command its tool's own parser accepts."""
+    files = [
+        "protocol_atac_multitask.yaml",
+        *MODELS["pomeranian_bias_softmax_kl"],
+        *STAGE_FILES,
+    ]
+    assert {*files, *(f for model in MODELS.values() for f in model)} == {
+        path.name for path in EXAMPLES.glob("*.yaml")
+    }
+    experiment = load_experiment(
+        [EXAMPLES / f for f in files], ["seed=1", "run.dir=runs/pom_seed${seed}"]
+    )
+    assert components.unmapped(experiment) == []
+    resolved = resolve_references(experiment)
+    assert selected_stages(resolved) == list(STAGES)
+    assert RunConfig.model_validate(resolved["run"]).train["precision"] == "full"
+
+    # References: the run directory, the seed, the folds and the output of an earlier step.
+    interpret = resolved["interpret"]
+    assert interpret["attributions"]["output-dir"] == "runs/pom_seed1/interpret/B_cell"
+    assert interpret["attributions"]["seed"] == 1
+    assert interpret["motifs"]["ohe-path"] == "runs/pom_seed1/interpret/B_cell/ohe.npz"
+    assert step_arguments(resolved["preprocess"]["normalize"])[-10:] == [
+        "--species", "human", "--fold-type", "chrom_partition",
+        "--num-folds", "5", "--test-fold", "0", "--val-fold", "1",
+    ]  # fmt: skip
+    for stage in ("preprocess", "evaluate", "interpret"):
+        for step in resolved[stage].values():
+            _check_with_the_tool(step)
+
+    # Changing one flag of a step is a change of one component.
+    other = load_experiment(
+        [EXAMPLES / f for f in files],
+        [
+            "seed=1",
+            "run.dir=elsewhere",
+            "interpret.attributions.attribution-method=ism",
+        ],
+    )
+    assert (
+        components.label(components.diff(experiment, other))
+        == "single component: attribution"
+    )
+
+
+@pytest.mark.parametrize(
+    "override, expected",
+    [
+        ("run.dir=elsewhere", "identical"),
+        ("run.stages=interpret", "identical"),
+        ("run.train.num_workers=2", "identical"),
+        ("run.train.precision=bf16", "single component: recipe"),
+        ("run.train.accumulate_grad_batches=4", "single component: recipe"),
+        ("run.multi=true", "protocol differs; no component differs"),
+        (
+            "preprocess.normalize.fit-peaks=all",
+            "protocol differs; no component differs",
+        ),
+        (
+            "interpret.attributions.n-examples=10",
+            "protocol differs; no component differs",
+        ),
+        (
+            "interpret.attributions.attribution-method=ism",
+            "single component: attribution",
+        ),
+        ("interpret.attributions.ig-steps=20", "single component: attribution"),
+        ("interpret.attributions.dls-n-baselines=5", "single component: attribution"),
+        (
+            "interpret.attributions.no-off-simplex-gradient-correction=true",
+            "single component: attribution",
+        ),
+        ("interpret.attributions.target-channel=1", "single component: readout.basis"),
+        (
+            "interpret.attributions.window-start=100",
+            "single component: readout.quantity",
+        ),
+        (
+            "interpret.attributions.no-chrombpnet-accessibility-only=true",
+            "single component: readout.quantity",
+        ),
+        (
+            "interpret.attributions.target-mode=delta_log_counts",
+            "confounded: readout.quantity + readout.basis",
+        ),
+    ],
+)
+def test_one_changed_key_of_an_experiment_gets_its_label(override: str, expected: str):
+    files = [
+        EXAMPLES / f
+        for f in (
+            "protocol_atac_multitask.yaml",
+            *MODELS["bpnet"],
+            *STAGE_FILES,
+        )
+    ]
+    base = load_experiment(files)
+    assert (
+        components.label(components.diff(base, load_experiment(files, [override])))
+        == expected
+    )
 
 
 # ---------------------------------------------------------------- end to end on the CPU

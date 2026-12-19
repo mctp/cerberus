@@ -1,0 +1,8 @@
+# Objective overlay: add the across-task softmax KL term to a profile + count model.
+# Put it after a model_*.yaml file. Files merge key by key, so alpha and beta of that file
+# are kept. For the same reason one model_*.yaml cannot be laid over another: replace the
+# file in the command instead.
+
+model_config:
+  loss_cls: cerberus.models.bpnet.MultitaskBPNetSoftmaxKLLoss
+  loss_args: {classification_weight: 10.0, temperature: 1.0}

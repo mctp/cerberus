@@ -1,0 +1,11 @@
+# Stage evaluate: predicted tracks of the trained model, one BigWig per task, to set beside
+# the observed tracks. A step reads the model from the run directory.
+
+evaluate:
+  tracks_B_cell:
+    tool: export_bigwig
+    args: ["${run.dir}"]
+    output: ${run.dir}/evaluate/B_cell.predicted.bw
+    channel-index: 0                  # position among the sorted names of data_config.targets
+    region: chr1:1000000-2000000      # or regions-bed: a BED of regions more than one
+                                      # stride apart

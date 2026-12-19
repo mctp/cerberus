@@ -52,6 +52,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `preprocess`, `evaluate` and `interpret` are `protocol`, except the flags
   of an `interpret` step that choose the estimator (`attribution`) and the
   readout (`readout.quantity`, `readout.basis`).
+- **`examples/configs/`: one configuration file per component choice and
+  stage**, to be combined on the command line of `tools/run_experiment.py`:
+  the protocol, the recipe, models with and without a Tn5 bias branch, an
+  objective overlay, the AlphaGenome 1 fine-tune, the run settings and the
+  steps of the three other stages. The Tn5 bias model is a run of its own
+  (`model_bias.yaml`).
 - **`Quantity("log_counts")` reads scalar log-count models
   (`AlphaGenomeFinetune`); new `cerberus.output.LogCountOutput`.**
   `Quantity.predicted` took only a profile + count output, so

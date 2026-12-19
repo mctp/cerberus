@@ -1,0 +1,15 @@
+# Model: multi-task BPNet, one profile and one count head per task, no Tn5 bias branch.
+# Objective: per-task profile + count loss.
+
+model_config:
+  name: MultitaskBPNet
+  model_cls: cerberus.models.bpnet.MultitaskBPNet
+  model_args:
+    filters: 512
+    n_dilated_layers: 8
+  loss_cls: cerberus.models.bpnet.MultitaskBPNetLoss
+  loss_args: {alpha: adaptive, beta: 1.0}         # adaptive: count weight from the training fold
+  metrics_cls: cerberus.models.bpnet.BPNetMetricCollection
+  metrics_args: {}
+  count_pseudocount: 1.0                          # in scaled units (after target_scale).
+                                                  # Always write it: the default is 0.

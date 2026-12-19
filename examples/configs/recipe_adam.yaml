@@ -1,0 +1,21 @@
+# Recipe: optimizer, schedule, checkpoint selection and augmentation.
+# The settings tools/train_chrombpnet_multitask.py uses by default.
+
+train_config:
+  batch_size: 32
+  max_epochs: 50
+  patience: 10
+  optimizer: adam
+  learning_rate: 1.0e-3
+  weight_decay: 0.0
+  adam_eps: 1.0e-7
+  filter_bias_and_bn: true
+  scheduler_type: default
+  scheduler_args: {}
+  reload_dataloaders_every_n_epochs: 0
+  checkpoint_monitor: val_loss        # any logged key, e.g. val_pearson_log_counts
+  checkpoint_mode: min                # max for a correlation
+
+data_config:                          # augmentation keys live in data_config
+  max_jitter: 256
+  reverse_complement: true

@@ -1,0 +1,20 @@
+# Model: Pomeranian accessibility trunk (GroupNorm, gated) with the same frozen Tn5 bias
+# branch as model_chrombpnet.yaml. Only accessibility_cls and accessibility_args differ.
+
+model_config:
+  name: MultitaskChromBPNet_Pomeranian
+  model_cls: cerberus.models.chrombpnet.MultitaskChromBPNet
+  model_args:
+    accessibility_cls: cerberus.models.pomeranian.Pomeranian
+    accessibility_args: {norm: group, gate: true}
+    bias_args: {filters: 128, n_dilated_layers: 4}
+    bias_count_mode: profile_and_counts
+  pretrained:
+    - {weights_path: /path/to/bias_run/fold_0/model.pt, source: null, target: bias_model}
+  freeze:
+    - {pattern: bias_model, eval_mode: true}
+  loss_cls: cerberus.models.bpnet.MultitaskBPNetLoss
+  loss_args: {alpha: adaptive, beta: 1.0}
+  metrics_cls: cerberus.models.bpnet.BPNetMetricCollection
+  metrics_args: {}
+  count_pseudocount: 1.0
