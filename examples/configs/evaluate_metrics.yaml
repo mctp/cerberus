@@ -1,0 +1,21 @@
+# Stage evaluate: numbers of the trained model on its held-out test fold, one JSON file per
+# step. `seed: ${seed}` draws the background regions the training run drew.
+#
+# `metrics` scores the loss terms and the metric collection the run was trained with.
+# `contrasts` scores how well the model predicts the differences between tasks: predicted
+# against observed log counts on every row of every named basis (a task, a task against the
+# rest, a pair of tasks), and the correlation across tasks at each region. A lineage, PCA or
+# custom basis is named by the file it was saved to with ContrastBasis.save.
+
+evaluate:
+  metrics:
+    tool: export_metrics
+    run-dir: ${run.dir}
+    seed: ${seed}
+    output: ${run.dir}/evaluate/test_metrics.json
+  contrasts:
+    tool: export_contrast_metrics
+    run-dir: ${run.dir}
+    seed: ${seed}
+    basis: [absolute, one_vs_rest, pairwise]
+    output: ${run.dir}/evaluate/test_contrast_metrics.json

@@ -32,6 +32,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (the readout: `--quantity`, `--branch`, `--basis`, `--basis-row`).
   `docs/experiment_components.md` gains the section "The tool contract", and
   `tests/test_tool_contract.py` holds every tool to it.
+- **`tools/export_contrast_metrics.py`: held-out contrast metrics.** On the
+  held-out fold of each trained fold, predicted and observed log counts are
+  read on every named `ContrastBasis` (`--basis`, one or several: `absolute`,
+  `one_vs_rest`, `pairwise`, or the file of a saved lineage, PCA or custom
+  basis), and every row is scored in one run with the Pearson and the
+  Spearman correlation across regions, plus the correlation across tasks at
+  each region. Both sides are in the `log(count + pseudocount)` space of
+  `cerberus.quantity.log_count_contrasts`. One JSON file, a step of the
+  `evaluate` stage; `examples/configs/evaluate_metrics.yaml` is new.
+  `tools/_readout_cli.py` gains the two halves of a readout for such a tool
+  (`add_quantity_arguments`, `add_basis_arguments`), and
+  `tools/_heldout_cli.py` the loader of one fold's model (`fold_model`).
 - **Held-out metrics: `CerberusModule.test_step` and
   `tools/export_metrics.py`.** `CerberusModule` scores a test fold as it
   scores the validation fold (the loss, its terms and the metric collection,

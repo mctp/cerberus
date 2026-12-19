@@ -54,6 +54,7 @@ if str(_TOOLS_DIR) not in sys.path:
 
 from tools import export_metrics  # noqa: E402
 from tools import run_experiment as tool  # noqa: E402
+from tools._heldout_cli import fold_model, split_loader  # noqa: E402
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples" / "configs"
 TASKS = ["a", "b", "c"]
@@ -729,6 +730,7 @@ MODELS = {
 STAGE_FILES = [
     "preprocess_scatac.yaml",
     "evaluate_tracks.yaml",
+    "evaluate_metrics.yaml",
     "interpret_tfmodisco.yaml",
     "run_gpu.yaml",
 ]
@@ -1275,6 +1277,14 @@ def test_end_to_end_train_evaluate_interpret(
                     "device": "cpu",
                     "output": "${run.dir}/evaluate/test_metrics.json",
                 },
+                "contrasts": {
+                    "tool": "export_contrast_metrics",
+                    "run-dir": "${run.dir}",
+                    "seed": "${seed}",
+                    "device": "cpu",
+                    "basis": ["absolute", "one_vs_rest", "pairwise"],
+                    "output": "${run.dir}/evaluate/test_contrast_metrics.json",
+                },
             },
             "interpret": {
                 "attributions": {
@@ -1387,6 +1397,36 @@ def test_end_to_end_train_evaluate_interpret(
         export_metrics.main([str(out), "--fold", "2", "--device", "cpu"])
     with pytest.raises(FileNotFoundError, match="is not a run directory"):
         export_metrics.main([str(tmp_path), "--device", "cpu"])
+
+    # Contrast metrics of the same regions: every row of every named basis in one step.
+    contrasts = json.loads(
+        (out / "evaluate" / "test_contrast_metrics.json").read_text()
+    )["folds"]["0"]
+    assert contrasts["n_regions"] == scored["n_regions"]
+    assert contrasts["quantity"] == {"output": "log_counts", "branch": "total"}
+    assert contrasts["pseudocount"] == 1.0
+    assert {key: list(basis["rows"]) for key, basis in contrasts["bases"].items()} == {
+        "absolute": ["a", "b", "c"],
+        "one_vs_rest": ["a_vs_rest", "b_vs_rest", "c_vs_rest"],
+        "pairwise": ["a_minus_b", "a_minus_c", "b_minus_c"],
+    }
+    assert set(contrasts["across_tasks"]) == {"pearson", "spearman"}
+    # One row against the same value computed here, from the model and the regions.
+    trained, trained_config = fold_model(out, 0, "cpu")
+    with torch.no_grad():
+        pairs = [
+            (trained(batch["inputs"]).log_counts, batch["targets"].sum(dim=-1))
+            for batch in split_loader(trained_config, "test", seed=0)
+        ]
+    predicted = torch.cat([pair[0] for pair in pairs]).double()
+    observed = torch.log(torch.cat([pair[1] for pair in pairs]).double() + 1.0)
+    a_minus_b = np.corrcoef(
+        (predicted[:, 0] - predicted[:, 1]).numpy(),
+        (observed[:, 0] - observed[:, 1]).numpy(),
+    )[0, 1]
+    assert contrasts["bases"]["pairwise"]["rows"]["a_minus_b"][
+        "pearson"
+    ] == pytest.approx(a_minus_b, abs=1e-5)
 
     # The readout named by its parts gives the scores of the --target-mode that fixes the
     # same parts, and records them as the readout of cerberus.components.

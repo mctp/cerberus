@@ -4,7 +4,8 @@ A run directory holds one model per trained fold, and each was trained with one 
 one validation fold held out. The tools that score a run on held-out regions name them with
 the same flags, ``--fold``, ``--split``, ``--seed``, ``--batch-size``, ``--num-workers`` and
 ``--device`` (:func:`add_heldout_arguments`), and draw them with the same function
-(:func:`split_loader`), so two steps of a configuration score the same regions.
+(:func:`split_loader`), so two steps of a configuration score the same regions. They load
+the model of a fold with :func:`fold_model`.
 """
 
 from __future__ import annotations
@@ -13,11 +14,13 @@ import argparse
 import logging
 from pathlib import Path
 
+import torch
 import yaml
 from torch.utils.data import DataLoader
 
 from cerberus.config import CerberusConfig
 from cerberus.datamodule import CerberusDataModule
+from cerberus.model_ensemble import ModelEnsemble
 from cerberus.train import resolve_folds
 
 logger = logging.getLogger(__name__)
@@ -78,6 +81,19 @@ def trained_folds(run_dir: Path, fold: int | None = None) -> list[int]:
     if fold not in trained:
         raise ValueError(f"--fold {fold} is not a trained fold of {run_dir}: {trained}")
     return [fold]
+
+
+def fold_model(
+    run_dir: Path, fold: int, device: torch.device | str | None = None
+) -> tuple[torch.nn.Module, CerberusConfig]:
+    """The trained model of one fold, in evaluation mode, and the configuration of that fold.
+
+    The weights are ``fold_<fold>/model.pt``, the model every later stage reads, and the
+    configuration is the ``hparams.yaml`` of that fold, whose ``genome_config.fold_args``
+    names its test and its validation fold.
+    """
+    ensemble = ModelEnsemble(run_dir, device=device, fold=fold)
+    return ensemble[str(fold)].eval(), ensemble.cerberus_config
 
 
 def split_loader(

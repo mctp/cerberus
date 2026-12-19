@@ -83,7 +83,7 @@ flowchart TB
     subgraph EVAL["3 · EVALUATE: steps of the evaluate block"]
         direction LR
         E1["<b>Predicted tracks</b><br/>✓ one BigWig per task<br/>◐ profile models only"]:::partial
-        E2["<b>Held-out metrics</b><br/>✓ validation fold, every epoch<br/>✓ test fold: after training, or a step<br/>◐ per-peak table: single-task models<br/>◐ count-only models: not run"]:::partial
+        E2["<b>Held-out metrics</b><br/>✓ validation fold, every epoch<br/>✓ test fold: after training, or a step<br/>✓ contrast metrics: every row of a basis<br/>◐ per-peak table: single-task models<br/>◐ count-only models: not run"]:::partial
         E3["<b>Sequence edits</b><br/>✓ variant effects<br/>✓ motif insertion<br/>◐ edit panel: Python only"]:::partial
     end
 
@@ -178,6 +178,7 @@ interpret:
 python tools/run_experiment.py examples/configs/protocol_atac_multitask.yaml \
     examples/configs/recipe_adam.yaml examples/configs/model_pomeranian_bias.yaml \
     examples/configs/objective_softmax_kl.yaml examples/configs/evaluate_tracks.yaml \
+    examples/configs/evaluate_metrics.yaml \
     examples/configs/interpret_tfmodisco.yaml examples/configs/run_gpu.yaml \
     --set run.dir=runs/pomeranian_kl10
 
@@ -284,8 +285,8 @@ the same way. A shell script has no parser to ask, and the dry run names such a 
 | Shared flags | Meaning | Taken by | Defined in |
 |---|---|---|---|
 | `run-dir` | the run directory | every tool that reads a trained run. `export_bigwig`, `export_predictions`, `export_metrics`, `score_variants` and `plot_training_results` also take it as their first argument; in `export_tfmodisco_inputs`, `score_motif_insertions` and `run_tpcav`, `checkpoint-dir` is its earlier name | `_step_cli.add_run_dir_argument` |
-| `fold`, `split`, `seed`, `batch-size`, `num-workers`, `device` | the trained fold, which of its held-out folds is scored (`test` or `val`), the seed of the region sampler, and how the regions are loaded | `export_metrics` | `_heldout_cli.add_heldout_arguments`; the regions are drawn by `_heldout_cli.split_loader` |
-| `quantity`, `branch`, `window-start`, `window-end`, `basis`, `basis-row` | the readout: the value read per task, and the row of a contrast basis that combines the tasks | `export_tfmodisco_inputs` | `_readout_cli.add_readout_arguments`; the readout is built by `_readout_cli.named_readout` |
+| `fold`, `split`, `seed`, `batch-size`, `num-workers`, `device` | the trained fold, which of its held-out folds is scored (`test` or `val`), the seed of the region sampler, and how the regions are loaded | `export_metrics`, `export_contrast_metrics` | `_heldout_cli.add_heldout_arguments`; the regions are drawn by `_heldout_cli.split_loader`, the model of a fold is loaded by `_heldout_cli.fold_model` |
+| `quantity`, `branch`, `window-start`, `window-end`, `basis`, `basis-row` | the readout: the value read per task, and the row of a contrast basis that combines the tasks. A tool that scores every row takes `basis` as one basis or several, and no `basis-row` | `export_tfmodisco_inputs` (one row); `export_contrast_metrics` (every row) | `_readout_cli.add_quantity_arguments` and `add_basis_arguments`, together `add_readout_arguments`; the readout is built by `_readout_cli.named_readout` |
 | `use-folds` | fold roles for a prediction with the ensemble (`test`, `val`, `train`, joined by `+`). Not the same as `fold`, which names one trained model | `export_bigwig`, `export_predictions`, `score_variants` | each tool |
 
 ## Output contracts
@@ -353,7 +354,7 @@ only" is a library function without a tool, so it cannot be a step yet.
 | Part | Options | Selected by |
 |---|---|---|
 | Predicted tracks | ✓ one BigWig per task, genome-wide or on one region, from one fold or the ensemble<br>◐ a BED of regions: the step fails when two regions overlap or lie within about one stride of each other<br>◐ models with a profile only: the step fails for a count-only model | step `export_bigwig`: `run-dir`, `channel-index`, `region`, `regions-bed`, `use-folds`, `stride` |
-| Held-out prediction metrics | ✓ the metric collection, on the validation fold every epoch<br>✓ the loss terms and the metric collection on the test fold, for a model that trains from configuration (`CerberusModule.test_step`): at the end of training, on the selected checkpoint, and as a step on a finished run, on `model.pt` of each fold<br>◐ with several devices the test pass at the end of training runs on every rank, and Lightning may repeat regions to fill the last batch; the step scores each region once, on one device<br>◐ in the step, a loss with trainable weights (`UncertaintyWeightedLoss`) is scored with its initial weights; the metric collection does not depend on them<br>◐ count-only models (`AlphaGenomeFinetune`, `DeepPBMC`): the step was not run on them<br>◐ observed and predicted log counts per test peak: single-task models only<br>○ per-region correlation across tasks, strata of regions | `model_config.metrics_cls`; `run.train.run_test: true`; step `export_metrics`: `run-dir`, `split` (`test` or `val`), `fold`, `seed` (as a reference to the seed of the run), `output`; step `export_predictions` |
+| Held-out prediction metrics | ✓ the metric collection, on the validation fold every epoch<br>✓ the loss terms and the metric collection on the test fold, for a model that trains from configuration (`CerberusModule.test_step`): at the end of training, on the selected checkpoint, and as a step on a finished run, on `model.pt` of each fold<br>◐ with several devices the test pass at the end of training runs on every rank, and Lightning may repeat regions to fill the last batch; the step scores each region once, on one device<br>◐ in the step, a loss with trainable weights (`UncertaintyWeightedLoss`) is scored with its initial weights; the metric collection does not depend on them<br>◐ count-only models (`AlphaGenomeFinetune`, `DeepPBMC`): the step was not run on them<br>◐ observed and predicted log counts per test peak: single-task models only<br>✓ contrast metrics as a step: predicted against observed log counts on every row of every named `ContrastBasis` (a task, a task against the rest, a pair, the rows of a saved lineage or PCA basis), as Pearson and Spearman correlation across regions; and per region the correlation across tasks<br>◐ contrast metrics read log counts only: counts in a window of the profile have no observed value in the log-count contract yet<br>○ strata of regions | `model_config.metrics_cls`; `run.train.run_test: true`; step `export_metrics`: `run-dir`, `split` (`test` or `val`), `fold`, `seed` (as a reference to the seed of the run), `output`; step `export_contrast_metrics`: the same flags, and `basis` (one or several), `branch`, `pseudocount`; step `export_predictions` |
 | Variant effects | ✓ reference and alternate allele scores from a VCF or a table | step `score_variants`: `run-dir`, `vcf` or `variants`, `use-folds` |
 | Motif insertion | ✓ response to motifs inserted into the original or a dinucleotide-shuffled sequence | step `score_motif_insertions`: `run-dir`, `intervals-path`, `meme-path`, `background-mode` |
 | Edit panel | ◐ Python only (`cerberus.evaluate_locus`): occlusion selectivity, window choice, SNV fidelity, retrieval ratio, block bootstrap and paired differences<br>○ a tool that runs it on a run directory | |

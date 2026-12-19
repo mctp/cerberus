@@ -270,6 +270,55 @@ evaluate:
   (`UncertaintyWeightedLoss`) is not restored from the run, so its terms are those of its
   initial weights; the metric collection does not depend on them.
 
+### Held-out Contrast Metrics (`tools/export_contrast_metrics.py`)
+Scores how well a multi-task run predicts the differences between its tasks. On a held-out
+fold, predicted and observed log counts are read on contrast bases
+([`ContrastBasis`](experiment_components.md)), and every row of every basis is scored in one
+run.
+
+```bash
+python tools/export_contrast_metrics.py --run-dir runs/pomeranian_kl10 \
+    --seed 42 --basis absolute one_vs_rest pairwise
+```
+
+As a step of the `evaluate` stage:
+
+```yaml
+evaluate:
+  contrasts:
+    tool: export_contrast_metrics
+    run-dir: ${run.dir}
+    seed: ${seed}
+    basis: [absolute, one_vs_rest, pairwise]
+    output: ${run.dir}/evaluate/test_contrast_metrics.json
+```
+
+- **What is computed.** For each row of a basis, the Pearson and the Spearman correlation
+  across regions between the predicted and the observed value of that row: a task
+  (`absolute`), a task against the mean of the others (`one_vs_rest`), the log fold change
+  between two tasks (`pairwise`, one row per pair), or the rows of a lineage, PCA or custom
+  basis saved with `ContrastBasis.save` and named by its file. And `across_tasks`: per
+  region, the correlation of predicted and observed log counts across the tasks, as the mean
+  and the median over the regions where both vary (three tasks or more).
+- **Log counts.** Both sides are `log(count + pseudocount)`, the log-count contract of
+  `cerberus.quantity` that the contrast loss terms and the training metrics use
+  (`log_count_contrasts`). The pseudocount is `model_config.count_pseudocount` of the run.
+  A run whose loss uses none (Poisson, negative binomial) needs `--pseudocount`.
+- **Which model and regions.** As `export_metrics.py`: `fold_k/model.pt` of each trained
+  fold on its test fold, or its validation fold with `--split val`; `--seed` seeds the
+  region sampler.
+- **Branch.** `--branch total` (default) is the model's output. `--branch accessibility`
+  reads the accessibility branch of a bias-factorized model alone, as it is, against the
+  same observed log counts.
+- **Output.** `{"run_dir", "split", "seed", "folds": {"<k>": {"test_fold", "val_fold",
+  "n_regions", "quantity", "pseudocount", "bases": {"<basis>": {"kind", "rows": {"<row>":
+  {"pearson", "spearman"}}, "mean": {...}}}, "across_tasks": {"pearson": {"mean", "median",
+  "n_regions"}, "spearman": {...}}}}}`. A row that is constant on either side has no
+  correlation: it is written as `null` and left out of the mean. The default path is
+  `<run>/<split>_contrast_metrics.json`.
+- **Limit.** Log counts only. Counts in a window of the profile are not scored: the
+  log-count contract does not define their pseudocount yet.
+
 ### Score Variants (`tools/score_variants.py`)
 Scores the predicted effect of genomic variants (from VCF or TSV) by comparing model predictions on reference vs alternative sequences. See [Variant Effect Prediction](variants.md) for full documentation.
 
