@@ -52,6 +52,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   command line names. `absolute`, `one_vs_rest` and `pairwise` (both orders of
   every pair) are built from the task names; any other value is the path of a
   saved basis, which must be over the same tasks in the same order.
+- **`cerberus.utils.resolve_model_class` and `accepts_keyword`**: how a model
+  that builds another model from configuration resolves its class and its
+  optional arguments. Moved from `cerberus.models.chrombpnet`, where they
+  were private.
 - **`cerberus.experiment`: one experiment, from preprocessing to
   interpretation, as one configuration.** The configuration is a superset of
   `hparams.yaml`: the five blocks and `seed` say what is trained;

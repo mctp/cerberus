@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import inspect
 import logging
 import os
 import re
@@ -28,6 +29,35 @@ def import_class(name: str) -> Any:
         return getattr(module, class_name)
     except (ValueError, ImportError, AttributeError) as e:
         raise ImportError(f"Could not import class '{name}': {e}") from e
+
+
+def resolve_model_class(
+    cls: str | type[torch.nn.Module], argument: str
+) -> type[torch.nn.Module]:
+    """The model class that an argument names: the class itself, or its dotted path.
+
+    For a model that builds another model from configuration (the accessibility branch of
+    :class:`cerberus.models.chrombpnet.ChromBPNet`).
+
+    Args:
+        cls: A class, or its dotted path (``"cerberus.models.pomeranian.Pomeranian"``).
+        argument: Name of the argument that holds ``cls``, for the error message.
+
+    Raises:
+        TypeError: If ``cls`` does not name an ``nn.Module`` class.
+    """
+    resolved = import_class(cls) if isinstance(cls, str) else cls
+    if not (isinstance(resolved, type) and issubclass(resolved, torch.nn.Module)):
+        raise TypeError(f"{argument} must name an nn.Module class, got {cls!r}")
+    return resolved
+
+
+def accepts_keyword(cls: type, name: str) -> bool:
+    """Whether ``cls(...)`` accepts the keyword argument ``name``."""
+    parameters = inspect.signature(cls).parameters
+    return name in parameters or any(
+        p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters.values()
+    )
 
 
 def _local_rank_cuda_device() -> torch.device | None:

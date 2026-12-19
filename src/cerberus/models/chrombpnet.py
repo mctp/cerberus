@@ -8,7 +8,6 @@ Matches the forward semantics of the reference chrombpnet-pytorch
 implementation.
 """
 
-import inspect
 import logging
 from collections.abc import Iterable
 from typing import Any, cast
@@ -21,7 +20,7 @@ from cerberus.layers import DilatedResidualBlock
 from cerberus.models.bpnet import BPNet
 from cerberus.output import ProfileCountOutput
 from cerberus.quantity import observed_log_counts
-from cerberus.utils import import_class
+from cerberus.utils import accepts_keyword, resolve_model_class
 
 logger = logging.getLogger(__name__)
 
@@ -59,22 +58,6 @@ _BIAS_DEFAULTS: dict[str, Any] = {
 
 
 _DEFAULT_ACCESSIBILITY_CLS = "cerberus.models.bpnet.BPNet"
-
-
-def _resolve_model_class(cls: str | type[nn.Module]) -> type[nn.Module]:
-    """Return ``cls`` itself or the class named by its dotted path."""
-    resolved = import_class(cls) if isinstance(cls, str) else cls
-    if not (isinstance(resolved, type) and issubclass(resolved, nn.Module)):
-        raise TypeError(f"accessibility_cls must name an nn.Module class, got {cls!r}")
-    return resolved
-
-
-def _accepts_keyword(cls: type, name: str) -> bool:
-    """Whether ``cls(...)`` accepts the keyword argument ``name``."""
-    parameters = inspect.signature(cls).parameters
-    return name in parameters or any(
-        p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters.values()
-    )
 
 
 def _resolve_branch_shapes(
@@ -263,7 +246,7 @@ class ChromBPNet(nn.Module):
         if output_channels is None:
             output_channels = ["signal"]
 
-        accessibility_class = _resolve_model_class(accessibility_cls)
+        accessibility_class = resolve_model_class(accessibility_cls, "accessibility_cls")
         accessibility_is_bpnet = issubclass(accessibility_class, BPNet)
         if accessibility_l2 > 0 and not accessibility_is_bpnet:
             raise ValueError(
@@ -503,7 +486,10 @@ class MultitaskChromBPNet(ChromBPNet):
                 "and uses False so each task has its own count head.",
                 caller_acc_count_mode,
             )
-        if _accepts_keyword(_resolve_model_class(accessibility_cls), "predict_total_count"):
+        if accepts_keyword(
+            resolve_model_class(accessibility_cls, "accessibility_cls"),
+            "predict_total_count",
+        ):
             acc_kw["predict_total_count"] = False
 
         # A one-channel bias model has identical state-dict shapes with either
