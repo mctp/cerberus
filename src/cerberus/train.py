@@ -332,14 +332,65 @@ def _train(
     return trainer
 
 
+def resolve_folds(
+    genome_config: GenomeConfig,
+    test_fold: int | None = None,
+    val_fold: int | None = None,
+) -> tuple[int, int]:
+    """The test and validation fold of a single-fold run.
+
+    Each index is the argument if given, else the value in ``genome_config.fold_args``.
+    Without either, the test fold is 0 and the validation fold is the fold after the test
+    fold, as in :func:`train_multi`. Another validation fold is allowed, with a warning:
+    equal folds validate on the test set, and :class:`~cerberus.model_ensemble.ModelEnsemble`
+    assigns the roles of ``use_folds`` by the rule above.
+
+    Raises:
+        ValueError: If ``genome_config.fold_args`` has no integer ``k``, or an index is not
+            one of the ``k`` folds.
+    """
+    fold_args = genome_config.fold_args
+    k = fold_args.get("k")
+    if type(k) is not int or k < 1:
+        raise ValueError(
+            f"genome_config.fold_args needs k, the number of folds; got {k!r}"
+        )
+
+    def index(name: str, given: int | None, default: int) -> int:
+        fold = fold_args.get(name) if given is None else given
+        fold = default if fold is None else fold
+        if type(fold) is not int or fold not in range(k):
+            raise ValueError(
+                f"{name}={fold!r} is not one of the {k} folds (0 to {k - 1})"
+            )
+        return fold
+
+    test_fold = index("test_fold", test_fold, 0)
+    val_fold = index("val_fold", val_fold, (test_fold + 1) % k)
+    if test_fold == val_fold and k > 1:
+        logger.warning(
+            "test_fold and val_fold are both %d: the validation set is the test set",
+            test_fold,
+        )
+    elif val_fold != (test_fold + 1) % k:
+        logger.warning(
+            "val_fold %d is not the fold after test_fold %d. A ModelEnsemble assigns fold "
+            "roles (use_folds) by that rule, so read by role this run would count "
+            "training intervals as held out",
+            val_fold,
+            test_fold,
+        )
+    return test_fold, val_fold
+
+
 def train_single(
     genome_config: GenomeConfig,
     data_config: DataConfig,
     sampler_config: SamplerConfig,
     model_config: ModelConfig,
     train_config: TrainConfig,
-    test_fold: int = 0,
-    val_fold: int = 1,
+    test_fold: int | None = None,
+    val_fold: int | None = None,
     compile: bool = False,
     num_workers: int = 0,
     in_memory: bool = False,
@@ -364,8 +415,11 @@ def train_single(
         sampler_config: Sampler configuration.
         model_config: Model architecture configuration.
         train_config: Training hyperparameters.
-        test_fold: Fold index to use for testing (default: 0).
-        val_fold: Fold index to use for validation (default: 1).
+        test_fold: Fold index to use for testing. Default: ``test_fold`` in
+            ``genome_config.fold_args``, or 0 when that is not set.
+        val_fold: Fold index to use for validation. Default: ``val_fold`` in
+            ``genome_config.fold_args``, or the fold after the test fold when that is not
+            set (see :func:`resolve_folds`).
         compile: Whether to compile the model (default: False).
         num_workers: Number of DataLoader workers (default: 0).
         in_memory: Whether to load data into memory (default: False).
@@ -382,6 +436,9 @@ def train_single(
     Returns:
         The fitted PyTorch Lightning Trainer object.
     """
+    # Before anything is written, so a wrong index leaves no fold directory behind.
+    test_fold, val_fold = resolve_folds(genome_config, test_fold, val_fold)
+
     # 0. Update Metadata and Prepare Directory
     # Global-rank-0 only. rank_zero_only.rank is populated by Lightning from
     # (RANK, LOCAL_RANK, SLURM_PROCID, JSM_NAMESPACE_RANK) in that order, so it

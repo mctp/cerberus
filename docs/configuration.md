@@ -125,7 +125,9 @@ class GenomeConfig(BaseModel):
     # For "chrom_partition": {"k": 5, "test_fold": 0, "val_fold": 1}
     # For "bed_partition":    {"k": 8, "path": "folds.bed", "test_fold": 3, "val_fold": 4}
     # test_fold and val_fold can be omitted if passed directly to
-    # CerberusDataModule or train_single.
+    # CerberusDataModule or train_single. Without either, train_single holds out
+    # fold 0 for testing and the fold after the test fold for validation
+    # (cerberus.train.resolve_folds).
     fold_args: dict[str, Any]
 
     # List of chromosome names to include (e.g., ["chr1", ..., "chrX"])

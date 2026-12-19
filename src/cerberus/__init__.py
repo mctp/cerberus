@@ -91,6 +91,7 @@ from .signal import register_extractor
 from .train import (
     compute_counts_loss_weight,
     resolve_adaptive_loss_args,
+    resolve_folds,
     train_multi,
     train_single,
 )
@@ -203,6 +204,7 @@ __all__ = [
     "resolve_adaptive_loss_args",
     "train_single",
     "train_multi",
+    "resolve_folds",
     # Optimization
     "CompositeOptimizer",
     "build_optimizer",

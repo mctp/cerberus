@@ -140,6 +140,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   be read without the Tn5 bias branch.
 
 ### Changed
+- **`train_single` reads the held-out folds from `genome_config.fold_args`**
+  (`cerberus.train.resolve_folds`). `test_fold` and `val_fold` now default to
+  `None`: an argument wins, then `genome_config.fold_args`; without either the
+  test fold is 0 and the validation fold is the one after the test fold, the
+  rule of `train_multi`. A call that passed no folds used to train on folds 0
+  and 1 whatever the configuration said, so a configuration with other folds
+  was silently ignored. Calls that pass both folds, and configurations
+  without them, are unchanged. An index that is not one of the `k` folds (out
+  of range, or not an integer) raises before the fold directory and
+  `ensemble_metadata.yaml` are written. Equal test and validation folds log a
+  warning, and so does a validation fold that is not the fold after the test
+  fold: `ModelEnsemble` assigns the fold roles of `use_folds` by that rule.
 - **`tools/scatac_normalize_pseudobulk.py` fits the anchor weights on training
   peaks only (`--fit-peaks train`, the new default).** The tool takes the fold
   arguments of the `train_*` tools (`--fold-type`, `--num-folds`, `--fold-bed`,

@@ -2,6 +2,7 @@ import tempfile
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
 import pytorch_lightning as pl
 import torch
 from pytorch_lightning.callbacks import (
@@ -17,7 +18,7 @@ from cerberus.config import (
     SamplerConfig,
     TrainConfig,
 )
-from cerberus.train import _save_model_pt, train_single
+from cerberus.train import _save_model_pt, resolve_folds, train_single
 from cerberus.train import _train as train
 
 
@@ -392,6 +393,76 @@ def test_train_single_run_test_false():
         mock_trainer.test.assert_not_called()
 
 
+def test_train_single_folds_default_to_genome_config():
+    """Without fold arguments the folds of ``genome_config.fold_args`` are trained; without
+    those, fold 0 is held out for testing and the fold after the test fold for validation.
+    An argument wins. A fold outside the partition leaves nothing behind."""
+
+    def folds_used(fold_args: dict, test_fold: int | None = None) -> tuple[int, int]:
+        genome_config = _make_genome_config(k=5)
+        genome_config.fold_args = fold_args
+        with (
+            patch("cerberus.train._train", return_value=MagicMock(spec=pl.Trainer)),
+            patch("cerberus.train.CerberusDataModule") as datamodule,
+            patch("cerberus.train.update_ensemble_metadata"),
+            tempfile.TemporaryDirectory() as tmp_dir,
+        ):
+            train_single(
+                genome_config=genome_config,
+                data_config=_make_data_config(),
+                sampler_config=MagicMock(spec=SamplerConfig),
+                model_config=_make_model_config(),
+                train_config=_make_train_config(),
+                root_dir=tmp_dir,
+                test_fold=test_fold,
+            )
+            assert (
+                Path(tmp_dir) / f"fold_{datamodule.call_args.kwargs['test_fold']}"
+            ).is_dir()
+        return datamodule.call_args.kwargs["test_fold"], datamodule.call_args.kwargs[
+            "val_fold"
+        ]
+
+    assert folds_used({"k": 5, "test_fold": 4, "val_fold": 3}) == (4, 3)
+    assert folds_used({"k": 5}) == (0, 1)
+    assert folds_used({"k": 5, "test_fold": None, "val_fold": None}) == (0, 1)
+    assert folds_used({"k": 5, "test_fold": 4, "val_fold": 3}, test_fold=2) == (2, 3)
+    # The validation fold follows the test fold, so the two never coincide by default.
+    assert folds_used({"k": 5, "test_fold": 1}) == (1, 2)
+    assert folds_used({"k": 5}, test_fold=4) == (4, 0)
+
+    genome_config = _make_genome_config(k=5)
+    assert resolve_folds(genome_config, val_fold=3) == (0, 3)
+    # fold_args is a free-form mapping: a missing k or an index that is not an integer
+    # is a configuration error, not a fold that matches nothing.
+    for fold_args, message in (
+        ({"test_fold": 1}, "needs k"),
+        ({"k": "5"}, "needs k"),
+        ({"k": 5, "test_fold": 1.5}, "test_fold=1.5 is not one of the 5 folds"),
+        ({"k": 5, "test_fold": True}, "test_fold=True is not one of the 5 folds"),
+        ({"k": 5, "val_fold": "two"}, "val_fold='two' is not one of the 5 folds"),
+    ):
+        genome_config.fold_args = fold_args
+        with pytest.raises(ValueError, match=message):
+            resolve_folds(genome_config)
+    genome_config.fold_args = {"k": 5}
+    with (
+        patch("cerberus.train.update_ensemble_metadata") as metadata,
+        tempfile.TemporaryDirectory() as tmp_dir,
+        pytest.raises(ValueError, match="test_fold=5 is not one of the 5 folds"),
+    ):
+        train_single(
+            genome_config=genome_config,
+            data_config=_make_data_config(),
+            sampler_config=MagicMock(spec=SamplerConfig),
+            model_config=_make_model_config(),
+            train_config=_make_train_config(),
+            root_dir=Path(tmp_dir) / "run",
+            test_fold=5,
+        )
+    metadata.assert_not_called()
+
+
 def test_train_single_run_test_true():
     """run_test=True calls trainer.test(datamodule=..., ckpt_path='best') when a best checkpoint exists."""
     with (
@@ -509,3 +580,18 @@ def test_train_single_multi_node_only_global_rank_zero_writes():
     assert _run_train_single_with_rank(rank=0).call_count == 1
     # Node 1, LOCAL_RANK=0 → global rank 4 (4 GPUs/node) → must skip.
     assert _run_train_single_with_rank(rank=4).call_count == 0
+
+
+def test_resolve_folds_warns_about_a_validation_fold_off_the_rotation():
+    """A ModelEnsemble assigns fold roles by "validation is the fold after the test fold"."""
+    genome_config = _make_genome_config(k=5)
+    # The logger is patched: other tests may have stopped the cerberus logger propagating.
+    with patch("cerberus.train.logger") as log:
+        assert resolve_folds(genome_config, 4) == (4, 0)  # the rotation wraps around
+        log.warning.assert_not_called()
+        assert resolve_folds(genome_config, 1, 3) == (1, 3)
+        message, *values = log.warning.call_args.args
+        assert "is not the fold after" in message and values == [3, 1]
+        log.warning.reset_mock()
+        assert resolve_folds(genome_config, 2, 2) == (2, 2)
+        assert "are both" in log.warning.call_args.args[0]

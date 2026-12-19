@@ -143,6 +143,7 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 
 - **`compute_counts_loss_weight()`** — Compute the count loss weight (alpha) from training data statistics.
 - **`resolve_adaptive_loss_args()`** — Resolve "adaptive" sentinel values in loss_args to data-derived floats.
+- **`resolve_folds()`** — The test and validation fold of a single-fold run.
 - **`train_single()`** — Train a single model for a specific fold from configurations.
 - **`train_multi()`** — Train multiple models using k-fold cross-validation.
 
