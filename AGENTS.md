@@ -9,6 +9,14 @@
 - Do not add speculative compatibility shims, fallback paths, or abstractions for hypothetical future requirements.
 - Catch an exception only when the code can recover meaningfully or add useful context before re-raising it.
 
+## Architecture Plan (Read Before Any Refactor)
+
+`docs/experiment_components.md` is the architecture plan of cerberus, and every refactor and new feature follows it strictly. Read it before writing code. It gives the stages of an experiment (preprocess, train, evaluate, interpret), the parts at each stage, the options each part can be swapped for, which of them exist, and the rules for changes. In short:
+
+- **One configuration, one entry.** An experiment is one configuration, run by `tools/run_experiment.py` (`cerberus.experiment`). A new option is a class or a configuration value in training, or a stand-alone tool used as a step in the other stages. Do not add a `tools/train_*.py`, a script that chains tools, a stage, a configuration block or an entry point, and do not name a tool, model or flag in the entry.
+- **Place the change first.** Find the stage and the part the change belongs to in the plan, and check its tables for an existing mechanism (`ContrastBasis`, `Quantity`, the interpret backends). If the change fits none, or the plan itself would have to change, stop and ask the user.
+- **Keep the plan true in the same change.** Update its status marks, the swap matrix in `tests/test_experiment.py` and the files in `examples/configs/`; map every new configuration key in `cerberus.components.RULES`.
+
 ## Post-Task Requirements
 
 After completing each task, always:
@@ -83,3 +91,4 @@ Before committing, verify all of these—do not batch them for later:
 4. [ ] `python tools/generate_llms_txt.py` regenerated
 5. [ ] `pytest -v tests/` passes
 6. [ ] `npx pyright tests/ src/` has 0 errors
+7. [ ] The change follows `docs/experiment_components.md`, and the plan's status and the swap matrix are updated

@@ -64,6 +64,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   decide which parts combine, one table of swappable parts for the protocol,
   for training and for evaluation and interpretation with the keys that
   select each option, what is not built yet, and the rules for changes.
+  `CLAUDE.md` and `AGENTS.md` require refactors to follow it.
   `tests/test_experiment.py` builds four accessibility trunks x three bias
   modes x four objectives from configuration (a forward and a backward pass
   each) and runs train, evaluate and interpret end to end on a synthetic
