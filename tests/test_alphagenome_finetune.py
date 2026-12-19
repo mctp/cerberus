@@ -14,11 +14,18 @@ pytest.importorskip("alphagenome_pytorch")
 
 import alphagenome_pytorch as port  # noqa: E402  # pyright: ignore[reportMissingImports]
 
+from cerberus import Quantity  # noqa: E402
 from cerberus.config import DataConfig, ModelConfig  # noqa: E402
+from cerberus.contrast import ContrastBasis  # noqa: E402
+from cerberus.interpret import (  # noqa: E402
+    AttributionTarget,
+    ContrastReadout,
+    LogCountsReadout,
+)
 from cerberus.models import AlphaGenomeFinetune  # noqa: E402
 from cerberus.models.alphagenome import EMBEDDING_DIM, dtype_policy  # noqa: E402
 from cerberus.module import instantiate_model  # noqa: E402
-from cerberus.output import PeakRegressionOutput  # noqa: E402
+from cerberus.output import LogCountOutput, PeakRegressionOutput  # noqa: E402
 
 TASKS = ["a", "b", "c"]
 
@@ -181,6 +188,42 @@ def test_built_by_instantiate_model() -> None:
     assert model.output_channels == TASKS and model.precision == "fp32"
     with torch.no_grad():
         assert model(_onehot(1, seed=6)).predictions.shape == (1, len(TASKS))
+
+
+def test_quantity_and_readouts_read_the_log_count_head(model: AlphaGenomeFinetune) -> None:
+    """The fine-tuned head is read through the same ``Quantity`` as a profile + count model."""
+    x = _onehot(2, seed=7)
+    with torch.no_grad():
+        assert isinstance(model(x), LogCountOutput)
+        predictions = model(x).predictions
+        torch.testing.assert_close(
+            Quantity("log_counts").predicted(model(x)), predictions, rtol=0, atol=0
+        )
+        torch.testing.assert_close(
+            Quantity("log_counts").readout(model)(x), predictions, rtol=0, atol=0
+        )
+        torch.testing.assert_close(LogCountsReadout(model)(x), predictions, rtol=0, atol=0)
+        basis = ContrastBasis.one_vs_rest(len(TASKS))
+        one_vs_rest = ContrastReadout(LogCountsReadout(model), basis)(x)
+        torch.testing.assert_close(one_vs_rest, basis.project(predictions), rtol=0, atol=0)
+        torch.testing.assert_close(
+            AttributionTarget(model, "one_vs_rest_log_counts", 1)(x),
+            one_vs_rest[:, 1],
+            rtol=0,
+            atol=0,
+        )
+        with pytest.raises(ValueError, match="reads profile logits and LogCountOutput"):
+            Quantity("profile_shape").readout(model)(x)
+        with pytest.raises(ValueError, match="reads profile logits"):
+            AttributionTarget(model, "profile_window_sum", 1)(x)
+
+
+def test_input_gradient_of_a_log_count_contrast(model: AlphaGenomeFinetune) -> None:
+    """What an attribution method differentiates: one contrast of the log counts."""
+    x = _onehot(1, seed=8).requires_grad_(True)
+    AttributionTarget(model, "delta_log_counts", (0, 2))(x).sum().backward()
+    assert x.grad is not None and x.grad.shape == x.shape
+    assert torch.count_nonzero(x.grad) > 0
 
 
 def test_input_shape_is_checked(model: AlphaGenomeFinetune) -> None:

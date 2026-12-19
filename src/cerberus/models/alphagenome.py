@@ -40,7 +40,7 @@ from typing import Any
 import torch
 from torch import nn
 
-from cerberus.output import PeakRegressionOutput
+from cerberus.output import LogCountOutput
 
 logger = logging.getLogger(__name__)
 
@@ -104,8 +104,9 @@ class AlphaGenomeFinetune(nn.Module):
             backward pass to save memory.
 
     Input: one-hot DNA ``(B, 4, input_len)`` in A, C, G, T order.
-    Output: :class:`~cerberus.output.PeakRegressionOutput` with
-    ``predictions`` ``(B, len(output_channels))`` in float32.
+    Output: :class:`~cerberus.output.LogCountOutput` (a
+    :class:`~cerberus.output.PeakRegressionOutput` whose values are log counts)
+    with ``predictions`` ``(B, len(output_channels))`` in float32.
     """
 
     offset: torch.Tensor
@@ -200,6 +201,6 @@ class AlphaGenomeFinetune(nn.Module):
             embeddings = self.embedder_128bp(trunk.transpose(1, 2), organism, channels_last=False)
         return self.policy.cast_to_output(embeddings).transpose(1, 2)
 
-    def forward(self, x: torch.Tensor) -> PeakRegressionOutput:
+    def forward(self, x: torch.Tensor) -> LogCountOutput:
         embeddings = self.embed(x).float().reshape(x.shape[0], -1)
-        return PeakRegressionOutput(predictions=self.head(embeddings) + self.offset)
+        return LogCountOutput(predictions=self.head(embeddings) + self.offset)

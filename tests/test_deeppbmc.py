@@ -2,14 +2,20 @@
 
 from typing import Any, cast
 
+import pytest
 import torch
 import torch.nn.functional as F
 from torchmetrics import MeanAbsoluteError, MeanSquaredError
 from torchmetrics.regression import CosineSimilarity
 
+from cerberus.interpret import AttributionTarget, LogCountsReadout
 from cerberus.loss import CosineMSELogLoss
 from cerberus.models import DeepPBMC, DeepPBMCMetricCollection
-from cerberus.output import PeakRegressionOutput, reduce_peak_regression_tensors
+from cerberus.output import (
+    LogCountOutput,
+    PeakRegressionOutput,
+    reduce_peak_regression_tensors,
+)
 
 
 def _small_model() -> DeepPBMC:
@@ -59,6 +65,18 @@ def test_deeppbmc_forward_and_regularization():
         output.regularization_loss,
         model.regularization_loss().expand(2),
     )
+
+
+def test_deeppbmc_signal_is_not_read_as_log_counts():
+    """The softplus head predicts linear signal, so the output is not a LogCountOutput and the
+    log-count readouts refuse it."""
+    model = _small_model().eval()
+    sequence = torch.randn(2, 4, 32)
+    assert not isinstance(model(sequence), LogCountOutput)
+    with pytest.raises(AttributeError, match="log_counts"):
+        LogCountsReadout(model)(sequence)
+    with pytest.raises(AttributeError, match="log_counts"):
+        AttributionTarget(model, "delta_log_counts", (0, 1))(sequence)
 
 
 def test_deeppbmc_center_crops_long_inputs_and_rejects_short_inputs():

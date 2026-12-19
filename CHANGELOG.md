@@ -14,6 +14,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   adapter is introduced.
 
 ### Added
+- **`Quantity("log_counts")` reads scalar log-count models
+  (`AlphaGenomeFinetune`); new `cerberus.output.LogCountOutput`.**
+  `Quantity.predicted` took only a profile + count output, so
+  `Quantity.readout`, `LogCountsReadout` and `AttributionTarget` raised
+  `AttributeError` on an AlphaGenome 1 fine-tune, which needed a hand-written
+  wrapper to be scored or attributed. `AlphaGenomeFinetune` now returns
+  `LogCountOutput`, a `PeakRegressionOutput` whose `predictions` are log
+  counts and are also exposed as `log_counts`; the values, and the losses and
+  metrics that read them, are unchanged. `Quantity("log_counts")` reads it,
+  and `AttributionTarget`'s three log-count reductions (`log_counts`,
+  `one_vs_rest_log_counts`, `delta_log_counts`) no longer need `logits`. The
+  profile quantities and reductions raise a `ValueError` saying the output
+  has no profile logits. A plain `PeakRegressionOutput` is still refused,
+  because its scale is not stated: DeepPBMC's scalars are linear signal.
+  Values for profile + count models are unchanged.
 - **`--fold-type` / `--num-folds` / `--fold-bed` on `tools/train_chrombpnet_multitask.py`
   and `tools/train_pomeranian.py`.** Both tools hard-coded a five-fold
   `chrom_partition` split and could only pick folds within it, so neither could

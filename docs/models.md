@@ -1033,7 +1033,8 @@ organism embedding, the 9-block Transformer tower (with pair updates) and the
 assay heads are dropped. The 128 bp embeddings `(B, L/128, 3072)` are flattened
 bin-major and a linear head maps them to one value per output channel, plus a
 fixed per-channel `offset` buffer. The output is a
-`PeakRegressionOutput(predictions=(B, n_outputs))`, e.g. natural-log1p counts.
+`LogCountOutput(predictions=(B, n_outputs))`, e.g. natural-log1p counts: a
+`PeakRegressionOutput` that states its values are log counts.
 
 | Argument | Meaning |
 |---|---|
@@ -1097,6 +1098,13 @@ S3 `kl10` objective) and
 which does not match this head. Keep the Lightning precision at `32-true`
 and, to select checkpoints on the log-count MSE as the JAX recipe did, set
 `checkpoint_monitor="val_count_loss"`.
+
+The log counts are read for scoring and attribution through the same
+[`Quantity`](interpret.md#quantities) as a profile + count model:
+`Quantity("log_counts").readout(model)` and `LogCountsReadout(model)` return
+`predictions` (the output's `log_counts`), and `ContrastReadout` or
+`AttributionTarget(model, "one_vs_rest_log_counts", c)` put a contrast on them.
+The model has no profile, so the profile quantities raise.
 
 The released weight matrices are stored in bfloat16 (286.2 of the 286.6 M trunk
 parameters). The wrapper loads them into float32 parameters, so optimizer

@@ -151,6 +151,7 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 - **`get_log_count_params()`** — Determine log-count transform parameters from the model configuration.
 - **`class ModelOutput`** — Base class for model outputs.
 - **`class PeakRegressionOutput(ModelOutput)`** — Output for models predicting one scalar signal value per task.
+- **`class LogCountOutput(PeakRegressionOutput)`** — One log count per task from a scalar head, with no profile.
 - **`reduce_peak_regression_tensors()`** — Return matching ``(batch, task)`` peak-regression tensors.
 - **`class ProfileLogits(ModelOutput)`** — Output for models predicting a profile shape as unnormalized log-probabilities.
 - **`class ProfileLogRates(ModelOutput)`** — Output for models predicting log-rates (log-intensities).

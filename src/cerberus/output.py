@@ -68,7 +68,7 @@ class PeakRegressionOutput(ModelOutput):
     )  # (Batch,)
 
     def detach(self) -> PeakRegressionOutput:
-        return PeakRegressionOutput(
+        return type(self)(
             predictions=self.predictions.detach(),
             regularization_loss=(
                 None
@@ -77,6 +77,26 @@ class PeakRegressionOutput(ModelOutput):
             ),
             out_interval=self.out_interval,
         )
+
+
+@dataclass
+class LogCountOutput(PeakRegressionOutput):
+    """One log count per task from a scalar head, with no profile.
+
+    ``predictions`` are per-task log counts, ``log(count + count_pseudocount)``
+    (:class:`~cerberus.models.alphagenome.AlphaGenomeFinetune`). A plain
+    :class:`PeakRegressionOutput` does not say what scale it holds (DeepPBMC's
+    is linear signal), so a model returns this class to state that its scalars
+    are log counts. :class:`~cerberus.quantity.Quantity` and the attribution
+    readouts read ``log_counts`` and therefore accept this class and not the
+    plain one. Losses and metrics that take a :class:`PeakRegressionOutput`
+    take it unchanged.
+    """
+
+    @property
+    def log_counts(self) -> torch.Tensor:
+        """``predictions``, under the name profile + count outputs use."""
+        return self.predictions
 
 
 def reduce_peak_regression_tensors(

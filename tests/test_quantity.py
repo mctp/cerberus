@@ -22,7 +22,7 @@ from cerberus.metrics import (
 )
 from cerberus.models.bpnet import MultitaskBPNetOneVsRestLoss
 from cerberus.models.chrombpnet import MultitaskChromBPNet
-from cerberus.output import ProfileCountOutput
+from cerberus.output import LogCountOutput, PeakRegressionOutput, ProfileCountOutput
 from cerberus.pseudocount import _log_count_plus_pseudocount
 from cerberus.quantity import (
     BRANCHES,
@@ -63,6 +63,28 @@ class FixedOutputModel(torch.nn.Module):
 
     def forward(self, x: torch.Tensor) -> ProfileCountOutput:
         return self.output
+
+
+class ScalarLogCountModel(torch.nn.Module):
+    """A model with a scalar log-count head and no profile, like AlphaGenomeFinetune."""
+
+    def __init__(self, log_counts: torch.Tensor) -> None:
+        super().__init__()
+        self.log_counts = log_counts
+
+    def forward(self, x: torch.Tensor) -> LogCountOutput:
+        return LogCountOutput(predictions=self.log_counts)
+
+
+class LinearSignalModel(torch.nn.Module):
+    """A scalar model whose values are not log counts, like DeepPBMC."""
+
+    def __init__(self, signal: torch.Tensor) -> None:
+        super().__init__()
+        self.signal = signal
+
+    def forward(self, x: torch.Tensor) -> PeakRegressionOutput:
+        return PeakRegressionOutput(predictions=self.signal)
 
 
 # --------------------------------------------------------------------------- log-count contract
@@ -322,6 +344,39 @@ def test_predicted_reads_one_value_per_task():
         Quantity("profile_window_sum", window=(4, L + 1)).predicted(output)
 
 
+def test_predicted_reads_the_log_counts_of_a_scalar_output():
+    """A scalar log-count head (AlphaGenomeFinetune) has the log-count quantity and no other."""
+    log_counts = model_output().log_counts
+    output = LogCountOutput(predictions=log_counts)
+    assert output.log_counts is log_counts
+    assert Quantity("log_counts").predicted(output) is log_counts
+    for name in OUTPUTS:
+        if name == "log_counts":
+            continue
+        with pytest.raises(ValueError, match="reads profile logits and LogCountOutput"):
+            Quantity(name).predicted(output)
+    detached = output.detach()
+    assert isinstance(detached, LogCountOutput)
+    torch.testing.assert_close(detached.log_counts, log_counts, rtol=0, atol=0)
+
+
+def test_a_scalar_output_that_is_not_a_log_count_is_not_read():
+    """A plain PeakRegressionOutput may hold linear signal (DeepPBMC). Reading it as log counts
+    would turn a difference of signals into a "log fold change", so it is refused."""
+    signal = torch.rand(B, T) * 50
+    with pytest.raises(AttributeError, match="log_counts"):
+        Quantity("log_counts").predicted(PeakRegressionOutput(predictions=signal))  # type: ignore[arg-type]
+    model = LinearSignalModel(signal)
+    x = torch.zeros(B, 4, 8)
+    with pytest.raises(AttributeError, match="log_counts"):
+        LogCountsReadout(model)(x)
+    for reduction in ("log_counts", "one_vs_rest_log_counts"):
+        with pytest.raises(AttributeError, match="log_counts"):
+            AttributionTarget(model, reduction, 0)(x)
+    with pytest.raises(AttributeError, match="log_counts"):
+        AttributionTarget(model, "delta_log_counts", (0, 1))(x)
+
+
 def test_observed_matches_the_predicted_quantity():
     targets = observed_tracks()
     torch.testing.assert_close(
@@ -466,6 +521,27 @@ def test_quantity_readout_needs_a_model_with_an_accessibility_branch():
             )
 
 
+def test_readouts_read_a_scalar_log_count_model():
+    log_counts = model_output().log_counts
+    model = ScalarLogCountModel(log_counts)
+    x = torch.zeros(B, 4, 8)
+    torch.testing.assert_close(
+        Quantity("log_counts").readout(model)(x), log_counts, rtol=0, atol=0
+    )
+    torch.testing.assert_close(LogCountsReadout(model)(x), log_counts, rtol=0, atol=0)
+    basis = ContrastBasis.one_vs_rest(T)
+    torch.testing.assert_close(
+        ContrastReadout(LogCountsReadout(model), basis)(x),
+        basis.project(log_counts),
+        rtol=0,
+        atol=0,
+    )
+    with pytest.raises(ValueError, match="no accessibility branch"):
+        LogCountsReadout(model, "accessibility")
+    with pytest.raises(ValueError, match="reads profile logits and LogCountOutput"):
+        Quantity("profile_shape").readout(model)(x)
+
+
 def test_log_counts_readout_is_the_log_count_quantity_readout():
     model = bias_factorized_model()
     x = torch.randn(2, 4, INPUT_LEN)
@@ -606,6 +682,32 @@ def test_every_attribution_target_is_a_quantity_read_on_a_basis_row(reduction: s
             window_end=end,
         )
         torch.testing.assert_close(composed(x), target(x), rtol=1e-5, atol=1e-5)
+
+
+@pytest.mark.parametrize("reduction", sorted(TARGET_REDUCTIONS))
+def test_attribution_target_reads_a_scalar_log_count_model(reduction: str):
+    """The log-count reductions give what a profile + count model with the same log counts
+    gives; the reductions that read a profile say the model has none."""
+    output = model_output()
+    scalar_model = ScalarLogCountModel(output.log_counts)
+    x = torch.zeros(B, 4, 8)
+    for channels in reduction_channels(reduction):
+        scalar_target = AttributionTarget(
+            scalar_model,
+            reduction,
+            channels,
+            bin_index=11,
+            window_start=5,
+            window_end=29,
+        )
+        if TARGET_REDUCTION_READOUT[reduction][0] != "log_counts":
+            with pytest.raises(ValueError, match="reads profile logits"):
+                scalar_target(x)
+            continue
+        profile_target = AttributionTarget(
+            FixedOutputModel(output), reduction, channels
+        )
+        torch.testing.assert_close(scalar_target(x), profile_target(x), rtol=0, atol=0)
 
 
 def test_contrast_readout_composes_with_any_quantity():

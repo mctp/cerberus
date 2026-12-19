@@ -38,7 +38,9 @@ class LogCountsReadout(QuantityReadout):
     use that class for the profile-window and predicted-count quantities.
 
     Args:
-        model: A model returning :class:`~cerberus.output.ProfileCountOutput`.
+        model: A model returning :class:`~cerberus.output.ProfileCountOutput`, or a scalar
+            log-count model returning :class:`~cerberus.output.LogCountOutput`
+            (:class:`~cerberus.models.alphagenome.AlphaGenomeFinetune`; ``"total"`` only).
         branch: ``"total"`` explains ``model(x).log_counts``.
             ``"accessibility"`` explains a bias-factorized model's
             accessibility branch alone
@@ -135,6 +137,12 @@ TARGET_REDUCTIONS = {
 
 _DELTA_REDUCTIONS = frozenset({"delta_log_counts", "delta_profile_window_sum"})
 
+# Reductions that read only the per-task log counts. A scalar log-count model
+# (:class:`~cerberus.output.LogCountOutput`) supports these and no other.
+_LOG_COUNT_REDUCTIONS = frozenset(
+    {"log_counts", "delta_log_counts", "one_vs_rest_log_counts"}
+)
+
 # Single-channel reductions that read a window (or one bin) of a profile output.
 _WINDOW_REDUCTIONS = {
     "profile_bin": "profile_window_sum",
@@ -200,6 +208,14 @@ class AttributionTarget(torch.nn.Module):
     ``"delta_profile_window_sum"``
         ``(logits[:, channels[1]] - logits[:, channels[0]])[:, start:end].sum(-1)``.
         Attributes features that change the binding-footprint shape.
+
+    The three log-count reductions (``"log_counts"``, ``"delta_log_counts"``,
+    ``"one_vs_rest_log_counts"``) also accept a model whose scalar head predicts
+    one log count per task and returns :class:`~cerberus.output.LogCountOutput`
+    (:class:`~cerberus.models.alphagenome.AlphaGenomeFinetune`). Such a model has
+    no profile, so the other reductions raise. A model returning a plain
+    :class:`~cerberus.output.PeakRegressionOutput` (DeepPBMC, linear signal) has
+    no log counts and is not accepted.
     """
 
     def __init__(
@@ -285,12 +301,33 @@ class AttributionTarget(torch.nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         out = self.model(x)
-        logits = out.logits
-        log_counts = out.log_counts
+        log_counts = Quantity("log_counts").predicted(out)
 
         if self.reduction == "log_counts":
             channel = self._check_single_channel(log_counts.shape[1])
-            return Quantity("log_counts").predicted(out)[:, channel]
+            return log_counts[:, channel]
+
+        if self.reduction == "delta_log_counts":
+            a, b = self._check_delta_channels(log_counts.shape[-1])
+            return pair_basis(log_counts.shape[-1], a, b).project(log_counts)[:, 0]
+
+        if self.reduction == "one_vs_rest_log_counts":
+            num_channels = log_counts.shape[-1]
+            if num_channels < 2:
+                raise ValueError(
+                    "one_vs_rest_log_counts requires at least two output channels"
+                )
+            channel = self._check_single_channel(num_channels)
+            basis = standard_basis("one_vs_rest", num_channels)
+            return basis.project(log_counts)[:, channel]
+
+        if not hasattr(out, "logits"):
+            raise ValueError(
+                f"Reduction {self.reduction!r} reads profile logits and "
+                f"{type(out).__name__} has none; a scalar log-count model supports "
+                f"{sorted(_LOG_COUNT_REDUCTIONS)}."
+            )
+        logits = out.logits
 
         if self.reduction in _WINDOW_REDUCTIONS:
             channel = self._check_single_channel(logits.shape[1])
@@ -306,20 +343,6 @@ class AttributionTarget(torch.nn.Module):
         if self.reduction == "profile_shape":
             channel = self._check_single_channel(logits.shape[1])
             return Quantity("profile_shape").predicted(out)[:, channel]
-
-        if self.reduction == "delta_log_counts":
-            a, b = self._check_delta_channels(log_counts.shape[-1])
-            return pair_basis(log_counts.shape[-1], a, b).project(log_counts)[:, 0]
-
-        if self.reduction == "one_vs_rest_log_counts":
-            num_channels = log_counts.shape[-1]
-            if num_channels < 2:
-                raise ValueError(
-                    "one_vs_rest_log_counts requires at least two output channels"
-                )
-            channel = self._check_single_channel(num_channels)
-            basis = standard_basis("one_vs_rest", num_channels)
-            return basis.project(log_counts)[:, channel]
 
         if self.reduction == "delta_profile_window_sum":
             a, b = self._check_delta_channels(logits.shape[1])

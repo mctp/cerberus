@@ -957,6 +957,8 @@ All cerberus attribution paths (Captum IG / DeepLIFTSHAP, exact ISM, Taylor-ISM,
 
 One class, nine reductions. `channels` is an `int` for the seven single-channel reductions and a `(cond_a_idx, cond_b_idx)` pair for the two delta reductions; arity is validated at construction time.
 
+The three log-count reductions (`log_counts`, `one_vs_rest_log_counts`, `delta_log_counts`) also take a model whose scalar head predicts one log count per task and returns `LogCountOutput`, such as `AlphaGenomeFinetune`. Such a model has no profile, so the six reductions that read `logits` raise a `ValueError`. A model returning a plain `PeakRegressionOutput` (DeepPBMC, linear signal) is not accepted.
+
 | Reduction | `channels` | Extra fields | Output |
 |---|---|---|---|
 | `log_counts` | `int` | — | `log_counts[:, channels]` |
@@ -2212,7 +2214,7 @@ Use the table below as a starting point:
 | Low-coverage or high-variance signal | `NegativeBinomialMultinomialLoss` | `ProfileCountOutput` | NB count loss accounts for overdispersion (variance >> mean). Set `total_count` to control dispersion. |
 | Poisson count model | `PoissonMultinomialLoss` | `ProfileCountOutput` | Poisson count loss. Better statistical match when counts follow a Poisson distribution. Defaults to a shifted form (`shift_poisson_loss=True`) that is zero at perfect prediction; gradients match the unshifted PNLL. Pass `shift_poisson_loss=False` for the legacy behavior. |
 | Scalar peak regression | `CosineMSELogLoss` | `PeakRegressionOutput` | CRESTed/DeepPBMC dynamic cosine plus log-MSE objective, including model-supplied convolutional L2 metadata. |
-| Scalar log-count regression (e.g. `AlphaGenomeFinetune`) | `LogCountSoftmaxKLLoss` | `PeakRegressionOutput` | Reads the scalar outputs as per-task `log(count + count_pseudocount)`: MSE against the observed log counts plus `classification_weight` times the cross-task softmax KL (0 = plain MSE). Pair with `LogCountRegressionMetricCollection`. |
+| Scalar log-count regression (e.g. `AlphaGenomeFinetune`) | `LogCountSoftmaxKLLoss` | `PeakRegressionOutput` (`LogCountOutput`) | Reads the scalar outputs as per-task `log(count + count_pseudocount)`: MSE against the observed log counts plus `classification_weight` times the cross-task softmax KL (0 = plain MSE). Pair with `LogCountRegressionMetricCollection`. |
 | Single output head (no count head) | `CoupledMSEMultinomialLoss` | `ProfileLogRates` | Derives total count via LogSumExp of log-rates. No separate count head needed. |
 | Single head, Poisson counts | `CoupledPoissonMultinomialLoss` | `ProfileLogRates` | Coupled Poisson variant for log-rate models. Inherits the same shifted-default behavior as `PoissonMultinomialLoss`. |
 | Single head, overdispersed | `CoupledNegativeBinomialMultinomialLoss` | `ProfileLogRates` | Coupled NB variant for log-rate models. |
@@ -2332,6 +2334,10 @@ Models return standardized dataclasses (defined in `cerberus.output`) to ensure 
 ### PeakRegressionOutput
 *   **Content**: `predictions` (Batch, Channels) plus optional training-only `regularization_loss` metadata.
 *   **Use Case**: DeepPBMC-style models predicting one scalar signal value per task. The regularization field is consumed by compatible training losses and excluded from inference aggregation.
+
+### LogCountOutput
+*   **Content**: A `PeakRegressionOutput` whose `predictions` (Batch, Channels) are per-task log counts, `log(count + count_pseudocount)`; `log_counts` returns the same tensor.
+*   **Use Case**: Scalar log-count heads with no profile (`AlphaGenomeFinetune`). Losses and metrics that take a `PeakRegressionOutput` take it unchanged. `Quantity("log_counts")` and the attribution readouts read log counts from this class and not from a plain `PeakRegressionOutput`, whose scale is not stated.
 
 ### FactorizedProfileCountOutput
 *   **Content**: Extends `ProfileCountOutput` with `bias_logits`, `bias_log_counts`, `signal_logits`, `signal_log_counts`.
@@ -2820,6 +2826,14 @@ say "log counts" use the same number.
 | `branch` | `"total"` | the model's output |
 | | `"accessibility"` | a bias-factorized model's accessibility branch, without the Tn5 bias branch (`ChromBPNet.accessibility_log_counts`, `ChromBPNet.accessibility_output`) |
 | `window` | `(start, end)` or `None` | output bins of the two window sums; `None` is every bin, one bin is `(i, i + 1)` |
+
+A model with a scalar log-count head and no profile returns `cerberus.output.LogCountOutput`
+(`AlphaGenomeFinetune`): a `PeakRegressionOutput` whose `predictions`, `(B, T)`, are log counts
+and are also exposed as `log_counts`. `Quantity("log_counts").readout(model)`,
+`LogCountsReadout(model)`, `WeightedReadout` and `ContrastReadout` read it like the count head
+of a profile + count model. The three profile quantities and `branch="accessibility"` raise a
+`ValueError` for it. A plain `PeakRegressionOutput` is not read: its scalars need not be log
+counts (DeepPBMC's are linear signal), and it has no `log_counts`.
 
 ```python
 from cerberus import Quantity
@@ -4226,7 +4240,8 @@ organism embedding, the 9-block Transformer tower (with pair updates) and the
 assay heads are dropped. The 128 bp embeddings `(B, L/128, 3072)` are flattened
 bin-major and a linear head maps them to one value per output channel, plus a
 fixed per-channel `offset` buffer. The output is a
-`PeakRegressionOutput(predictions=(B, n_outputs))`, e.g. natural-log1p counts.
+`LogCountOutput(predictions=(B, n_outputs))`, e.g. natural-log1p counts: a
+`PeakRegressionOutput` that states its values are log counts.
 
 | Argument | Meaning |
 |---|---|
@@ -4290,6 +4305,13 @@ S3 `kl10` objective) and
 which does not match this head. Keep the Lightning precision at `32-true`
 and, to select checkpoints on the log-count MSE as the JAX recipe did, set
 `checkpoint_monitor="val_count_loss"`.
+
+The log counts are read for scoring and attribution through the same
+[`Quantity`](interpret.md#quantities) as a profile + count model:
+`Quantity("log_counts").readout(model)` and `LogCountsReadout(model)` return
+`predictions` (the output's `log_counts`), and `ContrastReadout` or
+`AttributionTarget(model, "one_vs_rest_log_counts", c)` put a contrast on them.
+The model has no profile, so the profile quantities raise.
 
 The released weight matrices are stored in bfloat16 (286.2 of the 286.6 M trunk
 parameters). The wrapper loads them into float32 parameters, so optimizer
@@ -12010,7 +12032,7 @@ class PeakRegressionOutput(ModelOutput):
     )  # (Batch,)
 
     def detach(self) -> PeakRegressionOutput:
-        return PeakRegressionOutput(
+        return type(self)(
             predictions=self.predictions.detach(),
             regularization_loss=(
                 None
@@ -12019,6 +12041,26 @@ class PeakRegressionOutput(ModelOutput):
             ),
             out_interval=self.out_interval,
         )
+
+
+@dataclass
+class LogCountOutput(PeakRegressionOutput):
+    """One log count per task from a scalar head, with no profile.
+
+    ``predictions`` are per-task log counts, ``log(count + count_pseudocount)``
+    (:class:`~cerberus.models.alphagenome.AlphaGenomeFinetune`). A plain
+    :class:`PeakRegressionOutput` does not say what scale it holds (DeepPBMC's
+    is linear signal), so a model returns this class to state that its scalars
+    are log counts. :class:`~cerberus.quantity.Quantity` and the attribution
+    readouts read ``log_counts`` and therefore accept this class and not the
+    plain one. Losses and metrics that take a :class:`PeakRegressionOutput`
+    take it unchanged.
+    """
+
+    @property
+    def log_counts(self) -> torch.Tensor:
+        """``predictions``, under the name profile + count outputs use."""
+        return self.predictions
 
 
 def reduce_peak_regression_tensors(
@@ -15671,7 +15713,9 @@ class LogCountsReadout(QuantityReadout):
     use that class for the profile-window and predicted-count quantities.
 
     Args:
-        model: A model returning :class:`~cerberus.output.ProfileCountOutput`.
+        model: A model returning :class:`~cerberus.output.ProfileCountOutput`, or a scalar
+            log-count model returning :class:`~cerberus.output.LogCountOutput`
+            (:class:`~cerberus.models.alphagenome.AlphaGenomeFinetune`; ``"total"`` only).
         branch: ``"total"`` explains ``model(x).log_counts``.
             ``"accessibility"`` explains a bias-factorized model's
             accessibility branch alone
@@ -15768,6 +15812,12 @@ TARGET_REDUCTIONS = {
 
 _DELTA_REDUCTIONS = frozenset({"delta_log_counts", "delta_profile_window_sum"})
 
+# Reductions that read only the per-task log counts. A scalar log-count model
+# (:class:`~cerberus.output.LogCountOutput`) supports these and no other.
+_LOG_COUNT_REDUCTIONS = frozenset(
+    {"log_counts", "delta_log_counts", "one_vs_rest_log_counts"}
+)
+
 # Single-channel reductions that read a window (or one bin) of a profile output.
 _WINDOW_REDUCTIONS = {
     "profile_bin": "profile_window_sum",
@@ -15833,6 +15883,14 @@ class AttributionTarget(torch.nn.Module):
     ``"delta_profile_window_sum"``
         ``(logits[:, channels[1]] - logits[:, channels[0]])[:, start:end].sum(-1)``.
         Attributes features that change the binding-footprint shape.
+
+    The three log-count reductions (``"log_counts"``, ``"delta_log_counts"``,
+    ``"one_vs_rest_log_counts"``) also accept a model whose scalar head predicts
+    one log count per task and returns :class:`~cerberus.output.LogCountOutput`
+    (:class:`~cerberus.models.alphagenome.AlphaGenomeFinetune`). Such a model has
+    no profile, so the other reductions raise. A model returning a plain
+    :class:`~cerberus.output.PeakRegressionOutput` (DeepPBMC, linear signal) has
+    no log counts and is not accepted.
     """
 
     def __init__(
@@ -15918,12 +15976,33 @@ class AttributionTarget(torch.nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         out = self.model(x)
-        logits = out.logits
-        log_counts = out.log_counts
+        log_counts = Quantity("log_counts").predicted(out)
 
         if self.reduction == "log_counts":
             channel = self._check_single_channel(log_counts.shape[1])
-            return Quantity("log_counts").predicted(out)[:, channel]
+            return log_counts[:, channel]
+
+        if self.reduction == "delta_log_counts":
+            a, b = self._check_delta_channels(log_counts.shape[-1])
+            return pair_basis(log_counts.shape[-1], a, b).project(log_counts)[:, 0]
+
+        if self.reduction == "one_vs_rest_log_counts":
+            num_channels = log_counts.shape[-1]
+            if num_channels < 2:
+                raise ValueError(
+                    "one_vs_rest_log_counts requires at least two output channels"
+                )
+            channel = self._check_single_channel(num_channels)
+            basis = standard_basis("one_vs_rest", num_channels)
+            return basis.project(log_counts)[:, channel]
+
+        if not hasattr(out, "logits"):
+            raise ValueError(
+                f"Reduction {self.reduction!r} reads profile logits and "
+                f"{type(out).__name__} has none; a scalar log-count model supports "
+                f"{sorted(_LOG_COUNT_REDUCTIONS)}."
+            )
+        logits = out.logits
 
         if self.reduction in _WINDOW_REDUCTIONS:
             channel = self._check_single_channel(logits.shape[1])
@@ -15939,20 +16018,6 @@ class AttributionTarget(torch.nn.Module):
         if self.reduction == "profile_shape":
             channel = self._check_single_channel(logits.shape[1])
             return Quantity("profile_shape").predicted(out)[:, channel]
-
-        if self.reduction == "delta_log_counts":
-            a, b = self._check_delta_channels(log_counts.shape[-1])
-            return pair_basis(log_counts.shape[-1], a, b).project(log_counts)[:, 0]
-
-        if self.reduction == "one_vs_rest_log_counts":
-            num_channels = log_counts.shape[-1]
-            if num_channels < 2:
-                raise ValueError(
-                    "one_vs_rest_log_counts requires at least two output channels"
-                )
-            channel = self._check_single_channel(num_channels)
-            basis = standard_basis("one_vs_rest", num_channels)
-            return basis.project(log_counts)[:, channel]
 
         if self.reduction == "delta_profile_window_sum":
             a, b = self._check_delta_channels(logits.shape[1])

@@ -53,6 +53,14 @@ say "log counts" use the same number.
 | | `"accessibility"` | a bias-factorized model's accessibility branch, without the Tn5 bias branch (`ChromBPNet.accessibility_log_counts`, `ChromBPNet.accessibility_output`) |
 | `window` | `(start, end)` or `None` | output bins of the two window sums; `None` is every bin, one bin is `(i, i + 1)` |
 
+A model with a scalar log-count head and no profile returns `cerberus.output.LogCountOutput`
+(`AlphaGenomeFinetune`): a `PeakRegressionOutput` whose `predictions`, `(B, T)`, are log counts
+and are also exposed as `log_counts`. `Quantity("log_counts").readout(model)`,
+`LogCountsReadout(model)`, `WeightedReadout` and `ContrastReadout` read it like the count head
+of a profile + count model. The three profile quantities and `branch="accessibility"` raise a
+`ValueError` for it. A plain `PeakRegressionOutput` is not read: its scalars need not be log
+counts (DeepPBMC's are linear signal), and it has no `log_counts`.
+
 ```python
 from cerberus import Quantity
 from cerberus.interpret import WeightedReadout

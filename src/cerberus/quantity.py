@@ -2,7 +2,10 @@
 
 A multi-task profile + count model returns, per locus, profile ``logits`` ``(B, T, L)`` and
 ``log_counts`` ``(B, T)``. A :class:`Quantity` picks one value per task, ``(B, T)``, out of that
-output, and gives the matching value of the observed tracks ``(B, T, L)``. A loss term, a metric
+output, and gives the matching value of the observed tracks ``(B, T, L)``. A model with a scalar
+log-count head and no profile (:class:`~cerberus.models.alphagenome.AlphaGenomeFinetune`) returns
+a :class:`~cerberus.output.LogCountOutput`, which has ``log_counts`` and no ``logits``: its
+``"log_counts"`` quantity is read like a count head's, and it has no profile quantities. A loss term, a metric
 and an attribution readout that all say "log counts" then use one definition. How the ``T`` values
 are combined afterwards (one task, one-vs-rest, a lineage balance, ...) is a
 :class:`~cerberus.contrast.ContrastBasis`; a readout is a quantity and a basis.
@@ -54,10 +57,18 @@ BRANCHES = ("total", "accessibility")
 
 
 class _ProfileCount(Protocol):
-    """What :meth:`Quantity.predicted` reads from a model output."""
+    """What :meth:`Quantity.predicted` reads from a profile + count output."""
 
     logits: torch.Tensor
     log_counts: torch.Tensor
+
+
+class _LogCounts(Protocol):
+    """What :meth:`Quantity.predicted` reads from a log-count output with no profile
+    (:class:`~cerberus.output.LogCountOutput`)."""
+
+    @property
+    def log_counts(self) -> torch.Tensor: ...
 
 
 # ---------------------------------------------------------------------- log-count contract
@@ -252,12 +263,22 @@ class Quantity:
             )
         return start, end
 
-    def predicted(self, output: _ProfileCount) -> torch.Tensor:
+    def predicted(self, output: _ProfileCount | _LogCounts) -> torch.Tensor:
         """The quantity of every task, ``(B, T)``, from one model output.
 
-        ``output`` needs ``logits`` ``(B, T, L)`` and ``log_counts`` ``(B, T)``
-        (:class:`~cerberus.output.ProfileCountOutput`). ``branch`` is not applied here: pass the
-        output of the branch to read, or use :meth:`readout`.
+        ``output`` is one of:
+
+        - a profile + count output with ``logits`` ``(B, T, L)`` and ``log_counts`` ``(B, T)``
+          (:class:`~cerberus.output.ProfileCountOutput`); every quantity can be read;
+        - a :class:`~cerberus.output.LogCountOutput` with ``log_counts`` ``(B, T)`` and no
+          profile (:class:`~cerberus.models.alphagenome.AlphaGenomeFinetune`). Only
+          ``"log_counts"`` can be read; the three profile quantities raise.
+
+        A plain :class:`~cerberus.output.PeakRegressionOutput` has no ``log_counts`` and is not
+        read: its scalars need not be log counts (DeepPBMC's are linear signal).
+
+        ``branch`` is not applied here: pass the output of the branch to read, or use
+        :meth:`readout`.
 
         ``"pred_count_window_sum"`` scales each task's profile by ``exp(log_counts)``. For a
         model trained with a count pseudocount that is ``count + pseudocount``; for a model with
@@ -265,7 +286,11 @@ class Quantity:
         """
         if self.output == "log_counts":
             return output.log_counts
-        logits = output.logits
+        logits = getattr(output, "logits", None)
+        if logits is None:
+            raise ValueError(
+                f"{self.output} reads profile logits and {type(output).__name__} has none"
+            )
         if self.output == "profile_shape":
             return profile_shape(logits)
         start, end = self._window(logits.shape[-1])
@@ -327,7 +352,10 @@ class QuantityReadout(torch.nn.Module):
     """A :class:`Quantity` of a model: sequences ``(B, 4, L)`` to per-task values ``(B, T)``.
 
     Args:
-        model: A model returning :class:`~cerberus.output.ProfileCountOutput`.
+        model: A model returning :class:`~cerberus.output.ProfileCountOutput`, or, for
+            ``"log_counts"`` on ``branch="total"``, a scalar log-count model returning
+            :class:`~cerberus.output.LogCountOutput`
+            (:class:`~cerberus.models.alphagenome.AlphaGenomeFinetune`).
         quantity: What to read. With ``branch="accessibility"`` the model must expose its
             accessibility branch: ``accessibility_log_counts(x)`` for log counts and
             ``accessibility_output(x)`` for the profile outputs

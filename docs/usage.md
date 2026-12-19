@@ -875,6 +875,8 @@ All cerberus attribution paths (Captum IG / DeepLIFTSHAP, exact ISM, Taylor-ISM,
 
 One class, nine reductions. `channels` is an `int` for the seven single-channel reductions and a `(cond_a_idx, cond_b_idx)` pair for the two delta reductions; arity is validated at construction time.
 
+The three log-count reductions (`log_counts`, `one_vs_rest_log_counts`, `delta_log_counts`) also take a model whose scalar head predicts one log count per task and returns `LogCountOutput`, such as `AlphaGenomeFinetune`. Such a model has no profile, so the six reductions that read `logits` raise a `ValueError`. A model returning a plain `PeakRegressionOutput` (DeepPBMC, linear signal) is not accepted.
+
 | Reduction | `channels` | Extra fields | Output |
 |---|---|---|---|
 | `log_counts` | `int` | — | `log_counts[:, channels]` |
