@@ -881,6 +881,13 @@ Common interpretation target modes (`--target-mode`):
 | `profile_shape` | Attribution to the shape of the predicted profile (BPNet / ChromBPNet profile target), independent of total counts |
 | `one_vs_rest_log_counts` | Attribution to one task's log count minus the mean of all other task log counts |
 
+The same readouts by name, with tasks named instead of counted: `--quantity`
+(`log_counts`, `profile_window_sum`, `pred_count_window_sum`, `profile_shape`),
+`--basis` (`absolute`, `one_vs_rest`, `pairwise`, or the file of a saved
+`ContrastBasis`) and `--basis-row` (`B_cell`, `B_cell_vs_rest`,
+`B_cell_minus_T_cell`). See
+[Export attribution arrays](prediction.md#export-attribution-arrays).
+
 `tools/export_tfmodisco_inputs.py` drives the seven single-channel modes,
 including `one_vs_rest_log_counts`. The two delta modes — `delta_log_counts`
 and `delta_profile_window_sum` — are also accepted directly and are produced

@@ -17,6 +17,20 @@ Notes
   (``IntervalSampler`` source), which is generally preferred for motif discovery.
 - This tool only exports attribution inputs. Run TF-MoDISco separately with
   ``tools/run_tfmodisco.py`` or the upstream ``modisco`` CLI.
+
+The readout (the scalar that is attributed) is named in one of two ways:
+
+- ``--target-mode`` with ``--target-channel`` / ``--target-cond-a`` / ``--target-cond-b``:
+  nine named reductions, tasks by position.
+- ``--quantity`` with ``--branch``, ``--basis`` and ``--basis-row``: the two parts of a
+  readout by name, as the library defines them. ``--quantity`` is the value read per task
+  (:class:`cerberus.quantity.Quantity`); ``--basis`` is how the tasks are combined
+  (:class:`cerberus.contrast.ContrastBasis`: ``absolute``, ``one_vs_rest``, ``pairwise``, or
+  the file of a saved lineage, PCA or custom basis); ``--basis-row`` is one of its rows, by
+  task name (``B_cell``, ``B_cell_vs_rest``, ``B_cell_minus_T_cell``)::
+
+      python tools/export_tfmodisco_inputs.py --checkpoint-dir runs/x --output-dir out \\
+          --quantity log_counts --basis one_vs_rest --basis-row B_cell_vs_rest
 """
 
 from __future__ import annotations
@@ -25,25 +39,30 @@ import argparse
 import json
 import logging
 import re
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
 import cerberus
+from cerberus import ContrastBasis
 from cerberus.config import CerberusConfig
 from cerberus.datamodule import CerberusDataModule
 from cerberus.dataset import CerberusDataset
 from cerberus.interpret import (
     TARGET_REDUCTIONS,
     AttributionTarget,
+    WeightedReadout,
     compute_ism_attributions,
     compute_taylor_ism_attributions,
     mean_center_attributions,
     resolve_ism_span,
 )
 from cerberus.model_ensemble import ModelEnsemble
+from cerberus.quantity import BRANCHES, OUTPUTS, Quantity
 from cerberus.utils import resolve_device
 
 logger = logging.getLogger(__name__)
@@ -51,6 +70,16 @@ logger = logging.getLogger(__name__)
 _INTERVAL_WITH_STRAND_RE = re.compile(r"^([^:]+):(\d+)-(\d+)\(([+-])\)$")
 _INTERVAL_NO_STRAND_RE = re.compile(r"^([^:]+):(\d+)-(\d+)$")
 _DELTA_TARGET_MODES = frozenset({"delta_log_counts", "delta_profile_window_sum"})
+# The flags that name the readout the --target-mode way, and those that belong to --quantity.
+_TARGET_MODE_FLAGS = (
+    "target_mode",
+    "target_channel",
+    "target_cond_a",
+    "target_cond_b",
+    "bin_index",
+    "chrombpnet_accessibility_only",
+)
+_QUANTITY_FLAGS = ("branch", "basis", "basis_row")
 
 
 def _build_arg_parser() -> argparse.ArgumentParser:
@@ -278,6 +307,47 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         default=None,
         help="End bin (exclusive) for *_window_sum target modes.",
     )
+    parser.add_argument(
+        "--quantity",
+        choices=OUTPUTS,
+        default=None,
+        help=(
+            "Name the readout by its parts instead of --target-mode: the value read per "
+            "task (cerberus.quantity.Quantity). A window of output bins is --window-start "
+            "and --window-end. Combine the tasks with --basis and --basis-row."
+        ),
+    )
+    parser.add_argument(
+        "--branch",
+        choices=BRANCHES,
+        default=None,
+        help=(
+            "With --quantity: the branch that is read. total is the model's output; "
+            "accessibility is a bias-factorized model's accessibility branch, without "
+            "the Tn5 bias. Default: accessibility when the model has that branch."
+        ),
+    )
+    parser.add_argument(
+        "--basis",
+        type=str,
+        default=None,
+        help=(
+            "With --quantity: how the tasks are combined (cerberus.contrast."
+            "ContrastBasis). absolute (default), one_vs_rest, pairwise, or the path of a "
+            "basis saved with ContrastBasis.save (lineage, PCA, custom rows)."
+        ),
+    )
+    parser.add_argument(
+        "--basis-row",
+        type=str,
+        default=None,
+        help=(
+            "With --quantity: the row of the basis that is attributed, by name. Tasks "
+            "are the names of data_config.targets: <task> (absolute), <task>_vs_rest "
+            "(one_vs_rest), <a>_minus_<b> (pairwise), or a row name of a saved basis. "
+            "Not needed for a basis with one row."
+        ),
+    )
 
     parser.add_argument(
         "--include-sources",
@@ -325,6 +395,43 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     )
 
     return parser
+
+
+def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    """Parse the command line. A readout named both ways is refused.
+
+    ``--target-mode`` and ``--quantity`` each name the whole readout, so a command line
+    that gives ``--quantity`` together with a ``--target-mode`` flag would leave one of
+    them unused without notice. That happens when two configuration files are merged:
+    merging keeps the keys of both, and a step drops a flag by setting it to ``null``.
+    """
+    parser = _build_arg_parser()
+    # argparse fills in a default only where the namespace has no value yet, so a flag
+    # that the command line does not give still holds this marker after parsing.
+    not_given = object()
+    args = parser.parse_args(
+        argv, argparse.Namespace(**dict.fromkeys(_TARGET_MODE_FLAGS, not_given))
+    )
+    given = [flag for flag in _TARGET_MODE_FLAGS if getattr(args, flag) is not not_given]
+    for flag in _TARGET_MODE_FLAGS:
+        if flag not in given:
+            setattr(args, flag, parser.get_default(flag))
+
+    def spelled(flags: Sequence[str]) -> str:
+        return ", ".join("--" + flag.replace("_", "-") for flag in flags)
+
+    if args.quantity is None:
+        orphans = [flag for flag in _QUANTITY_FLAGS if getattr(args, flag) is not None]
+        if orphans:
+            parser.error(f"{spelled(orphans)} belong(s) to --quantity, which is not given")
+    elif given:
+        parser.error(
+            f"--quantity names the whole readout, and so does {spelled(given)}. Give one "
+            "of the two (in a step of an experiment configuration, a flag set to null is "
+            "left out). With --quantity the branch is --branch and one bin is "
+            "--window-start i --window-end i+1"
+        )
+    return args
 
 
 def _parse_include_sources(
@@ -477,6 +584,53 @@ def _resolve_chrombpnet_accessibility_model(model: object) -> torch.nn.Module | 
     return getattr(model, "accessibility_model", None)
 
 
+def _named_readout(
+    args: argparse.Namespace,
+    model: torch.nn.Module,
+    tasks: Sequence[str],
+    n_bins: int,
+) -> tuple[torch.nn.Module, torch.nn.Module, dict[str, Any]]:
+    """The readout that ``--quantity``, ``--branch``, ``--basis`` and ``--basis-row`` name.
+
+    Args:
+        args: The parsed command line.
+        model: The trained model.
+        tasks: Task names in the order of the model's output channels: the sorted names
+            of ``data_config.targets``.
+        n_bins: Output bins of the model, to complete a window given by one of its ends.
+
+    Returns:
+        The module that maps sequences to one scalar each; the module whose layers that
+        scalar runs through (the accessibility branch, or the whole model); and the
+        ``score_config.readout`` record of the run (:mod:`cerberus.components`).
+    """
+    accessibility_model = _resolve_chrombpnet_accessibility_model(model)
+    branch = args.branch or ("total" if accessibility_model is None else "accessibility")
+    window = None
+    if args.window_start is not None or args.window_end is not None:
+        window = (args.window_start or 0, n_bins if args.window_end is None else args.window_end)
+    quantity = Quantity(args.quantity, branch=branch, window=window)
+    basis = ContrastBasis.from_name(args.basis or "absolute", tasks)
+    row = args.basis_row
+    if row is None:
+        if len(basis.names) != 1:
+            raise ValueError(
+                f"--basis-row is needed: the {basis.kind} basis has the rows {basis.names}"
+            )
+        row = basis.names[0]
+    elif row not in basis.names:
+        raise ValueError(
+            f"--basis-row {row!r} is not a row of the {basis.kind} basis; its rows are "
+            f"{basis.names}"
+        )
+    target = WeightedReadout(quantity.readout(model), basis.row(row))
+    attributed = model if branch == "total" else accessibility_model
+    assert attributed is not None  # Quantity.readout refused the branch otherwise
+    record = {"quantity": quantity.to_dict(), "basis": {"kind": basis.kind, "row": row}}
+    logger.info("Readout: %s", record)
+    return target, attributed, record
+
+
 def _export_arrays(args: argparse.Namespace) -> tuple[Path, Path, Path]:
     IntegratedGradients = None
     DeepLiftShap = None
@@ -546,37 +700,54 @@ def _export_arrays(args: argparse.Namespace) -> tuple[Path, Path, Path]:
 
     model = ensemble[str(args.fold)]
 
-    # ChromBPNet routing: when the loaded model exposes an accessibility
-    # sub-model (``accessibility_model``), default to attributing only that
-    # branch so motif discovery captures regulatory grammar without Tn5-bias
-    # contamination.
-    accessibility_model = _resolve_chrombpnet_accessibility_model(model)
-    use_chrombpnet_accessibility_only = args.chrombpnet_accessibility_only
-    if use_chrombpnet_accessibility_only is None:
-        use_chrombpnet_accessibility_only = accessibility_model is not None
-
-    if use_chrombpnet_accessibility_only:
-        if accessibility_model is None:
-            raise ValueError(
-                "--chrombpnet-accessibility-only was requested, but the loaded "
-                f"model ({model.__class__.__name__}) does not expose an "
-                "'accessibility_model' branch."
-            )
-        model = accessibility_model
-        logger.info(
-            "Attributing ChromBPNet accessibility-only branch: %s",
-            model.__class__.__name__,
+    # The readout, named one of two ways. ``readout_record`` is set for --quantity only.
+    readout_record: dict[str, Any] | None = None
+    target_channels: int | tuple[int, int] | None = None
+    if args.quantity is not None:
+        target_model, model, readout_record = _named_readout(
+            args,
+            model,
+            tasks=sorted(cfg.data_config.targets),
+            n_bins=cfg.data_config.output_len // cfg.data_config.output_bin_size,
         )
+        use_chrombpnet_accessibility_only = (
+            readout_record["quantity"]["branch"] == "accessibility"
+        )
+        pred_count_target = args.quantity == "pred_count_window_sum"
+        target_model = target_model.to(device)
+    else:
+        # ChromBPNet routing: when the loaded model exposes an accessibility
+        # sub-model (``accessibility_model``), default to attributing only that
+        # branch so motif discovery captures regulatory grammar without Tn5-bias
+        # contamination.
+        accessibility_model = _resolve_chrombpnet_accessibility_model(model)
+        use_chrombpnet_accessibility_only = args.chrombpnet_accessibility_only
+        if use_chrombpnet_accessibility_only is None:
+            use_chrombpnet_accessibility_only = accessibility_model is not None
 
-    target_channels = _resolve_target_channels(args)
-    target_model = AttributionTarget(
-        model=model,
-        reduction=args.target_mode,
-        channels=target_channels,
-        bin_index=args.bin_index,
-        window_start=args.window_start,
-        window_end=args.window_end,
-    ).to(device)
+        if use_chrombpnet_accessibility_only:
+            if accessibility_model is None:
+                raise ValueError(
+                    "--chrombpnet-accessibility-only was requested, but the loaded "
+                    f"model ({model.__class__.__name__}) does not expose an "
+                    "'accessibility_model' branch."
+                )
+            model = accessibility_model
+            logger.info(
+                "Attributing ChromBPNet accessibility-only branch: %s",
+                model.__class__.__name__,
+            )
+
+        target_channels = _resolve_target_channels(args)
+        pred_count_target = args.target_mode in {"pred_count_bin", "pred_count_window_sum"}
+        target_model = AttributionTarget(
+            model=model,
+            reduction=args.target_mode,
+            channels=target_channels,
+            bin_index=args.bin_index,
+            window_start=args.window_start,
+            window_end=args.window_end,
+        ).to(device)
     target_model.eval()
 
     if args.split == "all":
@@ -621,7 +792,7 @@ def _export_arrays(args: argparse.Namespace) -> tuple[Path, Path, Path]:
         attribution = IntegratedGradients(target_model)
     elif args.attribution_method == "deep_lift_shap":
         assert DeepLiftShap is not None
-        if args.target_mode in {"pred_count_bin", "pred_count_window_sum"}:
+        if pred_count_target:
             raise ValueError(
                 "target-mode pred_count_* is not supported with deep_lift_shap yet. "
                 "Use log_counts/profile_* target modes or integrated_gradients."
@@ -917,16 +1088,6 @@ def _export_arrays(args: argparse.Namespace) -> tuple[Path, Path, Path]:
         else None,
         "attribution_method": args.attribution_method,
         "chrombpnet_accessibility_only": bool(use_chrombpnet_accessibility_only),
-        "target_mode": args.target_mode,
-        "target_channel": args.target_channel,
-        "target_channels": (
-            list(target_channels)
-            if isinstance(target_channels, tuple)
-            else [target_channels]
-        ),
-        "target_cond_a": args.target_cond_a,
-        "target_cond_b": args.target_cond_b,
-        "bin_index": args.bin_index,
         "window_start": args.window_start,
         "window_end": args.window_end,
         "off_simplex_gradient_correction": bool(args.off_simplex_gradient_correction),
@@ -941,6 +1102,22 @@ def _export_arrays(args: argparse.Namespace) -> tuple[Path, Path, Path]:
         "attr_name": args.attr_name,
         "intervals_name": args.intervals_name,
     }
+    if readout_record is not None:
+        # Named by --quantity: the score_config.readout record of cerberus.components.
+        attribution_meta["readout"] = readout_record
+    else:
+        attribution_meta |= {
+            "target_mode": args.target_mode,
+            "target_channel": args.target_channel,
+            "target_channels": (
+                list(target_channels)
+                if isinstance(target_channels, tuple)
+                else [target_channels]
+            ),
+            "target_cond_a": args.target_cond_a,
+            "target_cond_b": args.target_cond_b,
+            "bin_index": args.bin_index,
+        }
     if args.attribution_method == "deep_lift_shap" and dls_delta_count > 0:
         attribution_meta["deep_lift_shap_convergence_abs_delta"] = {
             "mean": dls_delta_abs_sum / dls_delta_count,
@@ -959,10 +1136,9 @@ def _export_arrays(args: argparse.Namespace) -> tuple[Path, Path, Path]:
     return output_dir, ohe_path, attr_path
 
 
-def main() -> None:
+def main(argv: Sequence[str] | None = None) -> None:
     cerberus.setup_logging()
-    parser = _build_arg_parser()
-    args = parser.parse_args()
+    args = _parse_args(argv)
 
     _, ohe_path, attr_path = _export_arrays(args)
     logger.info(

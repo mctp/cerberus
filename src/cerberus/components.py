@@ -239,7 +239,8 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("run.train*", ("recipe",)),
     # A step is a tool and its flags, so the score-time components of an interpret step are
     # matched by the flag names of the attribution tools. target-mode names the quantity and
-    # the kind of basis together (TARGET_REDUCTION_READOUT).
+    # the kind of basis together (TARGET_REDUCTION_READOUT); quantity, branch, basis and
+    # basis-row name the two parts apart.
     ("interpret.*.attribution-method", ("attribution",)),
     ("interpret.*.ig-steps", ("attribution",)),
     ("interpret.*.ism-*", ("attribution",)),
@@ -251,6 +252,10 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("interpret.*.window-*", ("readout.quantity",)),
     ("interpret.*.bin-index", ("readout.quantity",)),
     ("interpret.*chrombpnet-accessibility-only", ("readout.quantity",)),
+    ("interpret.*.quantity", ("readout.quantity",)),
+    ("interpret.*.branch", ("readout.quantity",)),
+    ("interpret.*.basis", ("readout.basis",)),
+    ("interpret.*.basis-row", ("readout.basis",)),
     ("preprocess*", (PROTOCOL,)),
     ("evaluate*", (PROTOCOL,)),
     ("interpret*", (PROTOCOL,)),

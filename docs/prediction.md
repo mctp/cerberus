@@ -359,7 +359,31 @@ python tools/export_tfmodisco_inputs.py \
     --target-mode log_counts --target-channel 0
 ```
 
-New flags introduced for multi-condition / ChromBPNet workflows:
+The readout can also be named by its two parts, as the library defines them: `--quantity` is
+the value read per task ([`Quantity`](interpret.md#quantities)) and `--basis` with
+`--basis-row` is how the tasks are combined ([`ContrastBasis`](interpret.md#contrast-bases)).
+Tasks are named, not counted:
+
+```bash
+python tools/export_tfmodisco_inputs.py \
+    --checkpoint-dir runs/pomeranian_kl10 --output-dir attributions/B_cell \
+    --quantity log_counts --basis one_vs_rest --basis-row B_cell_vs_rest
+```
+
+| Flag | Values |
+|---|---|
+| `--quantity` | `log_counts`, `profile_window_sum`, `pred_count_window_sum`, `profile_shape`. A window of output bins is `--window-start` / `--window-end` |
+| `--branch` | `total` or `accessibility`. Default: `accessibility` when the model has a Tn5 bias branch, so the same step is valid with and without one |
+| `--basis` | `absolute` (default), `one_vs_rest`, `pairwise`, or the path of a basis saved with `ContrastBasis.save` (a lineage, PCA or custom basis, over the same tasks in the same order) |
+| `--basis-row` | a row of the basis by name: `B_cell`, `B_cell_vs_rest`, `B_cell_minus_T_cell`, or a row name of the saved basis. Tasks are the names of `data_config.targets`. Not needed when the basis has one row |
+
+The metadata JSON then holds the readout as `{"quantity": {...}, "basis": {"kind", "row"}}`,
+the `score_config.readout` record of `cerberus.components`. A command names its readout one
+way: `--quantity` together with a `--target-*` flag, `--bin-index` or
+`--chrombpnet-accessibility-only` is refused. For every `--target-mode` there is a named
+readout that gives the same scores (a single bin is a window of one bin).
+
+Flags for multi-condition / ChromBPNet workflows by target mode:
 
 - `--target-mode one_vs_rest_log_counts` with `--target-channel` attributes
   that cell type's predicted log count minus the mean predicted log count of

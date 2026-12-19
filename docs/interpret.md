@@ -148,6 +148,17 @@ pca.save(run_dir / "contrast_basis.json")          # and keep it with the run
 names: `"absolute"`, `"one_vs_rest"` and `"pairwise"` are built from the task names (pairwise
 with both orders of every pair, so `b_minus_a` is a row as well as `a_minus_b`), and any other
 value is the path of a saved basis, which must be over the same tasks in the same order.
+`tools/export_tfmodisco_inputs.py` reads its `--basis` this way, so a step of the `interpret`
+stage attributes a row of a lineage or PCA basis by naming the file:
+
+```yaml
+interpret:
+  attributions:
+    tool: export_tfmodisco_inputs
+    quantity: log_counts
+    basis: ${run.dir}/contrast_basis.json
+    basis-row: CD14_vs_CD16
+```
 
 `basis.project_log(values)` is `basis.project(log(values))` for positive values such as counts
 plus a pseudocount; a pairwise basis takes the log of the ratio. `cerberus.contrast.pair_basis(n_tasks,

@@ -35,6 +35,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   nothing is copied by hand. With `--input-scale cpm` it names the tracks
   only. Running the tool again on existing outputs writes the file from
   `normalization_metadata.json` without touching the tracks.
+- **`tools/export_tfmodisco_inputs.py` names a readout by its parts:
+  `--quantity`, `--branch`, `--basis`, `--basis-row`.** `--quantity` is a
+  `cerberus.quantity.Quantity` output (with `--window-start` / `--window-end`),
+  `--basis` a `cerberus.contrast.ContrastBasis` (`absolute`, `one_vs_rest`,
+  `pairwise`, or the file of a saved lineage, PCA or custom basis) and
+  `--basis-row` one of its rows by task name (`B_cell_vs_rest`), so a step of
+  the `interpret` stage no longer counts tasks by position and can attribute
+  a lineage or PCA contrast. The branch defaults to the accessibility branch
+  when the model has one. The metadata JSON records the readout as
+  `{"quantity", "basis"}`, the `score_config.readout` record of
+  `cerberus.components`. `--target-mode` is unchanged and remains the
+  default; a command line that names the readout both ways is refused. For
+  every target mode a named readout gives the same scores.
 - **`ContrastBasis.from_name(name, tasks)`**: the basis a configuration or a
   command line names. `absolute`, `one_vs_rest` and `pairwise` (both orders of
   every pair) are built from the task names; any other value is the path of a
@@ -224,7 +237,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   weights of `T` tasks and attributed without an error; it now raises.
 - **`examples/configs/`**: `preprocess_scatac.yaml` makes raw insertion
   tracks, so the normalization knows the library sizes and writes
-  `target_scale` into `data_config.yaml`.
+  `target_scale` into `data_config.yaml`; `interpret_tfmodisco.yaml` names
+  its readout by quantity and basis.
 - **`train_single` reads the held-out folds from `genome_config.fold_args`**
   (`cerberus.train.resolve_folds`). `test_fold` and `val_fold` now default to
   `None`: an argument wins, then `genome_config.fold_args`; without either the

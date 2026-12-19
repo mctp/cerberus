@@ -87,7 +87,7 @@ flowchart TB
 
     subgraph INT["4 · INTERPRET: steps of the interpret block"]
         direction LR
-        I1["<b>Readout</b><br/>✓ nine target modes in a step<br/>✓ Quantity × ContrastBasis in Python<br/>○ quantity and basis by name in a step"]:::partial
+        I1["<b>Readout</b><br/>✓ Quantity × ContrastBasis<br/>by name in a step<br/>✓ lineage · PCA · custom basis: a saved file<br/>✓ nine target modes, tasks by position<br/>○ non-linear contrasts"]:::partial
         I2["<b>Attribution</b><br/>✓ IG · ISM · first-order ISM<br/>◐ DeepLIFT-SHAP: BPNet only<br/>◐ saliency · expected IG: Python only"]:::partial
         I3["<b>Motifs and tracks</b><br/>✓ TF-MoDISco and its report<br/>✓ attribution BigWig<br/>◐ TPCAV: single-task BPNet"]:::partial
         I1 --> I2 --> I3
@@ -145,8 +145,9 @@ interpret:
     n-examples: 2000
     seed: ${seed}
     attribution-method: integrated_gradients
-    target-mode: one_vs_rest_log_counts
-    target-channel: 0
+    quantity: log_counts               # the readout by name: what is read per task,
+    basis: one_vs_rest                 # how the tasks are combined,
+    basis-row: B_cell_vs_rest          # and which row of that basis
     output-dir: ${run.dir}/interpret/B_cell
   motifs:
     tool: run_tfmodisco
@@ -289,7 +290,7 @@ four rows are steps of the `preprocess` stage; the rest are keys of the training
 | Held-out folds | ✓ one test fold and one validation fold. Defaults: test fold 0, validation fold the one after the test fold<br>◐ another validation fold: trains with a warning, and reading the run by fold role (`use_folds`) is then wrong<br>✓ every fold in turn | `genome_config.fold_args.test_fold`, `genome_config.fold_args.val_fold`; `run.multi` |
 | Regions | ✓ `peak`: peaks and complexity-matched background<br>✓ `peak_fixed_background`<br>✓ `negative_peak`<br>✓ `interval`<br>✓ `sliding_window`<br>✓ `random`<br>◐ `complexity_matched` on its own: Python only | `sampler_config.sampler_type`, `sampler_config.sampler_args` |
 | Tracks | ✓ BigWig signal<br>✓ BigBed mask<br>✓ BED mask<br>◐ another format through `register_extractor`: Python only | `data_config.targets`, `data_config.inputs` (name to file) |
-| Tasks | ✓ any number. Tasks are ordered by the sorted names of `data_config.targets`, and `channel-index` and `target-channel` of the later stages count in that order | `data_config.targets`. `model_config.model_args.output_channels` is filled with the same names, in that order, when it is not written. A model uses only how many there are, but tools name its outputs by position in the list, so a written list in another order is refused. Arguments that repeat the number of tasks (`loss_args.num_tasks`, `metrics_args.num_tasks`) are written by hand and must equal it |
+| Tasks | ✓ any number. Tasks are ordered by the sorted names of `data_config.targets`, and `channel-index` and `target-channel` of the later stages count in that order; `basis-row` names a task by its name | `data_config.targets`. `model_config.model_args.output_channels` is filled with the same names, in that order, when it is not written. A model uses only how many there are, but tools name its outputs by position in the list, so a written list in another order is refused. Arguments that repeat the number of tasks (`loss_args.num_tasks`, `metrics_args.num_tasks`) are written by hand and must equal it |
 | Window | ✓ input and output length<br>✓ sum-binned output | `data_config.input_len`, `data_config.output_len`, `data_config.output_bin_size`, `sampler_config.padded_size` |
 | Target scale | ✓ one multiplier for all tracks<br>✓ log1p<br>◐ square root, arcsinh, mean or max binning: Python only<br>○ one scale per task | `data_config.target_scale`, `data_config.log_transform` |
 | Sequence input | ✓ `ACGT` or `AGCT` one-hot<br>✓ extra input tracks | `data_config.encoding`, `data_config.use_sequence`; extra tracks in `data_config.inputs` with matching `model_args.input_channels` |
@@ -324,7 +325,7 @@ only" is a library function without a tool, so it cannot be a step yet.
 | Variant effects | ✓ reference and alternate allele scores from a VCF or a table | step `score_variants`: `vcf` or `variants`, `use_folds` |
 | Motif insertion | ✓ response to motifs inserted into the original or a dinucleotide-shuffled sequence | step `score_motif_insertions`: `intervals-path`, `meme-path`, `background-mode` |
 | Edit panel | ◐ Python only (`cerberus.evaluate_locus`): occlusion selectivity, window choice, SNV fidelity, retrieval ratio, block bootstrap and paired differences<br>○ a tool that runs it on a run directory | |
-| Readout | ✓ in a step, nine target modes: log counts, one-vs-rest, pairwise delta, profile window sum, predicted count window sum, profile shape, single bins; task by its index among the sorted target names<br>✓ accessibility branch of a bias wrapper<br>✓ Python: `Quantity` (four outputs, two branches) × `ContrastBasis` (`absolute`, `one_vs_rest`, `pairwise`, `lineage`, `pca`, `custom`)<br>○ quantity and basis by name in a step; lineage, PCA and custom bases are Python only until then<br>○ non-linear "target minus the largest other task" | step `export_tfmodisco_inputs`: `target-mode`, `target-channel`, `target-cond-a`, `target-cond-b`, `window-start`, `window-end`, `chrombpnet-accessibility-only` (or `no-chrombpnet-accessibility-only`).<br>Python: `cerberus.Quantity`, `cerberus.ContrastBasis` |
+| Readout | ✓ in a step, by name: `Quantity` (four outputs, two branches) × `ContrastBasis`. `absolute`, `one_vs_rest` and `pairwise` are built from the task names; a `lineage`, `pca` or custom basis is named by the file it was saved to; a row is named by task (`B_cell`, `B_cell_vs_rest`, `B_cell_minus_T_cell`)<br>✓ accessibility branch of a bias wrapper: read by default when the model has one, so a step is valid with and without a bias branch<br>✓ in a step, nine target modes that fix the quantity and the kind of basis together; task by its index among the sorted target names. A step names its readout one way or the other<br>✓ Python: the same two classes<br>◐ a lineage, PCA or custom basis is built and saved in Python (`ContrastBasis.save`); no tool builds one<br>○ non-linear "target minus the largest other task" | step `export_tfmodisco_inputs`: `quantity`, `branch`, `basis`, `basis-row`, `window-start`, `window-end`.<br>Or: `target-mode`, `target-channel`, `target-cond-a`, `target-cond-b`, `bin-index`, `chrombpnet-accessibility-only` (or `no-chrombpnet-accessibility-only`).<br>Python: `cerberus.Quantity`, `cerberus.ContrastBasis` (`from_name`) |
 | Attribution | ✓ in a step: integrated gradients, in-silico mutagenesis, first-order (Taylor) ISM<br>◐ DeepLIFT-SHAP in a step: BPNet with ReLU only<br>◐ saliency, input × gradient, expected integrated gradients: Python only<br>○ occlusion as a named estimator<br>○ one estimator set for the step and the library | step `export_tfmodisco_inputs`: `attribution-method`, `ig-steps`, `ism-start`, `ism-end`, `split`, `n-examples`, `seed`.<br>Python: `cerberus.interpret` |
 | Attribution checks | ◐ Python only: step and reference convergence, contribution offset, window additivity, map agreement | |
 | Motif discovery | ✓ TF-MoDISco, with the optional report against a motif database | step `run_tfmodisco`: `max-seqlets`, `modisco-window`, `run-report`, `meme-db`, `no-run-motifs` |
@@ -342,7 +343,7 @@ In the order in which each one limits a run from one configuration.
 | Preprocess and train in one invocation | training reads `data_config` as it is when the invocation starts, so a new dataset is two invocations: `preprocess`, then `train` with the `data_config.yaml` that the normalization wrote. Nothing is copied by hand, but the second command names that file | a decision first, because it changes when the configuration is read: the entry would read its files again after the `preprocess` stage |
 | A file cannot replace a mapping | files merge key by key, so a target that the protocol file names and `data_config.yaml` does not is trained as one more task, on a track that was not normalized | the protocol file leaves `data_config.targets` to `data_config.yaml`; a check needs the same decision as the row above |
 | The flags of a step are checked late | a misspelled flag of an `interpret` step is found when that step starts, after training | every tool exposes its parser (`_build_arg_parser()`), and the check before the first stage parses each step with it |
-| Steps name readouts the tools' way | a step takes `target-mode` and a task index; the lineage, PCA and custom bases and the checks are Python only | the attribution tool takes `Quantity` and `ContrastBasis` by name; the edit panel and the checks get a tool |
+| The edit panel and the attribution checks have no tool | occlusion selectivity, retrieval, and the convergence and additivity checks are Python only, so they cannot be steps; a lineage or PCA basis is built in Python too | a tool for each, on a run directory, that names its readout as the attribution tool does (`quantity`, `basis`, `basis-row`; `ContrastBasis.from_name`) |
 | Count-only models in the later stages | `AlphaGenomeFinetune` and `DeepPBMC` train from configuration; `export_bigwig` fails for them, and the other evaluate and interpret tools were not run on them | run them; a tool that reads profile logits takes its readout from `Quantity` instead |
 | A run that ends with NaN weights is not detected | training exits normally (a zero `count_pseudocount` with an empty window does it), and the entry goes on to evaluate and interpret that model | `train_single` raises when the monitored value of the selected checkpoint is not finite |
 | Seeding inside `train_single` | the entry seeds Python, NumPy and torch once per invocation, so fold 1 of a `run.multi` run differs from fold 1 trained alone with the same seed | `train_single` seeds everything from its `seed` argument (this changes every `tools/train_*.py` too) |
@@ -361,8 +362,9 @@ tools, and the example bias model computes the same function as the bias branch 
 into. On a small synthetic genome the entry:
 
 - trains with the test pass at the end, exports a predicted track, the test-fold metrics (equal
-  to those of the test pass) and attribution scores, runs the interpret stage alone on the
-  finished run, trains a second fold next to the first, and repeats a run exactly from its seed;
+  to those of the test pass) and attribution scores (named by target mode and by quantity and
+  basis, with equal scores), runs the interpret stage alone on the finished run, trains a
+  second fold next to the first, and repeats a run exactly from its seed;
 - normalizes the tracks in a `preprocess` invocation and trains on them in the next one, from
   the `data_config.yaml` the step wrote.
 

@@ -26,6 +26,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pybigtools
 import pyfaidx
 import pytest
@@ -861,6 +862,18 @@ def test_example_stages_compose_into_tool_commands():
             "interpret.attributions.no-off-simplex-gradient-correction=true",
             "single component: attribution",
         ),
+        # The readout by name: each part is one key, so swapping it is one component.
+        (
+            "interpret.attributions.quantity=profile_shape",
+            "single component: readout.quantity",
+        ),
+        ("interpret.attributions.branch=total", "single component: readout.quantity"),
+        ("interpret.attributions.basis=pairwise", "single component: readout.basis"),
+        (
+            "interpret.attributions.basis-row=T_cell_vs_rest",
+            "single component: readout.basis",
+        ),
+        # By --target-mode, one key names the quantity and the kind of basis together.
         ("interpret.attributions.target-channel=1", "single component: readout.basis"),
         (
             "interpret.attributions.window-start=100",
@@ -1120,7 +1133,23 @@ def test_end_to_end_train_evaluate_interpret(
                     "target-mode": "log_counts",
                     "target-channel": 0,
                     "output-dir": "${run.dir}/interpret/a",
-                }
+                },
+                # The same readout by name: the quantity, and a row of a basis by task.
+                "by_name": {
+                    "tool": "export_tfmodisco_inputs",
+                    "checkpoint-dir": "${run.dir}",
+                    "fold": "${genome_config.fold_args.test_fold}",
+                    "split": "test",
+                    "n-examples": 4,
+                    "batch-size": 4,
+                    "num-workers": 0,
+                    "device": "cpu",
+                    "attribution-method": "ism",
+                    "quantity": "log_counts",
+                    "basis": "absolute",
+                    "basis-row": "a",
+                    "output-dir": "${run.dir}/interpret/a_by_name",
+                },
             },
         },
     )
@@ -1201,6 +1230,29 @@ def test_end_to_end_train_evaluate_interpret(
         export_metrics.main([str(out), "--fold", "2", "--device", "cpu"])
     with pytest.raises(FileNotFoundError, match="is not a run directory"):
         export_metrics.main([str(tmp_path), "--device", "cpu"])
+
+    # The readout named by its parts gives the scores of the --target-mode that fixes the
+    # same parts, and records them as the readout of cerberus.components.
+    by_mode, by_name = out / "interpret" / "a", out / "interpret" / "a_by_name"
+    torch.testing.assert_close(
+        torch.from_numpy(np.load(by_name / "shap.npz")["arr_0"]),
+        torch.from_numpy(np.load(scores)["arr_0"]),
+        rtol=1e-5,
+        atol=1e-6,
+    )
+    named = json.loads((by_name / "attribution_meta.json").read_text())
+    assert named["readout"] == {
+        "quantity": {"output": "log_counts", "branch": "total"},
+        "basis": {"kind": "absolute", "row": "a"},
+    }
+    assert "target_mode" not in named
+    positional = json.loads((by_mode / "attribution_meta.json").read_text())
+    assert (positional["target_mode"], positional["target_channels"]) == (
+        "log_counts",
+        [0],
+    )
+    assert "readout" not in positional
+
     # Each stage leaves a record that repeats the run from that stage on.
     recorded = {
         stage: yaml.safe_load((out / f"{stage}.yaml").read_text())["run"]["stages"]
