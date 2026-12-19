@@ -50,7 +50,7 @@ flowchart TB
         direction LR
         P1["<b>Signal tracks</b><br/>✓ scATAC pseudobulk:<br/>Tn5 insertions or fragment coverage<br/>◐ bulk ATAC: read coverage<br/>○ bulk Tn5 insertion tracks"]:::partial
         P2["<b>Peak set</b><br/>◐ MACS3 per group<br/>and merged consensus"]:::partial
-        P3["<b>Track normalization</b><br/>✓ constitutive anchors,<br/>fitted on the training folds<br/>◐ target_scale copied by hand"]:::partial
+        P3["<b>Track normalization</b><br/>✓ constitutive anchors,<br/>fitted on the training folds<br/>✓ data_config.yaml: tracks and<br/>target_scale, for training<br/>◐ one fit per split (run.multi)"]:::partial
         P1 --> P2 --> P3
     end
 
@@ -96,7 +96,7 @@ flowchart TB
     RECORD["<b>RECORD AND COMPARE</b><br/>✓ &lt;stage&gt;.yaml: what was asked<br/>✓ hparams.yaml: what was built<br/>✓ components.describe · diff · label<br/>○ comparison table with noise floors"]:::partial
 
     CFG ==> PRE
-    PRE -.->|"by hand today:<br/>track paths, target_scale"| TRAIN
+    PRE ==>|"data_config.yaml:<br/>tracks, target_scale<br/>(a file of the next invocation)"| TRAIN
     CFG ==> TRAIN ==> RUN
     RUN ==> EVAL ==> RECORD
     RUN ==> INT ==> RECORD
@@ -112,9 +112,9 @@ flowchart TB
 ```
 
 A box is green only when every option listed for it is implemented. A box is a summary; the
-[tables](#swappable-parts) are complete. The configuration feeds every stage; the thick arrows
-are the files one stage leaves for the next, and the dotted arrow is the one hand-off that is
-not automatic.
+[tables](#swappable-parts) are complete. The configuration feeds every stage, and the arrows are
+the files one stage leaves for the next. Preprocessing leaves `data_config.yaml`, which the next
+invocation takes as one of its configuration files.
 
 ## The configuration
 
@@ -224,12 +224,24 @@ python tools/run_experiment.py ... --dry-run
   stages from it, set `run.stages`. It records the last invocation of that stage. An
   `hparams.yaml` can be passed back too, but it holds the five blocks only: give the seed
   (`--set seed=...`, else 42) and the `run` block with it.
-- **Preprocessing is an invocation of its own.** Training reads `data_config` as written, not
-  what the preprocess steps produce, so run `--set run.stages=preprocess` first and then put the
-  track paths and `target_scale` into `data_config`. A `preprocess` block that is passed runs
-  on every invocation unless `run.stages` leaves it out, and the entry warns when it runs
-  together with `train`. Keep the block in a file of its own, and pass that file only to make
-  the tracks.
+- **Preprocessing is an invocation of its own, and hands its result over as a file.** Training
+  reads `data_config` as it is when the invocation starts, so the tracks are made first:
+
+    ```bash
+    python tools/run_experiment.py protocol.yaml examples/configs/preprocess_scatac.yaml \
+        --set run.stages=preprocess
+    python tools/run_experiment.py protocol.yaml /path/to/pseudobulk_normalized/data_config.yaml \
+        recipe.yaml model.yaml --set run.dir=runs/x
+    ```
+
+    The normalization step writes `data_config.yaml` into its output directory: the normalized
+    tracks and their `target_scale`, as the `data_config` keys of a configuration. Passed after
+    the protocol file, it sets both, and nothing is copied by hand. Files merge key by key, so
+    leave `data_config.targets` out of the protocol file (or give it the names of the groups):
+    a target named there and not in `data_config.yaml` would stay. A `preprocess` block that is
+    passed runs on every invocation unless `run.stages` leaves it out, and the entry warns when
+    it runs together with `train`. Keep the block in a file of its own, and pass that file only
+    to make the tracks.
 - **A protocol of two training runs is two configurations**: a bias model and then the model
   that uses it, or a Base stage and then a Fine stage. The second names the first run's
   `fold_k/model.pt` in `model_config.pretrained`.
@@ -269,7 +281,7 @@ four rows are steps of the `preprocess` stage; the rest are keys of the training
 |---|---|---|
 | Signal tracks from scATAC fragments | ✓ Tn5 insertion sites<br>✓ fragment coverage<br>◐ `paired-insertion`: offered, fails in the SnapATAC2 backend<br>✓ Tn5 shift: default, none, custom<br>✓ blacklist<br>✓ raw, CPM, RPKM, BPM | step `scatac_pseudobulk`: `counting-strategy`, `shift-left`, `shift-right`, `no-shift`, `blacklist`, `normalization`, `groupby`, `groups` |
 | Peak set | ◐ MACS3 per-group peaks and merged consensus (needs `macs3`; no test) | step `scatac_pseudobulk`: `call-peaks`, `peak-qvalue`, `no-merge` |
-| Track normalization | ✓ constitutive-anchor weights fitted on the training folds or on all peaks<br>✓ anchor set per group or shared<br>✓ reference max, median, mean<br>◐ the fitted `target_scale` is copied into `data_config.target_scale` by hand<br>◐ fitted for one split: with `run.multi`, the training folds of the other folds differ from the ones the fit used | step `scatac_normalize_pseudobulk`: `fit-peaks`, `anchor-set`, `reference-strategy`, and the fold flags as references to `genome_config` |
+| Track normalization | ✓ constitutive-anchor weights fitted on the training folds or on all peaks<br>✓ anchor set per group or shared<br>✓ reference max, median, mean<br>✓ the normalized tracks and the fitted `target_scale` are written as `data_config.yaml`, a configuration file for the next invocation<br>◐ tracks that were CPM already (`input-scale: cpm`): `target_scale` is not known, and the file names the tracks only<br>◐ fitted for one split: with `run.multi`, the training folds of the other folds differ from the ones the fit used | step `scatac_normalize_pseudobulk`: `fit-peaks`, `anchor-set`, `reference-strategy`, and the fold flags as references to `genome_config` |
 | Signal tracks from bulk ATAC | ◐ read coverage from BAM (`bamCoverage`, no Tn5 shift)<br>○ BAM to Tn5 insertion tracks | step `preprocess_bam_bed_for_cerberus`; its repeated flags go in `args: [--bam, r1.bam, --bam, r2.bam, --bed, peaks.bed]` |
 | Genome | ✓ human and mouse through the `species` short form<br>✓ any genome in the full form | `genome_config.species` with `fasta_path`, or `allowed_chroms` + `chrom_sizes` |
 | Excluded regions | ✓ any number of BED lists | `genome_config.exclude_intervals` |
@@ -327,7 +339,8 @@ In the order in which each one limits a run from one configuration.
 
 | Gap | Effect today | Smallest change that closes it |
 |---|---|---|
-| Preprocessing results reach training by hand | `target_scale` and the track and peak paths are typed into `data_config`, so `preprocess` and `train` of a new dataset are two invocations | the normalization tool writes its result as a `data_config` fragment, which the next invocation takes as a file |
+| Preprocess and train in one invocation | training reads `data_config` as it is when the invocation starts, so a new dataset is two invocations: `preprocess`, then `train` with the `data_config.yaml` that the normalization wrote. Nothing is copied by hand, but the second command names that file | a decision first, because it changes when the configuration is read: the entry would read its files again after the `preprocess` stage |
+| A file cannot replace a mapping | files merge key by key, so a target that the protocol file names and `data_config.yaml` does not is trained as one more task, on a track that was not normalized | the protocol file leaves `data_config.targets` to `data_config.yaml`; a check needs the same decision as the row above |
 | The flags of a step are checked late | a misspelled flag of an `interpret` step is found when that step starts, after training | every tool exposes its parser (`_build_arg_parser()`), and the check before the first stage parses each step with it |
 | Steps name readouts the tools' way | a step takes `target-mode` and a task index; the lineage, PCA and custom bases and the checks are Python only | the attribution tool takes `Quantity` and `ContrastBasis` by name; the edit panel and the checks get a tool |
 | Count-only models in the later stages | `AlphaGenomeFinetune` and `DeepPBMC` train from configuration; `export_bigwig` fails for them, and the other evaluate and interpret tools were not run on them | run them; a tool that reads profile logits takes its readout from `Quantity` instead |
@@ -345,10 +358,13 @@ three bias modes and four objectives builds from configuration and runs a forwar
 pass (the swap matrix); the example files compose, every flag of their steps is a flag of its
 tool, their normalization and interpretation steps are accepted by the parsers of their
 tools, and the example bias model computes the same function as the bias branch it is loaded
-into. On a small synthetic genome the entry trains with the test pass at the end, exports a
-predicted track, the test-fold metrics (equal to those of the test pass) and attribution scores,
-runs the interpret stage alone on the finished run, trains a second fold next to the first, and
-repeats a run exactly from its seed.
+into. On a small synthetic genome the entry:
+
+- trains with the test pass at the end, exports a predicted track, the test-fold metrics (equal
+  to those of the test pass) and attribution scores, runs the interpret stage alone on the
+  finished run, trains a second fold next to the first, and repeats a run exactly from its seed;
+- normalizes the tracks in a `preprocess` invocation and trains on them in the next one, from
+  the `data_config.yaml` the step wrote.
 
 The other tools were not run through the entry.
 

@@ -27,6 +27,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of the `evaluate` stage for single-task and multi-task models alike. With
   the seed of the training run it reproduces the test pass of that run, and
   with `--split val` the validation of the selected epoch.
+- **`tools/scatac_normalize_pseudobulk.py` writes `data_config.yaml`, the
+  hand-off to training.** The file holds the normalized tracks (by absolute
+  path) and `target_scale` under `data_config`, as a configuration file for
+  `tools/run_experiment.py`: passed after the protocol file, it makes
+  training read the tracks of the preprocess stage at their count scale, and
+  nothing is copied by hand. With `--input-scale cpm` it names the tracks
+  only. Running the tool again on existing outputs writes the file from
+  `normalization_metadata.json` without touching the tracks.
 - **`ContrastBasis.from_name(name, tasks)`**: the basis a configuration or a
   command line names. `absolute`, `one_vs_rest` and `pairwise` (both orders of
   every pair) are built from the task names; any other value is the path of a
@@ -83,8 +91,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `CLAUDE.md` and `AGENTS.md` require refactors to follow it.
   `tests/test_experiment.py` builds four accessibility trunks x three bias
   modes x four objectives from configuration (a forward and a backward pass
-  each) and runs train, evaluate and interpret end to end on a synthetic
-  genome on the CPU.
+  each) and runs preprocess, train, evaluate and interpret end to end on a
+  synthetic genome on the CPU.
 - **`Quantity("log_counts")` reads scalar log-count models
   (`AlphaGenomeFinetune`); new `cerberus.output.LogCountOutput`.**
   `Quantity.predicted` took only a profile + count output, so
@@ -214,6 +222,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`WeightedReadout` refuses values of another width than its weights.** A
   model with one shared count per sequence (`(B, 1)`) was broadcast over the
   weights of `T` tasks and attributed without an error; it now raises.
+- **`examples/configs/`**: `preprocess_scatac.yaml` makes raw insertion
+  tracks, so the normalization knows the library sizes and writes
+  `target_scale` into `data_config.yaml`.
 - **`train_single` reads the held-out folds from `genome_config.fold_args`**
   (`cerberus.train.resolve_folds`). `test_fold` and `val_fold` now default to
   `None`: an argument wins, then `genome_config.fold_args`; without either the

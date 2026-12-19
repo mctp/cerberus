@@ -1024,6 +1024,63 @@ def test_end_to_end_trunk_bias_objective_pretraining(
 
 
 @pytest.mark.filterwarnings("ignore")
+def test_end_to_end_preprocess_hands_its_tracks_to_training(
+    tiny: dict[str, Any], tmp_path: Path
+):
+    """Two invocations and nothing copied by hand. The preprocess stage normalizes the
+    tracks on the training folds of the experiment and writes data_config.yaml; the next
+    invocation takes that file and trains on those tracks at their count scale."""
+    normalized = tmp_path / "normalized"
+    preprocess = _write(
+        tmp_path / "preprocess.yaml",
+        {
+            "preprocess": {
+                "normalize": {
+                    "tool": "scatac_normalize_pseudobulk",
+                    "args": [str(tiny["root"]), str(normalized)],
+                    "peaks": "${sampler_config.sampler_args.intervals_path}",
+                    "library-size-source": "bigwig-sum",
+                    "target-region-width": 0,
+                    "top-k-percent": 1.0,
+                    "gini-std-threshold": -10,
+                    "min-anchor-peaks": 1,
+                    "no-copy-peaks": True,
+                    "species": "${genome_config.species}",
+                    "fold-type": "${genome_config.fold_type}",
+                    "num-folds": "${genome_config.fold_args.k}",
+                    "test-fold": "${genome_config.fold_args.test_fold}",
+                    "val-fold": "${genome_config.fold_args.val_fold}",
+                }
+            }
+        },
+    )
+    out = tmp_path / "run"
+    _run(tiny, out, str(preprocess), "--set", "run.stages=preprocess")
+    assert not (out / "fold_0").exists()  # nothing is trained by this invocation
+
+    fragment = normalized / "data_config.yaml"
+    reported = json.loads((normalized / "normalization_metadata.json").read_text())
+    assert reported["target_scale"] > 0 and reported["target_scale"] != 1.0
+    assert load_experiment([fragment])["data_config"] == {
+        "targets": {task: str((normalized / f"{task}.bw").resolve()) for task in TASKS},
+        "target_scale": reported["target_scale"],
+    }
+
+    # The file is one more configuration file, after the protocol.
+    _run(tiny, out, str(fragment))
+    hparams = yaml.safe_load(
+        (out / "fold_0" / "lightning_logs" / "version_0" / "hparams.yaml").read_text()
+    )
+    assert hparams["data_config"]["targets"] == {
+        task: str((normalized / f"{task}.bw").resolve()) for task in TASKS
+    }
+    assert hparams["data_config"]["target_scale"] == pytest.approx(
+        reported["target_scale"]
+    )
+    assert (out / "fold_0" / "model.pt").exists()
+
+
+@pytest.mark.filterwarnings("ignore")
 def test_end_to_end_train_evaluate_interpret(
     tiny: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ):

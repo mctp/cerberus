@@ -6,9 +6,19 @@
 # the fold flags refer to genome_config (with bed_partition, add
 # `fold-bed: ${genome_config.fold_args.path}`).
 #
-# Run this stage on its own first (--set run.stages=preprocess). Then copy `target_scale` from
-# normalization_metadata.json into data_config.target_scale and point data_config.targets at
-# the normalized tracks: training reads data_config as written, not what these steps produce.
+# Run this stage on its own first (--set run.stages=preprocess). The last step writes
+# data_config.yaml into its output directory: the normalized tracks and their count scale
+# (target_scale), as the data_config keys of a configuration. Give that file to the next
+# invocation after the protocol file, and training reads what these steps made:
+#
+#   python tools/run_experiment.py examples/configs/protocol_atac_multitask.yaml \
+#       /path/to/pseudobulk_normalized/data_config.yaml \
+#       examples/configs/recipe_adam.yaml examples/configs/model_bpnet.yaml \
+#       examples/configs/run_gpu.yaml --set run.stages=train --set run.dir=runs/bpnet
+#
+# Files merge key by key. The tasks are the groups of `groupby`; a target that the protocol
+# file names and data_config.yaml does not would stay, so leave data_config.targets out of
+# the protocol file, or give it the names of the groups.
 
 preprocess:
   pseudobulk:
@@ -17,13 +27,14 @@ preprocess:
     genome: ${genome_config.name}
     groupby: cell_type
     counting-strategy: insertion      # Tn5 insertion sites; fragment = fragment coverage
-    normalization: CPM
+    normalization: raw                # counts: the next step reads the library sizes from
+                                      # them and reports target_scale (not known from CPM)
     blacklist: ${genome_config.exclude_intervals.blacklist}
     call-peaks: true
   normalize:
     tool: scatac_normalize_pseudobulk
     args: [/path/to/pseudobulk, /path/to/pseudobulk_normalized]
-    input-scale: cpm
+    input-scale: raw
     fit-peaks: train
     species: ${genome_config.species}
     fold-type: ${genome_config.fold_type}

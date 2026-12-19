@@ -274,11 +274,47 @@ target_scale = mean(library_size[group] for group in groups) / 1e6
 ```
 
 The tool does not write a second set of BigWigs for this. It records
-`target_scale` in `normalization_metadata.json` and logs it; pass the value to
-training (`--target-scale` in the `train_*` tools, `DataConfig.target_scale` in
-code), where the `Scale` transform multiplies the targets as they are loaded.
+`target_scale` in `normalization_metadata.json` and logs it. Training takes the
+value as `data_config.target_scale` (`--target-scale` in the `train_*` tools),
+where the `Scale` transform multiplies the targets as they are loaded.
 One constant for all groups keeps their relative normalisation. `target_scale`
 is `null` when `--input-scale cpm` is used and the library sizes are unknown.
+
+### Handing the result to training (`data_config.yaml`)
+
+The tool writes `data_config.yaml` into its output directory. It is a
+configuration file for `tools/run_experiment.py`
+([architecture plan](experiment_components.md)) that holds the two results of
+this step under `data_config`: the normalized track of every group, by absolute
+path, and `target_scale`.
+
+```yaml
+# Written by tools/scatac_normalize_pseudobulk.py: ...
+data_config:
+  targets:
+    B_cell: /data/pseudobulk_normalized/B_cell.bw
+    Monocyte: /data/pseudobulk_normalized/Monocyte.bw
+  target_scale: 516.733
+```
+
+Pass it after the protocol file, and training reads the tracks this step made at
+their count scale, with nothing copied by hand:
+
+```bash
+python tools/run_experiment.py protocol.yaml \
+    /data/pseudobulk_normalized/data_config.yaml recipe.yaml model.yaml \
+    --set run.dir=runs/x
+```
+
+- The tasks are the groups, and a model gets them as its `output_channels`.
+- Configuration files merge key by key. Leave `data_config.targets` out of the
+  protocol file, or give it the same task names: a target named there and not
+  here would stay, as one more task on a track that was not normalized.
+- With `--input-scale cpm` the file names the tracks only, and
+  `data_config.target_scale` stays as the protocol file writes it.
+- Outputs of an earlier version of the tool have no such file. Running the same
+  command again writes it from `normalization_metadata.json` and leaves the
+  tracks as they are.
 
 ### Group-specific peaks (`--specific-gini-std`)
 
@@ -303,6 +339,7 @@ Outputs per group:
 | `normalization_summary.tsv` | Per-group: library size, CPM scale, anchor count, baseline weight, final scale |
 | `constitutive_anchor_peaks.tsv` | Diagnostic: chosen anchor peak indices and Gini values |
 | `normalization_metadata.json` | All parameters + summary counts |
+| `data_config.yaml` | The normalized tracks and `target_scale` as a configuration file for `tools/run_experiment.py` |
 | `targets.json` | Ready-to-use `{group: {bigwig, peaks}}` spec for `tools/train_chrombpnet_multitask.py` |
 
 The output `targets.json` plugs directly into [tools/train_chrombpnet_multitask.py](usage.md#generic-training-tools).

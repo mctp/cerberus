@@ -15,6 +15,10 @@ from pathlib import Path
 
 import numpy as np
 import pybigtools
+import yaml
+
+from cerberus.config import DataConfig
+from cerberus.experiment import load_experiment
 
 _TOOLS_DIR = Path(__file__).resolve().parent.parent / "tools"
 if str(_TOOLS_DIR) not in sys.path:
@@ -27,6 +31,7 @@ from tools.scatac_normalize_pseudobulk import (  # noqa: E402
     _gini_per_peak,
     _parse_args,
     _training_peak_mask,
+    _write_data_config,
     main,
 )
 
@@ -354,6 +359,77 @@ def test_main_writes_no_specific_peaks_by_default(tmp_path: Path):
 def test_main_reports_no_target_scale_for_cpm_inputs(tmp_path: Path):
     _summary, metadata = _normalize(tmp_path, "--num-folds", "3", "--input-scale", "cpm")
     assert metadata["target_scale"] is None
+    # The hand-off then names the tracks only, so the configured target_scale stays.
+    fragment = load_experiment([tmp_path / "out" / "data_config.yaml"])
+    assert set(fragment["data_config"]) == {"targets"}
+
+
+# ---------------------------------------------------------------------------
+# data_config.yaml: the hand-off to training
+# ---------------------------------------------------------------------------
+
+# The data_config of a protocol file that leaves the tracks to the normalization.
+_PROTOCOL_DATA_CONFIG = {
+    "inputs": {},
+    "input_len": 256,
+    "output_len": 128,
+    "max_jitter": 0,
+    "output_bin_size": 1,
+    "encoding": "ACGT",
+    "log_transform": False,
+    "reverse_complement": False,
+    "use_sequence": True,
+    "target_scale": 1.0,
+}
+
+
+def test_main_writes_the_data_config_fragment(tmp_path: Path):
+    """The tracks and the count scale reach training as a configuration file: laid over a
+    protocol file, the fragment fills ``data_config.targets`` and replaces ``target_scale``."""
+    _summary, metadata = _normalize(tmp_path, "--num-folds", "3")
+    out = tmp_path / "out"
+    fragment = out / "data_config.yaml"
+    assert load_experiment([fragment])["data_config"] == {
+        "targets": {"a": str((out / "a.bw").resolve()), "b": str((out / "b.bw").resolve())},
+        "target_scale": metadata["target_scale"],
+    }
+    assert fragment.read_text().startswith("# Written by tools/scatac_normalize_pseudobulk.py")
+
+    protocol = tmp_path / "protocol.yaml"
+    protocol.write_text(yaml.safe_dump({"data_config": _PROTOCOL_DATA_CONFIG}))
+    data_config = DataConfig.model_validate(
+        load_experiment([protocol, fragment])["data_config"]
+    )
+    assert sorted(data_config.targets) == ["a", "b"]
+    assert data_config.targets["a"] == (out / "a.bw").resolve()
+    assert data_config.target_scale == pytest_approx((600 + 2200) / 2 / 1e6)
+    assert data_config.input_len == 256  # the rest of the protocol is kept
+
+
+def test_main_adds_the_fragment_to_existing_outputs(tmp_path: Path):
+    """Outputs of an earlier version have no fragment. Running the same command again
+    writes it from the record, without touching the tracks."""
+    _normalize(tmp_path, "--num-folds", "3")
+    out = tmp_path / "out"
+    fragment, track = out / "data_config.yaml", out / "a.bw"
+    written, track_time = fragment.read_text(), track.stat().st_mtime_ns
+    fragment.unlink()
+    main(
+        [str(tmp_path / "pseudobulk"), str(out), "--peaks", str(tmp_path / "peaks.bed"),
+         "--num-folds", "3"]
+    )  # fmt: skip
+    assert fragment.read_text() == written
+    assert track.stat().st_mtime_ns == track_time
+
+
+def test_data_config_fragment_keeps_group_names_as_strings(tmp_path: Path):
+    """Cluster ids and names that YAML would read as numbers or booleans stay task names."""
+    groups = ["0", "10", "1e5", "no", "B cell"]
+    path = _write_data_config(tmp_path, groups, 2.5)
+    data_config = load_experiment([path])["data_config"]
+    assert sorted(data_config["targets"]) == sorted(groups)
+    assert data_config["targets"]["1e5"] == str((tmp_path / "1e5.bw").resolve())
+    assert data_config["target_scale"] == 2.5
 
 
 # ---------------------------------------------------------------------------

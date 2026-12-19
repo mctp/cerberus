@@ -23,9 +23,18 @@ peaks of the validation and test folds never enter the fit.  Pass the split
 the model will be trained with.  ``--fit-peaks all`` uses every peak given.
 
 The output BigWigs are on the CPM scale.  ``normalization_metadata.json``
-records ``target_scale`` (mean library size / 1e6); pass it to training as
-``--target-scale`` to put the targets back on a count-like scale without
-writing a second set of BigWigs.
+records ``target_scale`` (mean library size / 1e6), which puts the targets back
+on a count-like scale at training time without a second set of BigWigs.
+
+``data_config.yaml`` hands the result to training: it holds the normalized
+tracks and ``target_scale`` as the ``data_config`` keys of an experiment
+configuration, so ``tools/run_experiment.py`` takes it as a configuration file
+and nothing is copied by hand (``docs/experiment_components.md``)::
+
+    python tools/run_experiment.py protocol.yaml \\
+        path/to/pseudobulk_cpm_constitutive/data_config.yaml model.yaml ...
+
+The ``train_*`` tools take the same value as ``--target-scale``.
 
 Output layout:
     output_dir/
@@ -36,6 +45,7 @@ Output layout:
         normalization_metadata.json
         constitutive_anchor_peaks.tsv
         specific_peaks.bed                 # with --specific-gini-std
+        data_config.yaml                   # tracks + target_scale, for run_experiment.py
         targets.json                       # multi-task training convenience
 
 Usage:
@@ -69,7 +79,7 @@ from collections.abc import Sequence
 from functools import reduce
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 import pybigtools
@@ -694,6 +704,54 @@ def _write_targets_json(
         handle.write("\n")
 
 
+_DATA_CONFIG_NAME = "data_config.yaml"
+_DATA_CONFIG_HEADER = """\
+# Written by tools/scatac_normalize_pseudobulk.py: the normalized tracks and their count
+# scale, as the data_config keys of an experiment configuration. Pass this file to
+# tools/run_experiment.py after the protocol file:
+#
+#   python tools/run_experiment.py protocol.yaml {name} model.yaml ...
+#
+# Files merge key by key: a target that an earlier file names and this one does not is kept,
+# so the protocol file should leave data_config.targets to this file.
+"""
+
+
+def _write_data_config(
+    output_dir: Path, groups: Sequence[str], target_scale: float | None
+) -> Path:
+    """Write ``output_dir/data_config.yaml``, the hand-off to training.
+
+    The file is a fragment of an experiment configuration
+    (``docs/experiment_components.md``): ``data_config.targets`` names the normalized
+    track of every group by its absolute path, and ``data_config.target_scale`` is the
+    count scale of this normalization.  ``target_scale`` is left out when it is not
+    known (``--input-scale cpm``), so the value of the protocol file stays.
+    """
+    from cerberus.experiment import dump_experiment
+
+    data_config: dict[str, Any] = {
+        "targets": {
+            group: str((output_dir / f"{group}.bw").resolve()) for group in sorted(groups)
+        }
+    }
+    if target_scale is not None:
+        data_config["target_scale"] = float(target_scale)
+    path = output_dir / _DATA_CONFIG_NAME
+    path.write_text(
+        _DATA_CONFIG_HEADER.format(name=path)
+        + dump_experiment({"data_config": data_config})
+    )
+    if target_scale is None:
+        logger.warning(
+            "target_scale is not known for --input-scale cpm: %s names the tracks only, "
+            "and data_config.target_scale stays as the configuration writes it",
+            path,
+        )
+    logger.info("Wrote configuration fragment for training: %s", path)
+    return path
+
+
 def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
@@ -1000,6 +1058,12 @@ def main(argv: Sequence[str] | None = None) -> None:
         "normalized pseudobulks",
     ):
         logger.info("All normalized outputs already exist. Nothing to do.")
+        if not (output_dir / _DATA_CONFIG_NAME).exists():
+            # Outputs written before this file existed: it follows from the record.
+            recorded = json.loads((output_dir / "normalization_metadata.json").read_text())
+            _write_data_config(
+                output_dir, recorded.get("groups", groups), recorded.get("target_scale")
+            )
         return
 
     consensus_peaks = _resolve_consensus_peaks(pseudobulk_dir, args.peaks)
@@ -1186,13 +1250,16 @@ def main(argv: Sequence[str] | None = None) -> None:
     with (output_dir / "normalization_metadata.json").open("w") as handle:
         json.dump(metadata, handle, indent=2)
         handle.write("\n")
+    _write_data_config(output_dir, groups, target_scale)
 
     logger.info("Wrote summary: %s", output_dir / "normalization_summary.tsv")
     if target_scale is not None:
         logger.info(
-            "Output BigWigs are on the CPM scale; train with --target-scale %.6f "
-            "(mean library size / 1e6) for count-like targets",
+            "Output BigWigs are on the CPM scale; train with target_scale %.6f "
+            "(mean library size / 1e6) for count-like targets: %s holds it, and the "
+            "train_* tools take it as --target-scale",
             target_scale,
+            output_dir / _DATA_CONFIG_NAME,
         )
     logger.info("Wrote anchor diagnostics: %s", output_dir / "constitutive_anchor_peaks.tsv")
     logger.info("All done.")

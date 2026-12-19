@@ -28,7 +28,9 @@ data_config:
   encoding: ACGT
   log_transform: false
   use_sequence: true
-  target_scale: 1.0                   # tools/scatac_normalize_pseudobulk.py reports it
+  target_scale: 1.0                   # tracks made by the preprocess stage: pass the
+                                      # data_config.yaml of scatac_normalize_pseudobulk.py
+                                      # after this file. It sets targets and target_scale.
 
 sampler_config:
   sampler_type: peak
