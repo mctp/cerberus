@@ -338,6 +338,10 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 - **`class DeepPBMC(nn.Module)`** — CREsted DeepPBMC peak-regression architecture.
 - **`class DeepPBMCMetricCollection(MetricCollection)`** — CREsted metrics for scalar DeepPBMC peak-regression outputs.
 
+### `cerberus.models.film`
+
+- **`class MultitaskFiLM(nn.Module)`** — One single-output trunk, run once per task and conditioned on a task embedding.
+
 ### `cerberus.models.pomeranian`
 
 - **`class Pomeranian(nn.Module)`** — Pomeranian: A lightweight model mirroring BPNet (valid padding) but using modern components.

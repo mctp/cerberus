@@ -94,6 +94,16 @@ NO_BIAS: dict[str, tuple[str, dict[str, Any]]] = {
     "cherimoya": ("cerberus.models.cherimoya_native.CherimoyaNative", {}),
 }
 BIAS_MODES = ("none", "profile_and_counts", "profile_only")
+# Task structure. "heads": one output channel per task on a shared trunk. "film": one
+# single-output trunk that runs once per task, conditioned on a task embedding at the named
+# modules of the trunk (cerberus.models.film.MultitaskFiLM).
+TASK_STRUCTURES = ("heads", "film")
+FILM_SITES: dict[str, list[str]] = {
+    "bpnet": ["iconv_dropout", "res_layers"],
+    "pomeranian_rms": ["stem.0", "stem.1", "layers"],
+    "pomeranian_group": ["stem.0", "stem.1", "layers"],
+    "cherimoya": ["igelu", "blocks"],
+}
 OBJECTIVES: dict[str, tuple[str, dict[str, Any]]] = {
     "profile_count": (
         "cerberus.models.bpnet.MultitaskBPNetLoss",
@@ -120,12 +130,27 @@ OBJECTIVES: dict[str, tuple[str, dict[str, Any]]] = {
 
 
 def model_block(
-    trunk: str, bias: str, objective: str = "profile_count"
+    trunk: str,
+    bias: str,
+    objective: str = "profile_count",
+    task_structure: str = "heads",
 ) -> dict[str, Any]:
-    """The ``model_config`` block of one trunk x Tn5 bias x objective combination."""
+    """The ``model_config`` block of one trunk x task structure x Tn5 bias x objective
+    combination."""
     trunk_cls, trunk_args = TRUNKS[trunk]
+    no_bias = NO_BIAS[trunk]
+    if task_structure == "film":
+        # The conditioned model takes the place of the trunk, with or without a bias
+        # branch; the trunk and its arguments move into the arguments of that model.
+        trunk_args = {
+            "trunk_cls": trunk_cls,
+            "trunk_args": trunk_args,
+            "sites": FILM_SITES[trunk],
+        }
+        trunk_cls = "cerberus.models.film.MultitaskFiLM"
+        no_bias = (trunk_cls, {})
     if bias == "none":
-        model_cls, extra = NO_BIAS[trunk]
+        model_cls, extra = no_bias
         model_args = {**trunk_args, **extra}
     else:
         model_cls = "cerberus.models.chrombpnet.MultitaskChromBPNet"
@@ -137,7 +162,7 @@ def model_block(
         }
     loss_cls, loss_args = OBJECTIVES[objective]
     return {
-        "name": f"{trunk}-{bias}-{objective}",
+        "name": f"{trunk}-{task_structure}-{bias}-{objective}",
         "model_cls": model_cls,
         "loss_cls": loss_cls,
         "loss_args": loss_args,
@@ -188,11 +213,41 @@ def _one_step(model_block_: dict[str, Any], data_config: DataConfig) -> torch.Te
 
 @pytest.mark.parametrize("objective", sorted(OBJECTIVES))
 @pytest.mark.parametrize("bias", BIAS_MODES)
+@pytest.mark.parametrize("task_structure", TASK_STRUCTURES)
 @pytest.mark.parametrize("trunk", sorted(TRUNKS))
-def test_swap_matrix_builds_and_steps(trunk: str, bias: str, objective: str):
-    """trunk x Tn5 bias x objective: each cell is a configuration, not a script."""
-    loss = _one_step(model_block(trunk, bias, objective), _data_config())
+def test_swap_matrix_builds_and_steps(
+    trunk: str, task_structure: str, bias: str, objective: str
+):
+    """trunk x task structure x Tn5 bias x objective: each cell is a configuration, not a
+    script."""
+    block = model_block(trunk, bias, objective, task_structure)
+    assert components.unmapped({"model_config": block}) == []
+    loss = _one_step(block, _data_config())
     assert torch.isfinite(loss)
+
+
+def test_swap_matrix_labels_the_parts_of_a_conditioned_model():
+    """Within FiLM conditioning, where the task enters is the task structure and the trunk's
+    own arguments are the architecture. Heads against FiLM changes the class that is built,
+    and the label says so."""
+
+    def block(**film: Any) -> dict[str, Any]:
+        model = model_block(
+            "pomeranian_group", "profile_and_counts", task_structure="film"
+        )
+        model["model_args"]["accessibility_args"].update(film)
+        return {"model_config": model}
+
+    def label(a: dict[str, Any], b: dict[str, Any]) -> str:
+        return components.label(components.diff(a, b))
+
+    base = block()
+    assert label(base, block(sites=["layers"])) == "single component: task_structure"
+    assert label(base, block(embedding_dim=4)) == "single component: task_structure"
+    wider = block(trunk_args={**TRUNKS["pomeranian_group"][1], "filters": 16})
+    assert label(base, wider) == "single component: architecture"
+    heads = {"model_config": model_block("pomeranian_group", "profile_and_counts")}
+    assert label(base, heads) == "confounded: architecture + task_structure"
 
 
 def test_swap_matrix_single_task_keeps_the_bias_branch():
@@ -657,6 +712,11 @@ MODELS = {
         "model_pomeranian_bias.yaml",
         "objective_softmax_kl.yaml",
     ],
+    "pomeranian_film_softmax_kl": [
+        "recipe_adam.yaml",
+        "model_pomeranian_film.yaml",
+        "objective_softmax_kl.yaml",
+    ],
     "alphagenome": ["alphagenome_finetune.yaml"],
     "bias": ["recipe_adam.yaml", "model_bias.yaml"],
 }
@@ -1091,6 +1151,97 @@ def test_end_to_end_preprocess_hands_its_tracks_to_training(
         reported["target_scale"]
     )
     assert (out / "fold_0" / "model.pt").exists()
+
+
+@pytest.mark.filterwarnings("ignore")
+def test_end_to_end_film_task_structure(tiny: dict[str, Any], tmp_path: Path):
+    """The task structure is swapped by configuration too: a FiLM-conditioned Pomeranian
+    under a Tn5 bias branch trains, and the stages after training read it like any model."""
+    block = model_block("pomeranian_group", "profile_and_counts", "softmax_kl", "film")
+    overlay = _write(
+        tmp_path / "film.yaml",
+        {
+            "model_config": {key: block[key] for key in ("model_cls", "loss_cls")},
+            "evaluate": {
+                "metrics": {
+                    "tool": "export_metrics",
+                    "args": ["${run.dir}"],
+                    "seed": "${seed}",
+                    "device": "cpu",
+                    "output": "${run.dir}/evaluate/test_metrics.json",
+                }
+            },
+            "interpret": {
+                "attributions": {
+                    "tool": "export_tfmodisco_inputs",
+                    "checkpoint-dir": "${run.dir}",
+                    "fold": "${genome_config.fold_args.test_fold}",
+                    "split": "test",
+                    "n-examples": 2,
+                    "batch-size": 2,
+                    "num-workers": 0,
+                    "device": "cpu",
+                    "attribution-method": "ism",
+                    "quantity": "log_counts",
+                    "basis": "one_vs_rest",
+                    "basis-row": "b_vs_rest",
+                    "output-dir": "${run.dir}/interpret/b",
+                }
+            },
+        },
+    )
+    out = _run(
+        tiny,
+        tmp_path / "run",
+        str(overlay),
+        "--set", f"model_config.model_args={yaml.safe_dump(block['model_args'], default_flow_style=True).strip()}",
+        "--set", f"model_config.loss_args={yaml.safe_dump(block['loss_args'], default_flow_style=True).strip()}",
+    )  # fmt: skip
+
+    # The trunk keeps the parameter names of its class; the conditioning sits beside it,
+    # and training moved it away from zero.
+    trained = _weights(out)
+    film = "accessibility_model."
+    one_task = instantiate_model(
+        ModelConfig.model_validate(
+            {
+                **block,
+                "model_cls": TRUNKS["pomeranian_group"][0],
+                "model_args": {
+                    **TRUNKS["pomeranian_group"][1],
+                    "output_channels": ["a"],
+                },
+            }
+        ),
+        _data_config(),
+    )
+    assert {
+        key.removeprefix(f"{film}trunk.")
+        for key in trained
+        if key.startswith(f"{film}trunk.")
+    } == set(one_task.state_dict())
+    assert f"{film}embedding.weight" in trained
+    # A weight and a bias at each of stem.0, stem.1, layers.0 and layers.1.
+    generators = [key for key in trained if key.startswith(f"{film}generators.")]
+    assert len(generators) == 2 * 4
+    assert all(trained[key].abs().sum() > 0 for key in generators)
+
+    scored = json.loads((out / "evaluate" / "test_metrics.json").read_text())
+    metrics = scored["folds"]["0"]["metrics"]
+    assert all(np.isfinite(metrics[name]) for name in ("loss", "pearson_log_counts"))
+
+    # The readout of a model with a bias branch is its accessibility branch: here the
+    # conditioned trunk, one task against the mean of the others.
+    attribution = json.loads(
+        (out / "interpret" / "b" / "attribution_meta.json").read_text()
+    )
+    assert attribution["readout"] == {
+        "quantity": {"output": "log_counts", "branch": "accessibility"},
+        "basis": {"kind": "one_vs_rest", "row": "b_vs_rest"},
+    }
+    scores = np.load(out / "interpret" / "b" / "shap.npz")["arr_0"]
+    assert scores.shape == (2, 4, INPUT_LEN) and np.isfinite(scores).all()
+    assert np.abs(scores).sum() > 0
 
 
 @pytest.mark.filterwarnings("ignore")

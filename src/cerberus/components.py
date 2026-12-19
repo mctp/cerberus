@@ -267,6 +267,13 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("model_config.model_args.count_pseudocount", ("objective",)),
     ("model_config.model_args.accessibility_l2", ("objective",)),
     ("model_config.model_args.bias_*", ("tn5_bias",)),
+    # FiLM conditioning (cerberus.models.film.MultitaskFiLM), as the model or as the
+    # accessibility branch: where the task enters and the size of its embedding. Its
+    # trunk_cls and trunk_args are architecture, by the rule for model_args below.
+    ("model_config.model_args.sites", ("task_structure",)),
+    ("model_config.model_args.embedding_dim", ("task_structure",)),
+    ("model_config.model_args.accessibility_args.sites", ("task_structure",)),
+    ("model_config.model_args.accessibility_args.embedding_dim", ("task_structure",)),
     ("model_config.model_args.output_channels", (PROTOCOL,)),
     ("model_config.model_args.input_channels", (PROTOCOL,)),
     ("model_config.model_args*", ("architecture",)),

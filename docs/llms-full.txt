@@ -1926,7 +1926,7 @@ Status marks, used in the diagram and in every table:
 3. **Inside training, a part is chosen in the configuration.** A model, a loss and a metric
    collection are classes named by dotted path with their arguments (`model_cls` + `model_args`,
    `loss_cls` + `loss_args`); a wrapper takes its inner part the same way (`accessibility_cls` +
-   `accessibility_args`, `base_loss_cls` + `base_loss_args`). A sampler, a fold type, an
+   `accessibility_args`, `trunk_cls` + `trunk_args`, `base_loss_cls` + `base_loss_args`). A sampler, a fold type, an
    optimizer and a scheduler are chosen by name. There is no registry of models: a new option is
    a class, and a preset is a configuration file.
 4. **Outside training, a step is an existing tool.** A step names a script in `tools/` and gives
@@ -1965,7 +1965,7 @@ flowchart TB
         subgraph MODEL["Model"]
             direction TB
             M1["<b>Architecture</b><br/>✓ BPNet · Pomeranian · Cherimoya<br/>✓ AlphaGenome 1 fine-tune<br/>✓ DeepPBMC · Gopher · ASAP"]:::done
-            M2["<b>Task structure</b><br/>✓ shared trunk, heads per task<br/>✓ single task<br/>○ FiLM · ○ task stack"]:::partial
+            M2["<b>Task structure</b><br/>✓ shared trunk, heads per task<br/>✓ FiLM: the task as an input<br/>✓ single task<br/>○ task stack"]:::partial
             M3["<b>Tn5 bias</b><br/>✓ none · frozen · profile_only<br/>✓ trainable · Dalmatian<br/>○ other bias classes"]:::partial
             M4["<b>Pretraining</b><br/>✓ scratch · checkpoint<br/>✓ AlphaGenome weights<br/>○ safetensors · nested target"]:::partial
         end
@@ -2165,7 +2165,7 @@ other and read its values on the wrong scale. Pair them as the rows do.
 
 | Output type | Models that return it | Bias wrapper | Losses | Metric collections | Readout quantities |
 |---|---|---|---|---|---|
-| `ProfileCountOutput`: profile logits `(B, T, L)` and log counts `(B, T)` | `BPNet`, `MultitaskBPNet`, `Pomeranian`, `PomeranianK5`, `CherimoyaNative`, `ChromBPNet`, `MultitaskChromBPNet` | ✓ `BPNet`, `Pomeranian`, `PomeranianK5` or `CherimoyaNative` as `accessibility_cls`. `MultitaskBPNet` is not accepted there: the wrapper makes the task heads | profile + count family and every cross-task term | `BPNetMetricCollection`, `PomeranianMetricCollection`, `DefaultMetricCollection`, the one-vs-rest and differential collections | all four |
+| `ProfileCountOutput`: profile logits `(B, T, L)` and log counts `(B, T)` | `BPNet`, `MultitaskBPNet`, `Pomeranian`, `PomeranianK5`, `CherimoyaNative`, `MultitaskFiLM` (around one of these trunks), `ChromBPNet`, `MultitaskChromBPNet` | ✓ `BPNet`, `Pomeranian`, `PomeranianK5` or `CherimoyaNative` as `accessibility_cls`, or `MultitaskFiLM` around one of them. `MultitaskBPNet` is not accepted there: the wrapper makes the task heads | profile + count family and every cross-task term | `BPNetMetricCollection`, `PomeranianMetricCollection`, `DefaultMetricCollection`, the one-vs-rest and differential collections | all four |
 | `LogCountOutput`: one log count per task `(B, T)`, a `PeakRegressionOutput` | `AlphaGenomeFinetune` | ○ none (no profile to add a bias to) | `LogCountSoftmaxKLLoss` | `LogCountRegressionMetricCollection` | ◐ `log_counts` only |
 | `PeakRegressionOutput`: one value of linear signal per task `(B, T)` | `DeepPBMC` | ○ none | `CosineMSELogLoss` | `DeepPBMCMetricCollection` | ○ none |
 | `ProfileLogRates`: binned log rates `(B, T, L)` | `GlobalProfileCNN` (Gopher), `ConvNeXtDCNN` (ASAP) | ○ none | `ProfilePoissonNLLLoss`, the `Coupled*` losses | `DefaultMetricCollection` | ○ none |
@@ -2200,8 +2200,8 @@ four rows are steps of the `preprocess` stage; the rest are keys of the training
 
 | Component | Options | Selected by |
 |---|---|---|
-| Architecture | ✓ `BPNet` (CNN)<br>✓ `Pomeranian`: `norm` rms, group or none; `gate` on or off<br>✓ `PomeranianK5`<br>✓ `CherimoyaNative`<br>✓ `AlphaGenomeFinetune`: AlphaGenome 1 trunk, one log-count head per task; input length a multiple of 2048, so it changes the protocol too<br>✓ `DeepPBMC`, `GlobalProfileCNN`, `ConvNeXtDCNN`: stand-alone models | Without a bias branch: `model_config.model_cls` and `model_config.model_args`.<br>Behind the bias wrapper: `model_args.accessibility_cls` and `model_args.accessibility_args` |
-| Task structure | ✓ shared trunk, one profile and one count head per task<br>✓ single task<br>◐ independent: one single-task run per task; the runs are not yet presented as one model<br>○ task stack: N single-task models as one N-output model<br>○ FiLM conditioning | Two or more tasks: `MultitaskBPNet`, `MultitaskChromBPNet`, `CherimoyaNative`, or `predict_total_count: false` on `Pomeranian`.<br>One task: `BPNet`, `ChromBPNet` |
+| Architecture | ✓ `BPNet` (CNN)<br>✓ `Pomeranian`: `norm` rms, group or none; `gate` on or off<br>✓ `PomeranianK5`<br>✓ `CherimoyaNative`<br>✓ `AlphaGenomeFinetune`: AlphaGenome 1 trunk, one log-count head per task; input length a multiple of 2048, so it changes the protocol too<br>✓ `DeepPBMC`, `GlobalProfileCNN`, `ConvNeXtDCNN`: stand-alone models | Without a bias branch: `model_config.model_cls` and `model_config.model_args`.<br>Behind the bias wrapper: `model_args.accessibility_cls` and `model_args.accessibility_args`.<br>Under FiLM conditioning: `trunk_cls` and `trunk_args` of `MultitaskFiLM` |
+| Task structure | ✓ shared trunk, one profile and one count head per task<br>✓ FiLM conditioning: the task is an input. One trunk with a single output channel runs once per task, and a learned task embedding scales and shifts its stream at named modules of the trunk. A forward pass costs about one pass of the trunk per task, from the first conditioned module on<br>✓ single task<br>◐ independent: one single-task run per task; the runs are not yet presented as one model<br>○ task stack: N single-task models as one N-output model | Heads per task: `MultitaskBPNet`, `MultitaskChromBPNet`, `CherimoyaNative`, or `predict_total_count: false` on `Pomeranian`.<br>FiLM: `cerberus.models.film.MultitaskFiLM` as `model_cls`, or as `accessibility_cls` behind the bias wrapper, with `trunk_cls`, `trunk_args`, `sites` (module paths of the trunk, as for `freeze`; a `ModuleList` is each of its members) and `embedding_dim` (`examples/configs/model_pomeranian_film.yaml`).<br>One task: `BPNet`, `ChromBPNet` |
 | Tn5 bias | ✓ none<br>✓ frozen pretrained bias branch, profile and counts<br>✓ `profile_only`: bias enters the profile, not the count<br>✓ trainable bias branch<br>✓ `Dalmatian`: bias trained on background with separated gradients (Pomeranian signal only)<br>○ a bias class other than BPNet<br>○ "no bias" as an option of the same wrapper | None: the trunk class itself.<br>Bias: `model_cls: cerberus.models.chrombpnet.MultitaskChromBPNet` (or `ChromBPNet`), `model_args.bias_args`, `model_args.bias_count_mode`, a `pretrained` entry with `target: bias_model`, a `freeze` entry with `pattern: bias_model`.<br>The bias model is a run of its own, trained first: `examples/configs/model_bias.yaml` (`BPNet` on `sampler_type: negative_peak`). Every key of `bias_args` must equal the bias run's `model_args`: another residual architecture loads without an error and computes something else.<br>`Dalmatian`: `model_cls: cerberus.models.dalmatian.Dalmatian`, `loss_cls: cerberus.loss.DalmatianLoss` with `base_loss_cls`, `base_loss_args` and `bias_weight`, `sampler_args.background_ratio` above 0, and an input length that fits its two branches (the model says which) |
 | Pretraining | ✓ from scratch<br>✓ a checkpoint loaded into the whole model or a named sub-module<br>✓ released AlphaGenome weights<br>✓ any module frozen by name<br>○ nested target (`accessibility_model.stem`)<br>○ `.safetensors` checkpoints and a key-prefix include list | `model_config.pretrained` (`weights_path`, `source`, `target`; all three keys are required), `model_config.freeze`, `model_args.weights` for `AlphaGenomeFinetune` |
 | Objective, base term | ✓ multinomial profile + log-count MSE (`BPNetLoss`, `MultitaskBPNetLoss`, `MSEMultinomialLoss`)<br>✓ Poisson (`PoissonMultinomialLoss`, `BPAITACPoissonNLLLoss`)<br>◐ negative binomial: integer targets only<br>✓ profile only (`ProfileJSDLoss`)<br>✓ log-count regression (`LogCountSoftmaxKLLoss`, `CosineMSELogLoss`) | `model_config.loss_cls`, `model_config.loss_args`, `model_config.count_pseudocount` (in scaled units; defaults to 0, and the profile + count losses take `log(count + pseudocount)`, so write it: with 0, one window without reads makes the loss NaN) |
@@ -2232,7 +2232,7 @@ only" is a library function without a tool, so it cannot be a step yet.
 | Attribution tracks | ✓ attribution scores as a BigWig | step `export_attribution_bigwig` |
 | Concept attribution | ◐ TPCAV: single-task BPNet only | step `run_tpcav` |
 | Model access | ✓ any PyTorch model in a run directory (`ModelEnsemble`)<br>○ task stack<br>○ AlphaGenome 2 API (forward only) | the run directory; Python: `cerberus.ReadoutBackend` |
-| Record and compare | ✓ `<stage>.yaml` (what was asked) and `hparams.yaml` (what was built, per fold)<br>✓ `components.describe`, `diff`, `label` over the whole configuration, steps and `run` included<br>◐ labels follow key names: a change of `model_cls` counts as architecture, task structure and Tn5 bias together, and is reported as confounded<br>○ comparison table with noise floors | `cerberus.components` |
+| Record and compare | ✓ `<stage>.yaml` (what was asked) and `hparams.yaml` (what was built, per fold)<br>✓ `components.describe`, `diff`, `label` over the whole configuration, steps and `run` included<br>◐ labels follow key names: a change of `model_cls` counts as architecture, task structure and Tn5 bias together, and is reported as confounded; so is heads against FiLM conditioning behind the bias wrapper (architecture and task structure)<br>○ comparison table with noise floors | `cerberus.components` |
 
 ## What is not built yet
 
@@ -2255,18 +2255,21 @@ In the order in which each one limits a run from one configuration.
 | Options marked ○ in the tables | | each is one class, one row above and one cell in the swap matrix |
 
 What the tests run (`tests/test_experiment.py`): every combination of four accessibility trunks,
-three bias modes and four objectives builds from configuration and runs a forward and a backward
-pass (the swap matrix); the example files compose, every flag of their steps is a flag of its
-tool, their normalization and interpretation steps are accepted by the parsers of their
-tools, and the example bias model computes the same function as the bias branch it is loaded
-into. On a small synthetic genome the entry:
+two task structures (heads per task, FiLM conditioning), three bias modes and four objectives
+builds from configuration and runs a forward and a backward pass (the swap matrix); the example
+files compose, every flag of their steps is a flag of its tool, their normalization and
+interpretation steps are accepted by the parsers of their tools, and the example bias model
+computes the same function as the bias branch it is loaded into. On a small synthetic genome
+the entry:
 
 - trains with the test pass at the end, exports a predicted track, the test-fold metrics (equal
   to those of the test pass) and attribution scores (named by target mode and by quantity and
   basis, with equal scores), runs the interpret stage alone on the finished run, trains a
   second fold next to the first, and repeats a run exactly from its seed;
 - normalizes the tracks in a `preprocess` invocation and trains on them in the next one, from
-  the `data_config.yaml` the step wrote.
+  the `data_config.yaml` the step wrote;
+- trains a FiLM-conditioned Pomeranian behind a bias branch and runs the metrics and the
+  attribution step on it.
 
 The other tools were not run through the entry.
 
@@ -5004,6 +5007,88 @@ Stage-1 bias checkpoints from `tools/train_chrombpnet_bias.py` (one output chann
 
 - chrombpnet-pytorch: <https://github.com/jsxlei/chrombpnet-pytorch> (Lei Xiong, after Schreiber).
 - Original ChromBPNet (TensorFlow): Avsec et al. 2021 / Pampari et al. 2024.
+
+## MultitaskFiLM (the task as an input)
+
+**Implementation**: `cerberus.models.film.MultitaskFiLM`
+
+A task structure, not a new trunk. A multi-task model usually shares a trunk and gives each task
+an output channel of the heads. `MultitaskFiLM` shares everything: one trunk with a single output
+channel runs once per task, and a learned task embedding scales and shifts its residual stream
+(feature-wise linear modulation, Perez et al. 2018).
+
+### Key Features
+
+- **Any profile + count trunk.** `trunk_cls` and `trunk_args` name the trunk as
+  `accessibility_cls` and `accessibility_args` name the accessibility branch of ChromBPNet:
+  `BPNet`, `Pomeranian`, `PomeranianK5`, `CherimoyaNative`. The trunk is built with one output
+  channel and its class's own defaults, and is otherwise unchanged: its parameters keep their
+  names under `trunk.`, so the weights of a trained one-task trunk load into it.
+- **Sites.** `sites` lists the sub-modules of the trunk whose output is conditioned, by the
+  path `named_modules()` gives them (the paths `freeze` and `pretrained` take). At each site
+  the stream `y` becomes `y * (1 + gamma) + beta`, with one `(gamma, beta)` pair per task and
+  channel, read from the task embedding by one linear layer per site. A path that names an
+  `nn.ModuleList` stands for each of its members. A site must return the `(B, C, L)` stream
+  and run once per forward pass, and the first site to run must take the stream as its one
+  argument; the model checks these when it is built.
+- **Same output as a multi-task model.** `ProfileCountOutput` with `(B, T, L)` logits and
+  `(B, T)` log counts, so the Tn5 bias wrapper, every loss, the metric collections and the
+  attribution code take it without change. Gradient, integrated gradients and DeepLIFT-SHAP
+  of one task equal those of the one-task trunk with that task's scale and shift.
+- **Unconditioned at initialization.** The layers that give `gamma` and `beta` start at zero:
+  every task gets the prediction of the one-task trunk, and the tasks separate as training
+  moves them.
+- **Cost.** At the first site one row per sequence becomes one row per (sequence, task). What
+  runs before that site runs once per sequence, and the site and what follows once per task,
+  so a forward pass costs about `T` passes of the trunk from the first site on, in training,
+  prediction and attribution alike. Sites late in the trunk cost less. The rows are added to
+  the input of the first site, so every module of the trunk returns as many rows as it
+  receives.
+- **Tasks are learned.** The embedding has one row per task of the run. A task that was not
+  trained has no row.
+
+| Trunk | Sites that condition the stream from the stem on |
+|---|---|
+| `Pomeranian`, `PomeranianK5` (two-layer stem) | `[stem.0, stem.1, layers]` |
+| `BPNet` | `[iconv_dropout, res_layers]` |
+| `CherimoyaNative` | `[igelu, blocks]` |
+
+### Usage
+
+As the model, or as the accessibility branch behind the frozen Tn5 bias
+(`examples/configs/model_pomeranian_film.yaml`):
+
+```yaml
+model_config:
+  model_cls: cerberus.models.chrombpnet.MultitaskChromBPNet
+  model_args:
+    accessibility_cls: cerberus.models.film.MultitaskFiLM
+    accessibility_args:
+      trunk_cls: cerberus.models.pomeranian.Pomeranian
+      trunk_args: {norm: group, gate: true}
+      sites: [stem.0, stem.1, layers]
+      embedding_dim: 16
+    bias_args: {filters: 128, n_dilated_layers: 4}
+```
+
+```python
+from cerberus.models import MultitaskFiLM
+
+model = MultitaskFiLM(
+    input_len=2114,
+    output_len=1000,
+    output_channels=["B_cell", "Monocyte", "T_cell"],
+    trunk_cls="cerberus.models.pomeranian.Pomeranian",
+    trunk_args={"norm": "group"},
+    sites=["stem.0", "stem.1", "layers"],
+)
+output = model(x)                 # logits (B, 3, 1000), log_counts (B, 3)
+gamma, beta = model.modulations()[0]   # (3, C) each, at the first site
+```
+
+In `cerberus.components` the sites and `embedding_dim` are the task structure, and `trunk_cls`
+and `trunk_args` are the architecture. Per-task heads against FiLM changes the class that is
+built, so that comparison is labelled as a change of both.
 
 ## PWMBiasModel (experimental)
 
@@ -19862,6 +19947,7 @@ from .cherimoya_native import CherimoyaNative
 from .chrombpnet import ChromBPNet, MultitaskChromBPNet
 from .dalmatian import Dalmatian
 from .deeppbmc import DeepPBMC, DeepPBMCMetricCollection
+from .film import MultitaskFiLM
 from .gopher import GlobalProfileCNN
 from .pomeranian import Pomeranian, PomeranianK5, PomeranianMetricCollection
 
@@ -19891,6 +19977,7 @@ __all__ = [
     "DeepPBMC",
     "DeepPBMCMetricCollection",
     "GlobalProfileCNN",
+    "MultitaskFiLM",
     "Pomeranian",
     "PomeranianK5",
     "PomeranianMetricCollection",
@@ -21612,6 +21699,314 @@ class DeepPBMCMetricCollection(MetricCollection):
         """Return batch metrics after normalizing DeepPBMC inputs."""
         predictions, targets = reduce_peak_regression_tensors(outputs, targets)
         return super().forward(predictions, targets)
+
+## src/cerberus/models/film.py
+
+"""FiLM conditioning: the task is an input of one shared model.
+
+A multi-task model usually shares a trunk and gives each task an output channel of the heads.
+:class:`MultitaskFiLM` is another task structure: one trunk with a single output channel, every
+weight of it shared, runs once per task, and a learned task embedding scales and shifts its
+residual stream (feature-wise linear modulation, Perez et al. 2018).
+
+- The trunk is any profile + count model of the library, built with one output channel
+  (``trunk_cls``, ``trunk_args``).
+- The conditioning enters at ``sites``: sub-modules of the trunk, by the path that
+  ``named_modules()`` gives them (the paths ``freeze`` and ``pretrained`` use). The output of
+  each site becomes ``y * (1 + gamma) + beta`` with one ``(gamma, beta)`` pair per task and
+  channel, read from the task embedding by one linear layer per site.
+- The output is that of a multi-task model, ``logits`` ``(B, T, L)`` and ``log_counts``
+  ``(B, T)``, so the Tn5 bias wrapper, the losses, the metrics and the attribution code
+  take it without change.
+
+Example, as a model and as the accessibility branch of a bias-factorized model::
+
+    model_config:
+      model_cls: cerberus.models.film.MultitaskFiLM
+      model_args:
+        trunk_cls: cerberus.models.pomeranian.Pomeranian
+        trunk_args: {norm: group}
+        sites: [stem.0, stem.1, layers]
+
+    model_config:
+      model_cls: cerberus.models.chrombpnet.MultitaskChromBPNet
+      model_args:
+        accessibility_cls: cerberus.models.film.MultitaskFiLM
+        accessibility_args:
+          trunk_cls: cerberus.models.pomeranian.Pomeranian
+          sites: [stem.0, stem.1, layers]
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Sequence
+from functools import partial
+from typing import Any
+
+import torch
+from torch import nn
+
+from cerberus.output import ProfileCountOutput
+from cerberus.utils import accepts_keyword, resolve_model_class
+
+logger = logging.getLogger(__name__)
+
+_EMBEDDING_STD = 0.1
+
+
+class MultitaskFiLM(nn.Module):
+    """One single-output trunk, run once per task and conditioned on a task embedding.
+
+    Args:
+        input_len: Length of the input sequence.
+        output_len: Length of the output profile.
+        output_bin_size: Output bin size.
+        input_channels: Input channel names. Default: ``["A", "C", "G", "T"]``.
+        output_channels: Task names, at least two. Output channel ``t`` is task ``t``.
+        trunk_cls: The trunk: a class, or its dotted path, of a model that returns
+            :class:`~cerberus.output.ProfileCountOutput` and is built from ``input_len``,
+            ``output_len``, ``output_bin_size``, ``input_channels`` and ``output_channels``
+            (``BPNet``, ``Pomeranian``, ``PomeranianK5``, ``CherimoyaNative``).
+        trunk_args: Further arguments of the trunk. The five above are set here, and the
+            trunk gets one output channel.
+        sites: Where the conditioning enters: paths of sub-modules of the trunk, as in
+            ``trunk.named_modules()``. The output of each must be the ``(B, C, L)`` stream
+            that the rest of the trunk reads, and each must run once per forward pass. A path
+            that names an ``nn.ModuleList`` stands for each of its members. The first site
+            to run must take the stream as its one argument.
+        embedding_dim: Size of the task embedding.
+
+    At the first site of the forward pass one row per sequence becomes one row per (sequence,
+    task): what runs before that site runs once per sequence, and the site and what follows
+    once per task. A forward pass therefore costs about ``T`` passes of the trunk from that
+    site on, in training, prediction and attribution alike. Later first sites cost less.
+
+    The rows are added to the input of the first site, not to its output, so every module of
+    the trunk returns as many rows as it receives. Tools that hook modules rely on that: the
+    DeepLIFT rescale rule compares the input and the output of each activation.
+
+    At initialization the linear layers that give ``gamma`` and ``beta`` are zero: every task
+    gets the prediction of the unconditioned trunk. The embedding is learned from the tasks
+    of the run; a task that was not trained has no row.
+
+    Attributes:
+        trunk: The trunk. Its parameters keep the names of the trunk class, so the weights
+            of a trained one-task trunk load into it.
+        embedding: ``nn.Embedding(T, embedding_dim)``.
+        generators: One ``nn.Linear(embedding_dim, 2 * C)`` per site, in forward order.
+        sites: The paths of the sites, in forward order.
+        tasks: The task names.
+
+    Raises:
+        ValueError: If fewer than two tasks are given, a site is not a sub-module of the
+            trunk, does not run exactly once or does not return a ``(B, C, L)`` tensor, the
+            first site takes more than the stream, or the trunk does not return a
+            one-channel :class:`~cerberus.output.ProfileCountOutput`.
+    """
+
+    def __init__(
+        self,
+        input_len: int,
+        output_len: int,
+        output_bin_size: int = 1,
+        input_channels: list[str] | None = None,
+        output_channels: list[str] | None = None,
+        *,
+        trunk_cls: str | type[nn.Module],
+        sites: Sequence[str],
+        trunk_args: dict[str, Any] | None = None,
+        embedding_dim: int = 16,
+    ) -> None:
+        super().__init__()
+        if output_channels is None or len(output_channels) < 2:
+            raise ValueError(
+                "MultitaskFiLM conditions one trunk on the task and needs at least two "
+                f"output_channels; got {output_channels!r}"
+            )
+        if input_channels is None:
+            input_channels = ["A", "C", "G", "T"]
+        self.tasks = list(output_channels)
+
+        trunk_class = resolve_model_class(trunk_cls, "trunk_cls")
+        trunk_kw: dict[str, Any] = dict(trunk_args or {})
+        if accepts_keyword(trunk_class, "predict_total_count"):
+            # One channel has one count either way; this is the per-task count head.
+            trunk_kw.setdefault("predict_total_count", False)
+        trunk_kw.update(
+            input_len=input_len,
+            output_len=output_len,
+            output_bin_size=output_bin_size,
+            input_channels=input_channels,
+            output_channels=["task"],
+        )
+        self.trunk = trunk_class(**trunk_kw)
+
+        # One pass of the unconditioned trunk gives the order in which the sites run and
+        # the number of channels at each.
+        probe = torch.zeros(1, len(input_channels), input_len)
+        channels = _probe_sites(self.trunk, _site_paths(self.trunk, sites), probe)
+        self.sites = tuple(channels)
+
+        self.embedding = nn.Embedding(len(self.tasks), embedding_dim)
+        nn.init.normal_(self.embedding.weight, std=_EMBEDDING_STD)
+        self.generators = nn.ModuleList(
+            nn.Linear(embedding_dim, 2 * n_channels) for n_channels in channels.values()
+        )
+        for generator in self.generators:
+            assert isinstance(generator, nn.Linear)
+            nn.init.zeros_(generator.weight)
+            nn.init.zeros_(generator.bias)
+
+        # The trunk is left as its class builds it: the conditioning is a forward hook on
+        # each site, and the rows per task are added by a hook on the input of the first.
+        # A hook is a method of this module (not a closure), so that a copy of the model
+        # conditions on its own embedding.
+        modules = dict(self.trunk.named_modules())
+        modules[self.sites[0]].register_forward_pre_hook(self._expand)
+        for index, site in enumerate(self.sites):
+            modules[site].register_forward_hook(partial(self._modulate, index))
+
+        logger.info(
+            "MultitaskFiLM initialized: trunk=%s, tasks=%d, sites=%d (first: %s), "
+            "embedding_dim=%d, trunk params=%s, conditioning params=%s",
+            trunk_class.__name__,
+            len(self.tasks),
+            len(self.sites),
+            self.sites[0],
+            embedding_dim,
+            f"{sum(p.numel() for p in self.trunk.parameters()):,}",
+            f"{sum(p.numel() for m in (self.embedding, self.generators) for p in m.parameters()):,}",
+        )
+
+    def modulations(self) -> list[tuple[torch.Tensor, torch.Tensor]]:
+        """``(gamma, beta)`` of every site in forward order, each ``(T, C)``."""
+        return [self._modulation(index) for index in range(len(self.generators))]
+
+    def _modulation(self, index: int) -> tuple[torch.Tensor, torch.Tensor]:
+        gamma, beta = self.generators[index](self.embedding.weight).chunk(2, dim=-1)
+        return gamma, beta
+
+    def _expand(
+        self, _module: nn.Module, args: tuple[torch.Tensor]
+    ) -> tuple[torch.Tensor]:
+        """Forward pre-hook of the first site: each row of its input, once per task.
+
+        Rows are ordered (sequence, task) from here to the output of the trunk.
+        """
+        (stream,) = args
+        return (stream.repeat_interleave(len(self.tasks), dim=0),)
+
+    def _modulate(
+        self, index: int, _module: nn.Module, _args: Any, output: torch.Tensor
+    ) -> torch.Tensor:
+        """Forward hook of site ``index``: ``y * (1 + gamma) + beta``, by the task of the row."""
+        gamma, beta = self._modulation(index)
+        stream = output.unflatten(0, (-1, len(self.tasks)))
+        stream = stream * (1 + gamma)[None, :, :, None] + beta[None, :, :, None]
+        return stream.flatten(0, 1)
+
+    def forward(self, x: torch.Tensor) -> ProfileCountOutput:
+        output = self.trunk(x)  # one channel, one row per (sequence, task)
+        rows = (-1, len(self.tasks))
+        return ProfileCountOutput(
+            logits=output.logits.unflatten(0, rows).squeeze(2),
+            log_counts=output.log_counts.unflatten(0, rows).squeeze(2),
+        )
+
+
+def _site_paths(trunk: nn.Module, sites: Sequence[str]) -> list[str]:
+    """The sub-module paths that ``sites`` name, a ``ModuleList`` given as its members."""
+    if isinstance(sites, str) or not sites:
+        raise ValueError(f"sites must be a list of sub-module paths, got {sites!r}")
+    modules = dict(trunk.named_modules())
+    paths: list[str] = []
+    for site in sites:
+        module = modules.get(site) if site else None
+        if module is None:
+            raise ValueError(
+                f"{type(trunk).__name__} has no sub-module {site!r}. Its sub-modules are "
+                f"{[name for name, _ in trunk.named_children()]}, and theirs by a dotted "
+                f"path (named_modules())"
+            )
+        if isinstance(module, nn.ModuleList):
+            paths += [f"{site}.{member}" for member in range(len(module))]
+        else:
+            paths.append(site)
+    repeated = sorted({path for path in paths if paths.count(path) > 1})
+    if repeated:
+        raise ValueError(f"sites name {repeated} more than once")
+    nested = [(a, b) for a in paths for b in paths if b.startswith(a + ".")]
+    if nested:
+        raise ValueError(
+            f"Site {nested[0][0]!r} contains site {nested[0][1]!r}: the output of the "
+            f"inner one would be conditioned twice in a row"
+        )
+    return paths
+
+
+def _probe_sites(
+    trunk: nn.Module, paths: Sequence[str], probe: torch.Tensor
+) -> dict[str, int]:
+    """Run the trunk once on ``probe`` and return ``{site: channels}`` in forward order.
+
+    Checks what :class:`MultitaskFiLM` relies on: every site runs once and returns a
+    ``(B, C, L)`` tensor, the first one takes the stream as its one argument, and the trunk
+    returns a one-channel :class:`~cerberus.output.ProfileCountOutput`.
+    """
+    seen: list[tuple[str, tuple[Any, ...], Any]] = []
+    modules = dict(trunk.named_modules())
+    handles = [
+        modules[path].register_forward_hook(
+            lambda _module, args, output, path=path: seen.append((path, args, output))
+        )
+        for path in paths
+    ]
+    was_training = trunk.training
+    trunk.eval()  # no dropout, and no update of batch statistics
+    try:
+        with torch.no_grad():
+            output = trunk(probe)
+    finally:
+        for handle in handles:
+            handle.remove()
+        trunk.train(was_training)
+
+    name = type(trunk).__name__
+    if not (
+        isinstance(output, ProfileCountOutput)
+        and tuple(output.logits.shape[:2]) == (1, 1)
+        and tuple(output.log_counts.shape) == (1, 1)
+    ):
+        raise ValueError(
+            f"MultitaskFiLM needs a trunk that returns a one-channel ProfileCountOutput; "
+            f"{name} returned {type(output).__name__}"
+        )
+    channels: dict[str, int] = {}
+    for path, arguments, value in seen:
+        if path in channels:
+            raise ValueError(
+                f"Site {path!r} of {name} runs more than once in a forward pass"
+            )
+        if not (isinstance(value, torch.Tensor) and value.ndim == 3):
+            shape = tuple(value.shape) if isinstance(value, torch.Tensor) else None
+            raise ValueError(
+                f"Site {path!r} of {name} must return the (B, C, L) stream; it returned "
+                f"{type(value).__name__}{'' if shape is None else f' of shape {shape}'}"
+            )
+        if not channels and not (
+            len(arguments) == 1 and isinstance(arguments[0], torch.Tensor)
+        ):
+            raise ValueError(
+                f"Site {path!r} of {name} is the first to run and must take the stream "
+                f"as its one argument (the rows per task are added to it); it takes "
+                f"{[type(argument).__name__ for argument in arguments]}"
+            )
+        channels[path] = value.shape[1]
+    missing = [path for path in paths if path not in channels]
+    if missing:
+        raise ValueError(f"Sites {missing} of {name} do not run in its forward pass")
+    return channels
 
 ## src/cerberus/models/pomeranian.py
 

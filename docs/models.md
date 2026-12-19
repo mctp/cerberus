@@ -1282,6 +1282,88 @@ Stage-1 bias checkpoints from `tools/train_chrombpnet_bias.py` (one output chann
 - chrombpnet-pytorch: <https://github.com/jsxlei/chrombpnet-pytorch> (Lei Xiong, after Schreiber).
 - Original ChromBPNet (TensorFlow): Avsec et al. 2021 / Pampari et al. 2024.
 
+## MultitaskFiLM (the task as an input)
+
+**Implementation**: `cerberus.models.film.MultitaskFiLM`
+
+A task structure, not a new trunk. A multi-task model usually shares a trunk and gives each task
+an output channel of the heads. `MultitaskFiLM` shares everything: one trunk with a single output
+channel runs once per task, and a learned task embedding scales and shifts its residual stream
+(feature-wise linear modulation, Perez et al. 2018).
+
+### Key Features
+
+- **Any profile + count trunk.** `trunk_cls` and `trunk_args` name the trunk as
+  `accessibility_cls` and `accessibility_args` name the accessibility branch of ChromBPNet:
+  `BPNet`, `Pomeranian`, `PomeranianK5`, `CherimoyaNative`. The trunk is built with one output
+  channel and its class's own defaults, and is otherwise unchanged: its parameters keep their
+  names under `trunk.`, so the weights of a trained one-task trunk load into it.
+- **Sites.** `sites` lists the sub-modules of the trunk whose output is conditioned, by the
+  path `named_modules()` gives them (the paths `freeze` and `pretrained` take). At each site
+  the stream `y` becomes `y * (1 + gamma) + beta`, with one `(gamma, beta)` pair per task and
+  channel, read from the task embedding by one linear layer per site. A path that names an
+  `nn.ModuleList` stands for each of its members. A site must return the `(B, C, L)` stream
+  and run once per forward pass, and the first site to run must take the stream as its one
+  argument; the model checks these when it is built.
+- **Same output as a multi-task model.** `ProfileCountOutput` with `(B, T, L)` logits and
+  `(B, T)` log counts, so the Tn5 bias wrapper, every loss, the metric collections and the
+  attribution code take it without change. Gradient, integrated gradients and DeepLIFT-SHAP
+  of one task equal those of the one-task trunk with that task's scale and shift.
+- **Unconditioned at initialization.** The layers that give `gamma` and `beta` start at zero:
+  every task gets the prediction of the one-task trunk, and the tasks separate as training
+  moves them.
+- **Cost.** At the first site one row per sequence becomes one row per (sequence, task). What
+  runs before that site runs once per sequence, and the site and what follows once per task,
+  so a forward pass costs about `T` passes of the trunk from the first site on, in training,
+  prediction and attribution alike. Sites late in the trunk cost less. The rows are added to
+  the input of the first site, so every module of the trunk returns as many rows as it
+  receives.
+- **Tasks are learned.** The embedding has one row per task of the run. A task that was not
+  trained has no row.
+
+| Trunk | Sites that condition the stream from the stem on |
+|---|---|
+| `Pomeranian`, `PomeranianK5` (two-layer stem) | `[stem.0, stem.1, layers]` |
+| `BPNet` | `[iconv_dropout, res_layers]` |
+| `CherimoyaNative` | `[igelu, blocks]` |
+
+### Usage
+
+As the model, or as the accessibility branch behind the frozen Tn5 bias
+(`examples/configs/model_pomeranian_film.yaml`):
+
+```yaml
+model_config:
+  model_cls: cerberus.models.chrombpnet.MultitaskChromBPNet
+  model_args:
+    accessibility_cls: cerberus.models.film.MultitaskFiLM
+    accessibility_args:
+      trunk_cls: cerberus.models.pomeranian.Pomeranian
+      trunk_args: {norm: group, gate: true}
+      sites: [stem.0, stem.1, layers]
+      embedding_dim: 16
+    bias_args: {filters: 128, n_dilated_layers: 4}
+```
+
+```python
+from cerberus.models import MultitaskFiLM
+
+model = MultitaskFiLM(
+    input_len=2114,
+    output_len=1000,
+    output_channels=["B_cell", "Monocyte", "T_cell"],
+    trunk_cls="cerberus.models.pomeranian.Pomeranian",
+    trunk_args={"norm": "group"},
+    sites=["stem.0", "stem.1", "layers"],
+)
+output = model(x)                 # logits (B, 3, 1000), log_counts (B, 3)
+gamma, beta = model.modulations()[0]   # (3, C) each, at the first site
+```
+
+In `cerberus.components` the sites and `embedding_dim` are the task structure, and `trunk_cls`
+and `trunk_args` are the architecture. Per-task heads against FiLM changes the class that is
+built, so that comparison is labelled as a change of both.
+
 ## PWMBiasModel (experimental)
 
 **Location**: `debug/pwm_model/pwm_bias.py` (not part of cerberus public API)

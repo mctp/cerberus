@@ -73,6 +73,7 @@ SRC_FILES = [
     "models/gopher.py",
     "models/bpnet.py",
     "models/deeppbmc.py",
+    "models/film.py",
     "models/pomeranian.py",
     "models/geminet.py",
     "models/lyra.py",

@@ -52,10 +52,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   command line names. `absolute`, `one_vs_rest` and `pairwise` (both orders of
   every pair) are built from the task names; any other value is the path of a
   saved basis, which must be over the same tasks in the same order.
+- **`cerberus.models.film.MultitaskFiLM`: FiLM conditioning as a task
+  structure.** One trunk with a single output channel (`trunk_cls`,
+  `trunk_args`: `BPNet`, `Pomeranian`, `PomeranianK5`, `CherimoyaNative`)
+  runs once per task, and a learned task embedding scales and shifts its
+  stream at `sites`, the sub-modules of the trunk named by their path
+  (`y * (1 + gamma) + beta`; an `nn.ModuleList` stands for its members). The
+  output is that of a multi-task model, so it is a `model_cls` of its own and
+  an `accessibility_cls` behind the Tn5 bias wrapper, and trains with every
+  multi-task loss. The trunk is not modified (the conditioning is a forward
+  hook), so its parameters keep their names and a trained one-task trunk
+  loads into `trunk`. The rows per task are added to the input of the first
+  site, so every module returns as many rows as it receives, and gradient,
+  integrated gradients and DeepLIFT-SHAP of a task equal those of the
+  one-task trunk with that task's scale and shift. The conditioning starts
+  at zero: at initialization every task gets the prediction of the one-task
+  trunk. A forward pass costs about one pass of the trunk per task from the
+  first site on.
+  `cerberus.components` maps `sites` and `embedding_dim` to the task
+  structure; `examples/configs/model_pomeranian_film.yaml` is the example,
+  and the swap matrix of `tests/test_experiment.py` builds four trunks x two
+  task structures x three bias modes x four objectives.
 - **`cerberus.utils.resolve_model_class` and `accepts_keyword`**: how a model
   that builds another model from configuration resolves its class and its
   optional arguments. Moved from `cerberus.models.chrombpnet`, where they
-  were private.
+  were private, and shared with `MultitaskFiLM`.
 - **`cerberus.experiment`: one experiment, from preprocessing to
   interpretation, as one configuration.** The configuration is a superset of
   `hparams.yaml`: the five blocks and `seed` say what is trained;
@@ -106,10 +127,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for training and for evaluation and interpretation with the keys that
   select each option, what is not built yet, and the rules for changes.
   `CLAUDE.md` and `AGENTS.md` require refactors to follow it.
-  `tests/test_experiment.py` builds four accessibility trunks x three bias
-  modes x four objectives from configuration (a forward and a backward pass
-  each) and runs preprocess, train, evaluate and interpret end to end on a
-  synthetic genome on the CPU.
+  `tests/test_experiment.py` builds four accessibility trunks x two task
+  structures x three bias modes x four objectives from configuration (a
+  forward and a backward pass each) and runs preprocess, train, evaluate and
+  interpret end to end on a synthetic genome on the CPU.
 - **`Quantity("log_counts")` reads scalar log-count models
   (`AlphaGenomeFinetune`); new `cerberus.output.LogCountOutput`.**
   `Quantity.predicted` took only a profile + count output, so
@@ -242,7 +263,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`examples/configs/`**: `preprocess_scatac.yaml` makes raw insertion
   tracks, so the normalization knows the library sizes and writes
   `target_scale` into `data_config.yaml`; `interpret_tfmodisco.yaml` names
-  its readout by quantity and basis.
+  its readout by quantity and basis; `model_pomeranian_film.yaml` is new.
 - **`train_single` reads the held-out folds from `genome_config.fold_args`**
   (`cerberus.train.resolve_folds`). `test_fold` and `val_fold` now default to
   `None`: an argument wins, then `genome_config.fold_args`; without either the

@@ -26,7 +26,7 @@ Status marks, used in the diagram and in every table:
 3. **Inside training, a part is chosen in the configuration.** A model, a loss and a metric
    collection are classes named by dotted path with their arguments (`model_cls` + `model_args`,
    `loss_cls` + `loss_args`); a wrapper takes its inner part the same way (`accessibility_cls` +
-   `accessibility_args`, `base_loss_cls` + `base_loss_args`). A sampler, a fold type, an
+   `accessibility_args`, `trunk_cls` + `trunk_args`, `base_loss_cls` + `base_loss_args`). A sampler, a fold type, an
    optimizer and a scheduler are chosen by name. There is no registry of models: a new option is
    a class, and a preset is a configuration file.
 4. **Outside training, a step is an existing tool.** A step names a script in `tools/` and gives
@@ -65,7 +65,7 @@ flowchart TB
         subgraph MODEL["Model"]
             direction TB
             M1["<b>Architecture</b><br/>✓ BPNet · Pomeranian · Cherimoya<br/>✓ AlphaGenome 1 fine-tune<br/>✓ DeepPBMC · Gopher · ASAP"]:::done
-            M2["<b>Task structure</b><br/>✓ shared trunk, heads per task<br/>✓ single task<br/>○ FiLM · ○ task stack"]:::partial
+            M2["<b>Task structure</b><br/>✓ shared trunk, heads per task<br/>✓ FiLM: the task as an input<br/>✓ single task<br/>○ task stack"]:::partial
             M3["<b>Tn5 bias</b><br/>✓ none · frozen · profile_only<br/>✓ trainable · Dalmatian<br/>○ other bias classes"]:::partial
             M4["<b>Pretraining</b><br/>✓ scratch · checkpoint<br/>✓ AlphaGenome weights<br/>○ safetensors · nested target"]:::partial
         end
@@ -265,7 +265,7 @@ other and read its values on the wrong scale. Pair them as the rows do.
 
 | Output type | Models that return it | Bias wrapper | Losses | Metric collections | Readout quantities |
 |---|---|---|---|---|---|
-| `ProfileCountOutput`: profile logits `(B, T, L)` and log counts `(B, T)` | `BPNet`, `MultitaskBPNet`, `Pomeranian`, `PomeranianK5`, `CherimoyaNative`, `ChromBPNet`, `MultitaskChromBPNet` | ✓ `BPNet`, `Pomeranian`, `PomeranianK5` or `CherimoyaNative` as `accessibility_cls`. `MultitaskBPNet` is not accepted there: the wrapper makes the task heads | profile + count family and every cross-task term | `BPNetMetricCollection`, `PomeranianMetricCollection`, `DefaultMetricCollection`, the one-vs-rest and differential collections | all four |
+| `ProfileCountOutput`: profile logits `(B, T, L)` and log counts `(B, T)` | `BPNet`, `MultitaskBPNet`, `Pomeranian`, `PomeranianK5`, `CherimoyaNative`, `MultitaskFiLM` (around one of these trunks), `ChromBPNet`, `MultitaskChromBPNet` | ✓ `BPNet`, `Pomeranian`, `PomeranianK5` or `CherimoyaNative` as `accessibility_cls`, or `MultitaskFiLM` around one of them. `MultitaskBPNet` is not accepted there: the wrapper makes the task heads | profile + count family and every cross-task term | `BPNetMetricCollection`, `PomeranianMetricCollection`, `DefaultMetricCollection`, the one-vs-rest and differential collections | all four |
 | `LogCountOutput`: one log count per task `(B, T)`, a `PeakRegressionOutput` | `AlphaGenomeFinetune` | ○ none (no profile to add a bias to) | `LogCountSoftmaxKLLoss` | `LogCountRegressionMetricCollection` | ◐ `log_counts` only |
 | `PeakRegressionOutput`: one value of linear signal per task `(B, T)` | `DeepPBMC` | ○ none | `CosineMSELogLoss` | `DeepPBMCMetricCollection` | ○ none |
 | `ProfileLogRates`: binned log rates `(B, T, L)` | `GlobalProfileCNN` (Gopher), `ConvNeXtDCNN` (ASAP) | ○ none | `ProfilePoissonNLLLoss`, the `Coupled*` losses | `DefaultMetricCollection` | ○ none |
@@ -300,8 +300,8 @@ four rows are steps of the `preprocess` stage; the rest are keys of the training
 
 | Component | Options | Selected by |
 |---|---|---|
-| Architecture | ✓ `BPNet` (CNN)<br>✓ `Pomeranian`: `norm` rms, group or none; `gate` on or off<br>✓ `PomeranianK5`<br>✓ `CherimoyaNative`<br>✓ `AlphaGenomeFinetune`: AlphaGenome 1 trunk, one log-count head per task; input length a multiple of 2048, so it changes the protocol too<br>✓ `DeepPBMC`, `GlobalProfileCNN`, `ConvNeXtDCNN`: stand-alone models | Without a bias branch: `model_config.model_cls` and `model_config.model_args`.<br>Behind the bias wrapper: `model_args.accessibility_cls` and `model_args.accessibility_args` |
-| Task structure | ✓ shared trunk, one profile and one count head per task<br>✓ single task<br>◐ independent: one single-task run per task; the runs are not yet presented as one model<br>○ task stack: N single-task models as one N-output model<br>○ FiLM conditioning | Two or more tasks: `MultitaskBPNet`, `MultitaskChromBPNet`, `CherimoyaNative`, or `predict_total_count: false` on `Pomeranian`.<br>One task: `BPNet`, `ChromBPNet` |
+| Architecture | ✓ `BPNet` (CNN)<br>✓ `Pomeranian`: `norm` rms, group or none; `gate` on or off<br>✓ `PomeranianK5`<br>✓ `CherimoyaNative`<br>✓ `AlphaGenomeFinetune`: AlphaGenome 1 trunk, one log-count head per task; input length a multiple of 2048, so it changes the protocol too<br>✓ `DeepPBMC`, `GlobalProfileCNN`, `ConvNeXtDCNN`: stand-alone models | Without a bias branch: `model_config.model_cls` and `model_config.model_args`.<br>Behind the bias wrapper: `model_args.accessibility_cls` and `model_args.accessibility_args`.<br>Under FiLM conditioning: `trunk_cls` and `trunk_args` of `MultitaskFiLM` |
+| Task structure | ✓ shared trunk, one profile and one count head per task<br>✓ FiLM conditioning: the task is an input. One trunk with a single output channel runs once per task, and a learned task embedding scales and shifts its stream at named modules of the trunk. A forward pass costs about one pass of the trunk per task, from the first conditioned module on<br>✓ single task<br>◐ independent: one single-task run per task; the runs are not yet presented as one model<br>○ task stack: N single-task models as one N-output model | Heads per task: `MultitaskBPNet`, `MultitaskChromBPNet`, `CherimoyaNative`, or `predict_total_count: false` on `Pomeranian`.<br>FiLM: `cerberus.models.film.MultitaskFiLM` as `model_cls`, or as `accessibility_cls` behind the bias wrapper, with `trunk_cls`, `trunk_args`, `sites` (module paths of the trunk, as for `freeze`; a `ModuleList` is each of its members) and `embedding_dim` (`examples/configs/model_pomeranian_film.yaml`).<br>One task: `BPNet`, `ChromBPNet` |
 | Tn5 bias | ✓ none<br>✓ frozen pretrained bias branch, profile and counts<br>✓ `profile_only`: bias enters the profile, not the count<br>✓ trainable bias branch<br>✓ `Dalmatian`: bias trained on background with separated gradients (Pomeranian signal only)<br>○ a bias class other than BPNet<br>○ "no bias" as an option of the same wrapper | None: the trunk class itself.<br>Bias: `model_cls: cerberus.models.chrombpnet.MultitaskChromBPNet` (or `ChromBPNet`), `model_args.bias_args`, `model_args.bias_count_mode`, a `pretrained` entry with `target: bias_model`, a `freeze` entry with `pattern: bias_model`.<br>The bias model is a run of its own, trained first: `examples/configs/model_bias.yaml` (`BPNet` on `sampler_type: negative_peak`). Every key of `bias_args` must equal the bias run's `model_args`: another residual architecture loads without an error and computes something else.<br>`Dalmatian`: `model_cls: cerberus.models.dalmatian.Dalmatian`, `loss_cls: cerberus.loss.DalmatianLoss` with `base_loss_cls`, `base_loss_args` and `bias_weight`, `sampler_args.background_ratio` above 0, and an input length that fits its two branches (the model says which) |
 | Pretraining | ✓ from scratch<br>✓ a checkpoint loaded into the whole model or a named sub-module<br>✓ released AlphaGenome weights<br>✓ any module frozen by name<br>○ nested target (`accessibility_model.stem`)<br>○ `.safetensors` checkpoints and a key-prefix include list | `model_config.pretrained` (`weights_path`, `source`, `target`; all three keys are required), `model_config.freeze`, `model_args.weights` for `AlphaGenomeFinetune` |
 | Objective, base term | ✓ multinomial profile + log-count MSE (`BPNetLoss`, `MultitaskBPNetLoss`, `MSEMultinomialLoss`)<br>✓ Poisson (`PoissonMultinomialLoss`, `BPAITACPoissonNLLLoss`)<br>◐ negative binomial: integer targets only<br>✓ profile only (`ProfileJSDLoss`)<br>✓ log-count regression (`LogCountSoftmaxKLLoss`, `CosineMSELogLoss`) | `model_config.loss_cls`, `model_config.loss_args`, `model_config.count_pseudocount` (in scaled units; defaults to 0, and the profile + count losses take `log(count + pseudocount)`, so write it: with 0, one window without reads makes the loss NaN) |
@@ -332,7 +332,7 @@ only" is a library function without a tool, so it cannot be a step yet.
 | Attribution tracks | ✓ attribution scores as a BigWig | step `export_attribution_bigwig` |
 | Concept attribution | ◐ TPCAV: single-task BPNet only | step `run_tpcav` |
 | Model access | ✓ any PyTorch model in a run directory (`ModelEnsemble`)<br>○ task stack<br>○ AlphaGenome 2 API (forward only) | the run directory; Python: `cerberus.ReadoutBackend` |
-| Record and compare | ✓ `<stage>.yaml` (what was asked) and `hparams.yaml` (what was built, per fold)<br>✓ `components.describe`, `diff`, `label` over the whole configuration, steps and `run` included<br>◐ labels follow key names: a change of `model_cls` counts as architecture, task structure and Tn5 bias together, and is reported as confounded<br>○ comparison table with noise floors | `cerberus.components` |
+| Record and compare | ✓ `<stage>.yaml` (what was asked) and `hparams.yaml` (what was built, per fold)<br>✓ `components.describe`, `diff`, `label` over the whole configuration, steps and `run` included<br>◐ labels follow key names: a change of `model_cls` counts as architecture, task structure and Tn5 bias together, and is reported as confounded; so is heads against FiLM conditioning behind the bias wrapper (architecture and task structure)<br>○ comparison table with noise floors | `cerberus.components` |
 
 ## What is not built yet
 
@@ -355,18 +355,21 @@ In the order in which each one limits a run from one configuration.
 | Options marked ○ in the tables | | each is one class, one row above and one cell in the swap matrix |
 
 What the tests run (`tests/test_experiment.py`): every combination of four accessibility trunks,
-three bias modes and four objectives builds from configuration and runs a forward and a backward
-pass (the swap matrix); the example files compose, every flag of their steps is a flag of its
-tool, their normalization and interpretation steps are accepted by the parsers of their
-tools, and the example bias model computes the same function as the bias branch it is loaded
-into. On a small synthetic genome the entry:
+two task structures (heads per task, FiLM conditioning), three bias modes and four objectives
+builds from configuration and runs a forward and a backward pass (the swap matrix); the example
+files compose, every flag of their steps is a flag of its tool, their normalization and
+interpretation steps are accepted by the parsers of their tools, and the example bias model
+computes the same function as the bias branch it is loaded into. On a small synthetic genome
+the entry:
 
 - trains with the test pass at the end, exports a predicted track, the test-fold metrics (equal
   to those of the test pass) and attribution scores (named by target mode and by quantity and
   basis, with equal scores), runs the interpret stage alone on the finished run, trains a
   second fold next to the first, and repeats a run exactly from its seed;
 - normalizes the tracks in a `preprocess` invocation and trains on them in the next one, from
-  the `data_config.yaml` the step wrote.
+  the `data_config.yaml` the step wrote;
+- trains a FiLM-conditioned Pomeranian behind a bias branch and runs the metrics and the
+  attribution step on it.
 
 The other tools were not run through the entry.
 

@@ -37,7 +37,8 @@ def resolve_model_class(
     """The model class that an argument names: the class itself, or its dotted path.
 
     For a model that builds another model from configuration (the accessibility branch of
-    :class:`cerberus.models.chrombpnet.ChromBPNet`).
+    :class:`cerberus.models.chrombpnet.ChromBPNet`, the trunk of
+    :class:`cerberus.models.film.MultitaskFiLM`).
 
     Args:
         cls: A class, or its dotted path (``"cerberus.models.pomeranian.Pomeranian"``).

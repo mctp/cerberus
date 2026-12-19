@@ -22,6 +22,7 @@ from .cherimoya_native import CherimoyaNative
 from .chrombpnet import ChromBPNet, MultitaskChromBPNet
 from .dalmatian import Dalmatian
 from .deeppbmc import DeepPBMC, DeepPBMCMetricCollection
+from .film import MultitaskFiLM
 from .gopher import GlobalProfileCNN
 from .pomeranian import Pomeranian, PomeranianK5, PomeranianMetricCollection
 
@@ -51,6 +52,7 @@ __all__ = [
     "DeepPBMC",
     "DeepPBMCMetricCollection",
     "GlobalProfileCNN",
+    "MultitaskFiLM",
     "Pomeranian",
     "PomeranianK5",
     "PomeranianMetricCollection",
