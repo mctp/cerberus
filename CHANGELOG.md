@@ -188,6 +188,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so existing imports keep working; the code itself is unchanged.
 
 ### Fixed
+- **A fold index outside the partition is rejected.**
+  `partition_intervals_by_fold` raises a `ValueError` for a `test_fold` or
+  `val_fold` that is not one of the folds; it used to return an empty
+  held-out set and train on everything.
 - **Eight more training tools ignored `--val-fold` / `--test-fold`**
   (`train_bpnet.py`, `train_asap.py`, `train_gopher.py`, `train_biasnet.py`,
   `train_dalmatian.py`, `train_dalmatian_multitask.py`,

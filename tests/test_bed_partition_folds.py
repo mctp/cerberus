@@ -202,6 +202,19 @@ def test_owning_fold_none_when_uncovered(tmp_path):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    "held_out", [{"test_fold": 2}, {"val_fold": -1}, {"test_fold": 0.5}]
+)
+def test_partition_rejects_a_fold_outside_the_partition(held_out):
+    """An index that is not a fold would leave its set empty without an error."""
+    folds = create_genome_folds(
+        {"chr1": 1000, "chr2": 1000}, "chrom_partition", {"k": 2}
+    )
+    arguments = {"test_fold": 0, "val_fold": 1, **held_out}
+    with pytest.raises(ValueError, match="is not one of the 2 folds"):
+        partition_intervals_by_fold([Interval("chr1", 0, 100, "+")], folds, **arguments)
+
+
 def test_partition_drops_buffer_zone_intervals(tmp_path):
     """An interval centred in an inter-fold buffer is dropped, NOT dumped into
     train (the key difference from the old overlap-based rule)."""

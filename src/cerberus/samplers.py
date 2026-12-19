@@ -171,7 +171,18 @@ def partition_intervals_by_fold(
 
     Returns:
         Tuple of (train_intervals, val_intervals, test_intervals).
+
+    Raises:
+        ValueError: If a fold index is not one of ``folds``. Such an index would
+            leave its set empty and put every interval in the other sets.
     """
+    for name, fold in (("test_fold", test_fold), ("val_fold", val_fold)):
+        if fold is not None and fold not in range(len(folds)):
+            raise ValueError(
+                f"{name}={fold} is not one of the {len(folds)} folds "
+                f"(0 to {len(folds) - 1})"
+            )
+
     train_intervals = []
     val_intervals = []
     test_intervals = []
