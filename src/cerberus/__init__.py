@@ -17,6 +17,15 @@ from .download import (
     download_human_reference,
 )
 from .ema import ExponentialMovingAverage
+from .experiment import (
+    RunConfig,
+    dump_experiment,
+    experiment_config,
+    load_experiment,
+    resolve_references,
+    selected_stages,
+    step_arguments,
+)
 from .freeze import FreezeReport, apply_freeze, maybe_promote_ddp_strategy
 from .genome import (
     create_genome_config,
@@ -205,6 +214,13 @@ __all__ = [
     "train_single",
     "train_multi",
     "resolve_folds",
+    "load_experiment",
+    "dump_experiment",
+    "resolve_references",
+    "experiment_config",
+    "selected_stages",
+    "step_arguments",
+    "RunConfig",
     # Optimization
     "CompositeOptimizer",
     "build_optimizer",

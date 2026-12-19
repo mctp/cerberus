@@ -13,6 +13,7 @@ src/cerberus/
 ├── dataset.py          # PyTorch Dataset implementation
 ├── download.py         # Utilities for downloading reference genomes and datasets
 ├── exclude.py          # Logic for handling exclusion intervals (blacklists, gaps)
+├── experiment.py       # One experiment as one configuration: merge files, apply overlays, check
 ├── genome.py           # Genome configuration helpers and folding strategies
 ├── interval.py         # Core Interval dataclass
 ├── layers.py           # Neural network building blocks (PGC, ConvNeXt)

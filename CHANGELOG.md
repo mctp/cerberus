@@ -14,6 +14,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   adapter is introduced.
 
 ### Added
+- **`cerberus.experiment`: one experiment, from preprocessing to
+  interpretation, as one configuration.** The configuration is a superset of
+  `hparams.yaml`: the five blocks and `seed` say what is trained;
+  `preprocess`, `evaluate` and `interpret` hold steps, each an existing tool
+  in `tools/` with its arguments spelled as in the tool's `--help`
+  (`step_arguments`); `run` holds the run directory, the stages to run and
+  the settings of the training run (`RunConfig`). `load_experiment` merges
+  YAML files in order and applies `dotted.key=value` overrides;
+  `${dotted.key}` references (`resolve_references`) let paths follow
+  `run.dir` and fold flags follow `genome_config.fold_args`.
+  `experiment_config` validates the five blocks and fills
+  `model_args.output_channels` with the sorted names of `data_config.targets`
+  when it is not written, so the tasks are named once, and refuses a written
+  list in another order (tools name a model's outputs by position in it).
+  `genome_config` may give `species` instead of `chrom_sizes` (read from the
+  FASTA index), and `1e-5` is read as a number. `selected_stages` gives the
+  stages a configuration runs (all it describes, or those of `run.stages`),
+  and `dump_experiment` writes a configuration that loads back unchanged.
 - **`Quantity("log_counts")` reads scalar log-count models
   (`AlphaGenomeFinetune`); new `cerberus.output.LogCountOutput`.**
   `Quantity.predicted` took only a profile + count output, so
