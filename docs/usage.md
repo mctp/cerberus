@@ -723,7 +723,7 @@ Outputs a 4-panel plot (IC logo, epistasis heatmap, interaction profile, 4×4 de
 
 ```bash
 python tools/print_model_dims.py Pomeranian
-python tools/print_model_dims.py BPNet --input_len 2114 --output_len 1000
+python tools/print_model_dims.py BPNet --input-len 2114 --output-len 1000
 python tools/print_model_dims.py BiasNet
 ```
 
@@ -767,7 +767,7 @@ Step 1: export attribution NPZ files:
 
 ```bash
 python tools/export_tfmodisco_inputs.py \
-    --checkpoint-dir models/my_pomeranian/single-fold \
+    --run-dir models/my_pomeranian/single-fold \
     --fold 0 \
     --split test \
     --n-examples 2000 \
@@ -780,7 +780,7 @@ Export with ISM attribution:
 
 ```bash
 python tools/export_tfmodisco_inputs.py \
-    --checkpoint-dir models/my_pomeranian/single-fold \
+    --run-dir models/my_pomeranian/single-fold \
     --fold 0 \
     --output-dir models/my_pomeranian/single-fold/tfmodisco \
     --attribution-method ism \
@@ -794,7 +794,7 @@ bit-identical on linear models; see Sasse et al. 2024 *iScience*):
 
 ```bash
 python tools/export_tfmodisco_inputs.py \
-    --checkpoint-dir models/my_pomeranian/single-fold \
+    --run-dir models/my_pomeranian/single-fold \
     --fold 0 \
     --output-dir models/my_pomeranian/single-fold/tfmodisco \
     --attribution-method taylor_ism \
@@ -856,7 +856,7 @@ curl -L \
   https://raw.githubusercontent.com/kundajelab/MotifCompendium/refs/heads/main/pipeline/data/MotifCompendium-Database-Human.meme.txt
 
 python tools/export_tfmodisco_inputs.py \
-    --checkpoint-dir models/my_pomeranian/single-fold \
+    --run-dir models/my_pomeranian/single-fold \
     --fold 0 \
     --output-dir models/my_pomeranian/single-fold/tfmodisco \
     --target-mode log_counts
@@ -987,7 +987,7 @@ Inspect available probe layers for a checkpoint:
 
 ```bash
 python tools/run_tpcav.py \
-    --checkpoint-dir models/my_bpnet/single-fold \
+    --run-dir models/my_bpnet/single-fold \
     --fold 0 \
     --list-layers
 ```
@@ -1013,7 +1013,7 @@ Run TPCAV on motif concepts:
 
 ```bash
 python tools/run_tpcav.py \
-    --checkpoint-dir models/my_bpnet/single-fold \
+    --run-dir models/my_bpnet/single-fold \
     --fold 0 \
     --motif-file data/motifs/my_concepts.meme \
     --motif-file-fmt meme \

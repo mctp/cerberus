@@ -7,7 +7,7 @@ run's own configuration. The computation is ``CerberusModule.test_step``, the on
 ``train_single(run_test=True)`` runs at the end of training, so any model that trains from
 configuration is scored the same way: single-task or multi-task, with or without a profile.
 
-    python tools/export_metrics.py runs/pomeranian_kl10 \\
+    python tools/export_metrics.py --run-dir runs/pomeranian_kl10 \\
         --output runs/pomeranian_kl10/evaluate/test_metrics.json
 
 As a step of the evaluate stage (``docs/experiment_components.md``)::
@@ -15,7 +15,7 @@ As a step of the evaluate stage (``docs/experiment_components.md``)::
     evaluate:
       metrics:
         tool: export_metrics
-        args: ["${run.dir}"]
+        run-dir: ${run.dir}
         seed: ${seed}
         output: ${run.dir}/evaluate/test_metrics.json
 
@@ -30,17 +30,17 @@ As a step of the evaluate stage (``docs/experiment_components.md``)::
 from __future__ import annotations
 
 import argparse
-import json
 import logging
 import math
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import pytorch_lightning as pl
-import yaml
+from _heldout_cli import add_heldout_arguments, split_loader, trained_folds
+from _step_cli import StepParser, add_run_dir_argument, write_record
 
 import cerberus
-from cerberus.datamodule import CerberusDataModule
 from cerberus.model_ensemble import (
     find_latest_hparams,
     load_backbone_weights_from_fold_dir,
@@ -53,64 +53,23 @@ from cerberus.utils import resolve_device
 logger = logging.getLogger(__name__)
 
 
-def _build_arg_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+def build_parser() -> argparse.ArgumentParser:
+    parser = StepParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument(
+    add_run_dir_argument(
+        parser,
         "model_path",
-        type=Path,
-        help="Run directory: ensemble_metadata.yaml and one fold_k/ per trained fold.",
+        "Run directory: ensemble_metadata.yaml and one fold_k/ per trained fold.",
     )
     parser.add_argument(
         "--output",
         type=Path,
         default=None,
-        help="JSON file to write. Default: <model_path>/<split>_metrics.json.",
+        help="JSON file to write. Default: <run directory>/<split>_metrics.json.",
     )
-    parser.add_argument(
-        "--fold",
-        type=int,
-        default=None,
-        help="Score this trained fold only. Default: every fold of ensemble_metadata.yaml.",
-    )
-    parser.add_argument(
-        "--split",
-        choices=["test", "val"],
-        default="test",
-        help="The held-out fold of each model to score: its test fold (default) or its "
-        "validation fold, on which the checkpoint was selected.",
-    )
-    parser.add_argument(
-        "--seed",
-        type=int,
-        default=42,
-        help="Seed of the region sampler. Give the seed of the training run to score the "
-        "background regions it drew (default: 42).",
-    )
-    parser.add_argument(
-        "--batch-size",
-        type=int,
-        default=None,
-        help="Default: train_config.batch_size of the run.",
-    )
-    parser.add_argument("--num-workers", type=int, default=0)
-    parser.add_argument(
-        "--device",
-        type=str,
-        default=None,
-        help="cuda, cuda:1, mps or cpu. Default: CUDA when available, else MPS, else CPU.",
-    )
+    add_heldout_arguments(parser)
     return parser
-
-
-def _trained_folds(run_dir: Path) -> list[int]:
-    metadata = run_dir / "ensemble_metadata.yaml"
-    if not metadata.is_file():
-        raise FileNotFoundError(
-            f"{metadata} not found: {run_dir} is not a run directory"
-        )
-    return [int(fold) for fold in yaml.safe_load(metadata.read_text())["folds"]]
 
 
 def score_fold(
@@ -138,26 +97,10 @@ def score_fold(
     )
     weights = load_backbone_weights_from_fold_dir(module.model, fold_dir, device="cpu")
 
-    datamodule = CerberusDataModule(
-        genome_config=config.genome_config,
-        data_config=config.data_config,
-        sampler_config=config.sampler_config,
-        test_fold=test_fold,
-        val_fold=val_fold,
-        seed=seed,
-    )
-    datamodule.prepare_data()
-    datamodule.setup(
-        batch_size=batch_size or config.train_config.batch_size,
-        num_workers=num_workers,
-        in_memory=False,
-    )
-    loader = (
-        datamodule.test_dataloader() if split == "test" else datamodule.val_dataloader()
+    loader = split_loader(
+        config, split, seed=seed, batch_size=batch_size, num_workers=num_workers
     )
     n_regions = len(loader.dataset)  # type: ignore[arg-type]
-    if not n_regions:
-        raise ValueError(f"The {split} fold of {fold_dir} holds no region")
 
     target = resolve_device(device)
     trainer = pl.Trainer(
@@ -190,17 +133,10 @@ def score_fold(
     }
 
 
-def main(argv: list[str] | None = None) -> None:
-    args = _build_arg_parser().parse_args(argv)
+def main(argv: Sequence[str] | None = None) -> None:
+    args = build_parser().parse_args(argv)
     cerberus.setup_logging()
-    run_dir: Path = args.model_path
-    trained = _trained_folds(run_dir)
-    if args.fold is not None and args.fold not in trained:
-        raise ValueError(
-            f"--fold {args.fold} is not a trained fold of {run_dir}: {trained}"
-        )
-    folds = trained if args.fold is None else [args.fold]
-
+    run_dir: Path = args.run_dir
     record = {
         "run_dir": str(run_dir),
         "split": args.split,
@@ -215,13 +151,10 @@ def main(argv: list[str] | None = None) -> None:
                 args.num_workers,
                 args.device,
             )
-            for fold in folds
+            for fold in trained_folds(run_dir, args.fold)
         },
     }
-    output: Path = args.output or run_dir / f"{args.split}_metrics.json"
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(record, indent=2) + "\n")
-    logger.info("Wrote %s", output)
+    write_record(args.output or run_dir / f"{args.split}_metrics.json", record)
 
 
 if __name__ == "__main__":

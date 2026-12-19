@@ -805,7 +805,7 @@ Outputs a 4-panel plot (IC logo, epistasis heatmap, interaction profile, 4×4 de
 
 ```bash
 python tools/print_model_dims.py Pomeranian
-python tools/print_model_dims.py BPNet --input_len 2114 --output_len 1000
+python tools/print_model_dims.py BPNet --input-len 2114 --output-len 1000
 python tools/print_model_dims.py BiasNet
 ```
 
@@ -849,7 +849,7 @@ Step 1: export attribution NPZ files:
 
 ```bash
 python tools/export_tfmodisco_inputs.py \
-    --checkpoint-dir models/my_pomeranian/single-fold \
+    --run-dir models/my_pomeranian/single-fold \
     --fold 0 \
     --split test \
     --n-examples 2000 \
@@ -862,7 +862,7 @@ Export with ISM attribution:
 
 ```bash
 python tools/export_tfmodisco_inputs.py \
-    --checkpoint-dir models/my_pomeranian/single-fold \
+    --run-dir models/my_pomeranian/single-fold \
     --fold 0 \
     --output-dir models/my_pomeranian/single-fold/tfmodisco \
     --attribution-method ism \
@@ -876,7 +876,7 @@ bit-identical on linear models; see Sasse et al. 2024 *iScience*):
 
 ```bash
 python tools/export_tfmodisco_inputs.py \
-    --checkpoint-dir models/my_pomeranian/single-fold \
+    --run-dir models/my_pomeranian/single-fold \
     --fold 0 \
     --output-dir models/my_pomeranian/single-fold/tfmodisco \
     --attribution-method taylor_ism \
@@ -938,7 +938,7 @@ curl -L \
   https://raw.githubusercontent.com/kundajelab/MotifCompendium/refs/heads/main/pipeline/data/MotifCompendium-Database-Human.meme.txt
 
 python tools/export_tfmodisco_inputs.py \
-    --checkpoint-dir models/my_pomeranian/single-fold \
+    --run-dir models/my_pomeranian/single-fold \
     --fold 0 \
     --output-dir models/my_pomeranian/single-fold/tfmodisco \
     --target-mode log_counts
@@ -1069,7 +1069,7 @@ Inspect available probe layers for a checkpoint:
 
 ```bash
 python tools/run_tpcav.py \
-    --checkpoint-dir models/my_bpnet/single-fold \
+    --run-dir models/my_bpnet/single-fold \
     --fold 0 \
     --list-layers
 ```
@@ -1095,7 +1095,7 @@ Run TPCAV on motif concepts:
 
 ```bash
 python tools/run_tpcav.py \
-    --checkpoint-dir models/my_bpnet/single-fold \
+    --run-dir models/my_bpnet/single-fold \
     --fold 0 \
     --motif-file data/motifs/my_concepts.meme \
     --motif-file-fmt meme \
@@ -1931,7 +1931,9 @@ Status marks, used in the diagram and in every table:
    a class, and a preset is a configuration file.
 4. **Outside training, a step is an existing tool.** A step names a script in `tools/` and gives
    its arguments, spelled as in the tool's `--help`. The entry knows no tool by name, so a new
-   analysis is a new tool, and the entry does not change.
+   analysis is a new tool, and the entry does not change. Every tool keeps one
+   [contract](#the-tool-contract), so the entry checks each step with the tool's own parser
+   before anything runs.
 5. **The output contract decides what composes.** A trunk, a bias wrapper, a loss, a metric
    collection and a readout fit together when they agree on the model's output type
    ([contracts](#output-contracts)).
@@ -2040,7 +2042,7 @@ A step of a stage outside training:
 interpret:
   attributions:                        # the step's name, free
     tool: export_tfmodisco_inputs      # a script in tools/, without its suffix
-    checkpoint-dir: ${run.dir}         # a flag, spelled as in the tool's --help
+    run-dir: ${run.dir}                # a flag, spelled as in the tool's --help
     split: test
     n-examples: 2000
     seed: ${seed}
@@ -2106,18 +2108,22 @@ python tools/run_experiment.py ... --dry-run
   `--set model_config.model_cls=... --set 'model_config.model_args={...}'`. The tasks do not
   have to be repeated there: `output_channels` is filled from `data_config.targets`.
 - **Checked before the first stage starts** (and by `--dry-run`): the top-level keys; the `run`
-  block; the shape of every step and that its tool exists; references; the selected stages; and,
-  when `train` is selected, the five blocks against their schemas, the fold indices (for one
-  fold, the test and the validation fold must differ), the precision preset, and that the
-  fold is not already trained. `--dry-run` prints the checked configuration
-  on standard output, with references as written, and then, as comments, the stages and the
-  command of every step with its references resolved. That output is a configuration file:
-  passed back, also with another `run.dir`, it is the same experiment.
+  block; the shape of every step and that its tool exists; the flags of every step, by the
+  parser of its tool ([the tool contract](#the-tool-contract)): a misspelled flag, a value
+  that is not one of the choices, a missing flag and a refused combination of flags;
+  references; the selected stages; and, when `train` is selected, the five blocks against
+  their schemas, the fold indices (for one fold, the test and the validation fold must
+  differ), the precision preset, and that the fold is not already trained. `--dry-run` prints
+  the checked configuration on standard output, with references as written, and then, as
+  comments, the stages and the command of every step with its references resolved. That
+  output is a configuration file: passed back, also with another `run.dir`, it is the same
+  experiment.
 - **Checked when its stage runs:** the free-form arguments (`model_args`, `loss_args`,
   `sampler_args`, `Trainer` arguments) by the class that takes them, data files by the code that
-  opens them, and the flags of a step by its tool. A step that fails stops the run; the stages
-  before it are done and recorded. Repeat its stage with `run.stages`. A stage repeats whole:
-  there is no selection of single steps.
+  opens them, and what a step can only know from the run directory (a `basis-row` that names
+  no task of the model). A step that fails stops the run; the stages before it are done and
+  recorded. Repeat its stage with `run.stages`. A stage repeats whole: there is no selection
+  of single steps.
 - **A finished run is a configuration.** Each stage, when it finishes, writes
   `<run.dir>/<stage>.yaml`: the configuration as it was asked for, with the seed written out,
   references kept as written, and `run.stages` set to that stage and the ones after it. Passed
@@ -2154,7 +2160,33 @@ python tools/run_experiment.py ... --dry-run
   the tools that read a run directory by fold role assume the rule (`ModelEnsemble`) and
   would count training intervals as held out. `run.multi` trains every fold in turn, by the
   same rule. The later stages choose what they read with their tools' own flags: `fold`
-  takes a fold index, `use_folds` takes roles (`test`, `val`, `train`).
+  takes a fold index, `use-folds` takes roles (`test`, `val`, `train`).
+
+## The tool contract
+
+A script in `tools/` can be a step when it keeps this contract; `tests/test_tool_contract.py`
+holds every tool to it.
+
+| Part | Rule |
+|---|---|
+| `build_parser()` | Returns the `argparse` parser of the tool. It opens no file and loads no model. A combination of flags that cannot run is refused by the parser as well, through a check added with `StepParser.add_check` (`tools/_step_cli.py`), so the tool and the entry refuse the same command lines |
+| `main(argv=None)` | Runs the tool on those arguments. Run as a script, the tool calls `main()` |
+| Shared flags | A flag that several tools take is defined once, in a module next to the tools, and a tool takes it under that spelling. An earlier spelling stays as an alias |
+| Result | A result that a later step or a comparison reads is one JSON file, written whole or not at all (`write_record`), with every value that is not finite as `null` |
+| Failure | The tool exits non-zero when it fails |
+
+Before the first stage, and in `--dry-run`, the entry gives the arguments of every step to the
+parser of its tool (`cerberus.experiment.check_steps`). The parsers run together in one
+separate interpreter, so the process that trains next imports no tool. A tool that cannot be
+imported there, for a dependency that is not installed, is a problem too: its step would fail
+the same way. A shell script has no parser to ask, and the dry run names such a step.
+
+| Shared flags | Meaning | Taken by | Defined in |
+|---|---|---|---|
+| `run-dir` | the run directory | every tool that reads a trained run. `export_bigwig`, `export_predictions`, `export_metrics`, `score_variants` and `plot_training_results` also take it as their first argument; in `export_tfmodisco_inputs`, `score_motif_insertions` and `run_tpcav`, `checkpoint-dir` is its earlier name | `_step_cli.add_run_dir_argument` |
+| `fold`, `split`, `seed`, `batch-size`, `num-workers`, `device` | the trained fold, which of its held-out folds is scored (`test` or `val`), the seed of the region sampler, and how the regions are loaded | `export_metrics` | `_heldout_cli.add_heldout_arguments`; the regions are drawn by `_heldout_cli.split_loader` |
+| `quantity`, `branch`, `window-start`, `window-end`, `basis`, `basis-row` | the readout: the value read per task, and the row of a contrast basis that combines the tasks | `export_tfmodisco_inputs` | `_readout_cli.add_readout_arguments`; the readout is built by `_readout_cli.named_readout` |
+| `use-folds` | fold roles for a prediction with the ensemble (`test`, `val`, `train`, joined by `+`). Not the same as `fold`, which names one trained model | `export_bigwig`, `export_predictions`, `score_variants` | each tool |
 
 ## Output contracts
 
@@ -2187,7 +2219,7 @@ four rows are steps of the `preprocess` stage; the rest are keys of the training
 | Genome | ✓ human and mouse through the `species` short form<br>✓ any genome in the full form | `genome_config.species` with `fasta_path`, or `allowed_chroms` + `chrom_sizes` |
 | Excluded regions | ✓ any number of BED lists | `genome_config.exclude_intervals` |
 | Fold partition | ✓ `chrom_partition`: whole chromosomes in `k` folds<br>✓ `bed_partition`: regions labelled in a BED, including the packaged 8-fold Borzoi split (its path: `cerberus.fold_bed_path("human")`) | `genome_config.fold_type`, `genome_config.fold_args.k`, `genome_config.fold_args.path` |
-| Held-out folds | ✓ one test fold and one validation fold. Defaults: test fold 0, validation fold the one after the test fold<br>◐ another validation fold: trains with a warning, and reading the run by fold role (`use_folds`) is then wrong<br>✓ every fold in turn | `genome_config.fold_args.test_fold`, `genome_config.fold_args.val_fold`; `run.multi` |
+| Held-out folds | ✓ one test fold and one validation fold. Defaults: test fold 0, validation fold the one after the test fold<br>◐ another validation fold: trains with a warning, and reading the run by fold role (`use-folds`) is then wrong<br>✓ every fold in turn | `genome_config.fold_args.test_fold`, `genome_config.fold_args.val_fold`; `run.multi` |
 | Regions | ✓ `peak`: peaks and complexity-matched background<br>✓ `peak_fixed_background`<br>✓ `negative_peak`<br>✓ `interval`<br>✓ `sliding_window`<br>✓ `random`<br>◐ `complexity_matched` on its own: Python only | `sampler_config.sampler_type`, `sampler_config.sampler_args` |
 | Tracks | ✓ BigWig signal<br>✓ BigBed mask<br>✓ BED mask<br>◐ another format through `register_extractor`: Python only | `data_config.targets`, `data_config.inputs` (name to file) |
 | Tasks | ✓ any number. Tasks are ordered by the sorted names of `data_config.targets`, and `channel-index` and `target-channel` of the later stages count in that order; `basis-row` names a task by its name | `data_config.targets`. `model_config.model_args.output_channels` is filled with the same names, in that order, when it is not written. A model uses only how many there are, but tools name its outputs by position in the list, so a written list in another order is refused. Arguments that repeat the number of tasks (`loss_args.num_tasks`, `metrics_args.num_tasks`) are written by hand and must equal it |
@@ -2220,12 +2252,12 @@ only" is a library function without a tool, so it cannot be a step yet.
 
 | Part | Options | Selected by |
 |---|---|---|
-| Predicted tracks | ✓ one BigWig per task, genome-wide or on one region, from one fold or the ensemble<br>◐ a BED of regions: the step fails when two regions overlap or lie within about one stride of each other<br>◐ models with a profile only: the step fails for a count-only model | step `export_bigwig`: `channel-index`, `region`, `regions-bed`, `use_folds`, `stride` |
-| Held-out prediction metrics | ✓ the metric collection, on the validation fold every epoch<br>✓ the loss terms and the metric collection on the test fold, for a model that trains from configuration (`CerberusModule.test_step`): at the end of training, on the selected checkpoint, and as a step on a finished run, on `model.pt` of each fold<br>◐ with several devices the test pass at the end of training runs on every rank, and Lightning may repeat regions to fill the last batch; the step scores each region once, on one device<br>◐ in the step, a loss with trainable weights (`UncertaintyWeightedLoss`) is scored with its initial weights; the metric collection does not depend on them<br>◐ count-only models (`AlphaGenomeFinetune`, `DeepPBMC`): the step was not run on them<br>◐ observed and predicted log counts per test peak: single-task models only<br>○ per-region correlation across tasks, strata of regions | `model_config.metrics_cls`; `run.train.run_test: true`; step `export_metrics`: `split` (`test` or `val`), `fold`, `seed` (as a reference to the seed of the run), `output`; step `export_predictions` |
-| Variant effects | ✓ reference and alternate allele scores from a VCF or a table | step `score_variants`: `vcf` or `variants`, `use_folds` |
-| Motif insertion | ✓ response to motifs inserted into the original or a dinucleotide-shuffled sequence | step `score_motif_insertions`: `intervals-path`, `meme-path`, `background-mode` |
+| Predicted tracks | ✓ one BigWig per task, genome-wide or on one region, from one fold or the ensemble<br>◐ a BED of regions: the step fails when two regions overlap or lie within about one stride of each other<br>◐ models with a profile only: the step fails for a count-only model | step `export_bigwig`: `run-dir`, `channel-index`, `region`, `regions-bed`, `use-folds`, `stride` |
+| Held-out prediction metrics | ✓ the metric collection, on the validation fold every epoch<br>✓ the loss terms and the metric collection on the test fold, for a model that trains from configuration (`CerberusModule.test_step`): at the end of training, on the selected checkpoint, and as a step on a finished run, on `model.pt` of each fold<br>◐ with several devices the test pass at the end of training runs on every rank, and Lightning may repeat regions to fill the last batch; the step scores each region once, on one device<br>◐ in the step, a loss with trainable weights (`UncertaintyWeightedLoss`) is scored with its initial weights; the metric collection does not depend on them<br>◐ count-only models (`AlphaGenomeFinetune`, `DeepPBMC`): the step was not run on them<br>◐ observed and predicted log counts per test peak: single-task models only<br>○ per-region correlation across tasks, strata of regions | `model_config.metrics_cls`; `run.train.run_test: true`; step `export_metrics`: `run-dir`, `split` (`test` or `val`), `fold`, `seed` (as a reference to the seed of the run), `output`; step `export_predictions` |
+| Variant effects | ✓ reference and alternate allele scores from a VCF or a table | step `score_variants`: `run-dir`, `vcf` or `variants`, `use-folds` |
+| Motif insertion | ✓ response to motifs inserted into the original or a dinucleotide-shuffled sequence | step `score_motif_insertions`: `run-dir`, `intervals-path`, `meme-path`, `background-mode` |
 | Edit panel | ◐ Python only (`cerberus.evaluate_locus`): occlusion selectivity, window choice, SNV fidelity, retrieval ratio, block bootstrap and paired differences<br>○ a tool that runs it on a run directory | |
-| Readout | ✓ in a step, by name: `Quantity` (four outputs, two branches) × `ContrastBasis`. `absolute`, `one_vs_rest` and `pairwise` are built from the task names; a `lineage`, `pca` or custom basis is named by the file it was saved to; a row is named by task (`B_cell`, `B_cell_vs_rest`, `B_cell_minus_T_cell`)<br>✓ accessibility branch of a bias wrapper: read by default when the model has one, so a step is valid with and without a bias branch<br>✓ in a step, nine target modes that fix the quantity and the kind of basis together; task by its index among the sorted target names. A step names its readout one way or the other<br>✓ Python: the same two classes<br>◐ a lineage, PCA or custom basis is built and saved in Python (`ContrastBasis.save`); no tool builds one<br>○ non-linear "target minus the largest other task" | step `export_tfmodisco_inputs`: `quantity`, `branch`, `basis`, `basis-row`, `window-start`, `window-end`.<br>Or: `target-mode`, `target-channel`, `target-cond-a`, `target-cond-b`, `bin-index`, `chrombpnet-accessibility-only` (or `no-chrombpnet-accessibility-only`).<br>Python: `cerberus.Quantity`, `cerberus.ContrastBasis` (`from_name`) |
+| Readout | ✓ in a step, by name: `Quantity` (four outputs, two branches) × `ContrastBasis`. `absolute`, `one_vs_rest` and `pairwise` are built from the task names; a `lineage`, `pca` or custom basis is named by the file it was saved to; a row is named by task (`B_cell`, `B_cell_vs_rest`, `B_cell_minus_T_cell`)<br>✓ accessibility branch of a bias wrapper: read by default when the model has one, so a step is valid with and without a bias branch<br>✓ in a step, nine target modes that fix the quantity and the kind of basis together; task by its index among the sorted target names. A step names its readout one way or the other<br>✓ Python: the same two classes<br>◐ a lineage, PCA or custom basis is built and saved in Python (`ContrastBasis.save`); no tool builds one<br>○ non-linear "target minus the largest other task" | step `export_tfmodisco_inputs`: `run-dir`, `quantity`, `branch`, `basis`, `basis-row`, `window-start`, `window-end`.<br>Or: `target-mode`, `target-channel`, `target-cond-a`, `target-cond-b`, `bin-index`, `chrombpnet-accessibility-only` (or `no-chrombpnet-accessibility-only`).<br>Python: `cerberus.Quantity`, `cerberus.ContrastBasis` (`from_name`) |
 | Attribution | ✓ in a step: integrated gradients, in-silico mutagenesis, first-order (Taylor) ISM<br>◐ DeepLIFT-SHAP in a step: BPNet with ReLU only<br>◐ saliency, input × gradient, expected integrated gradients: Python only<br>○ occlusion as a named estimator<br>○ one estimator set for the step and the library | step `export_tfmodisco_inputs`: `attribution-method`, `ig-steps`, `ism-start`, `ism-end`, `split`, `n-examples`, `seed`.<br>Python: `cerberus.interpret` |
 | Attribution checks | ◐ Python only: step and reference convergence, contribution offset, window additivity, map agreement | |
 | Motif discovery | ✓ TF-MoDISco, with the optional report against a motif database | step `run_tfmodisco`: `max-seqlets`, `modisco-window`, `run-report`, `meme-db`, `no-run-motifs` |
@@ -2242,7 +2274,6 @@ In the order in which each one limits a run from one configuration.
 |---|---|---|
 | Preprocess and train in one invocation | training reads `data_config` as it is when the invocation starts, so a new dataset is two invocations: `preprocess`, then `train` with the `data_config.yaml` that the normalization wrote. Nothing is copied by hand, but the second command names that file | a decision first, because it changes when the configuration is read: the entry would read its files again after the `preprocess` stage |
 | A file cannot replace a mapping | files merge key by key, so a target that the protocol file names and `data_config.yaml` does not is trained as one more task, on a track that was not normalized | the protocol file leaves `data_config.targets` to `data_config.yaml`; a check needs the same decision as the row above |
-| The flags of a step are checked late | a misspelled flag of an `interpret` step is found when that step starts, after training | every tool exposes its parser (`_build_arg_parser()`), and the check before the first stage parses each step with it |
 | The edit panel and the attribution checks have no tool | occlusion selectivity, retrieval, and the convergence and additivity checks are Python only, so they cannot be steps; a lineage or PCA basis is built in Python too | a tool for each, on a run directory, that names its readout as the attribution tool does (`quantity`, `basis`, `basis-row`; `ContrastBasis.from_name`) |
 | Count-only models in the later stages | `AlphaGenomeFinetune` and `DeepPBMC` train from configuration; `export_bigwig` fails for them, and the other evaluate and interpret tools were not run on them | run them; a tool that reads profile logits takes its readout from `Quantity` instead |
 | A run that ends with NaN weights is not detected | training exits normally (a zero `count_pseudocount` with an empty window does it), and the entry goes on to evaluate and interpret that model | `train_single` raises when the monitored value of the selected checkpoint is not finite |
@@ -2257,10 +2288,12 @@ In the order in which each one limits a run from one configuration.
 What the tests run (`tests/test_experiment.py`): every combination of four accessibility trunks,
 two task structures (heads per task, FiLM conditioning), three bias modes and four objectives
 builds from configuration and runs a forward and a backward pass (the swap matrix); the example
-files compose, every flag of their steps is a flag of its tool, their normalization and
-interpretation steps are accepted by the parsers of their tools, and the example bias model
-computes the same function as the bias branch it is loaded into. On a small synthetic genome
-the entry:
+files compose, every step of theirs is accepted by the parser of its tool, and the example
+bias model computes the same function as the bias branch it is loaded into. Every tool keeps
+the tool contract (`tests/test_tool_contract.py`). On a small synthetic genome the entry:
+
+- refuses a misspelled flag and a refused combination of flags of a later step before it
+  trains, and in a dry run;
 
 - trains with the test pass at the end, exports a predicted track, the test-fold metrics (equal
   to those of the test pass) and attribution scores (named by target mode and by quantity and
@@ -2282,9 +2315,11 @@ The other tools were not run through the entry.
    the entry. A preset is a configuration file under `examples/configs/`.
 3. **Every stage runs through `tools/run_experiment.py`, and the entry stays generic.**
    `cerberus.experiment` and the entry name no tool, model, loss or flag.
-4. **A tool stands alone.** It reads the run directory or files, takes everything as arguments,
-   creates its output directory, writes files, and exits non-zero when it fails. It does not
-   import another tool.
+4. **A tool stands alone and keeps [the tool contract](#the-tool-contract).** It reads the run
+   directory or files, takes everything as arguments, creates its output directory, writes
+   files, and exits non-zero when it fails. It exposes `build_parser()` and `main(argv)`,
+   takes a shared flag under its shared spelling, and does not import another tool; what two
+   tools need is a module next to them (`_step_cli`, `_heldout_cli`, `_readout_cli`).
 5. **Every key belongs to a component.** Map a new key in `cerberus.components.RULES`;
    `components.unmapped` stays empty for the example configurations. A key that fixes several
    components is reported as confounded, not hidden.
@@ -2989,7 +3024,7 @@ python tools/export_bigwig.py \
     path/to/model_dir \
     --output predictions.bw \
     --stride 50 \
-    --batch_size 256 \
+    --batch-size 256 \
     --device cuda
 ```
 
@@ -3008,8 +3043,8 @@ The exported track contains the reconstructed linear signal (counts per bp). Big
 |---|---|
 | `--output` | Output BigWig path (default: `predictions.bw`). |
 | `--stride` | Sliding window stride in bp. Defaults to `output_len // 2` (50% overlap). |
-| `--use_folds` | Folds to use, e.g. `test`, `test+val`, `all`. Defaults to `test+val`. |
-| `--batch_size` | Batch size for inference (default: 64). |
+| `--use-folds` | Folds to use, e.g. `test`, `test+val`, `all`. Defaults to `test+val`. |
+| `--batch-size` | Batch size for inference (default: 64). |
 | `--device` | Override device selection (`cuda`, `mps`, `cpu`). |
 | `--channel-index` | Output channel index to export (default: `0`). Run once per channel for multi-channel models. |
 
@@ -3022,7 +3057,7 @@ python tools/export_predictions.py \
     path/to/peaks.bed \
     path/to/observed.bigwig \
     --output predictions.tsv.gz \
-    --batch_size 128 \
+    --batch-size 128 \
     --device cuda
 ```
 
@@ -3064,8 +3099,8 @@ where `p = count_pseudocount`, rather than the naive `logsumexp`, which would gi
 | `--include-background` | Include complexity-matched background (non-peak) intervals alongside peaks, replicating the training evaluation setup. Requires the model to have been trained with a `peak` sampler. Adds an `interval_source` column to the output (sampler class name). |
 | `--background-ratio` | Ratio of background intervals to peaks (default: taken from model's sampler config). Only used with `--include-background`. |
 | `--seed` | Random seed for background interval generation (default: 1234). Only used with `--include-background`. |
-| `--use_folds` | Folds to use, e.g. `test`, `test+val`, `all`. Defaults to `test+val` for multi-fold ensembles, `all` for single-fold. |
-| `--max_batches` | Limit the number of batches processed (useful for quick checks). |
+| `--use-folds` | Folds to use, e.g. `test`, `test+val`, `all`. Defaults to `test+val` for multi-fold ensembles, `all` for single-fold. |
+| `--max-batches` | Limit the number of batches processed (useful for quick checks). |
 | `--device` | Override device selection (`cuda`, `mps`, `cpu`). |
 
 ### Held-out Metrics (`tools/export_metrics.py`)
@@ -3115,7 +3150,7 @@ Scores the predicted effect of genomic variants (from VCF or TSV) by comparing m
 python tools/score_variants.py path/to/model_dir \
     --vcf variants.vcf.gz \
     --output effects.tsv \
-    --batch_size 64 \
+    --batch-size 64 \
     --device cuda
 ```
 
@@ -3125,8 +3160,8 @@ python tools/score_variants.py path/to/model_dir \
 | `--output` | Output TSV path (default: `variant_effects.tsv`). Supports `.gz`. |
 | `--fasta` | Override FASTA path (default: from model config). |
 | `--region` | Restrict to variants in a region (e.g. `chr1:1000000-2000000`). |
-| `--batch_size` | Variants per inference batch (default: 64). |
-| `--use_folds` | Folds for ensemble prediction (e.g. `test`, `test+val`, `all`). |
+| `--batch-size` | Variants per inference batch (default: 64). |
+| `--use-folds` | Folds for ensemble prediction (e.g. `test`, `test+val`, `all`). |
 | `--device` | Device override (`cuda`, `mps`, `cpu`). |
 
 ## Model Outputs
@@ -3192,7 +3227,7 @@ The two-step interpretation pipeline lives in `tools/export_tfmodisco_inputs.py`
 
 ```bash
 python tools/export_tfmodisco_inputs.py \
-    --checkpoint-dir models/foxa1/single-fold \
+    --run-dir models/foxa1/single-fold \
     --output-dir attributions/foxa1 \
     --target-mode log_counts --target-channel 0
 ```
@@ -3204,7 +3239,7 @@ Tasks are named, not counted:
 
 ```bash
 python tools/export_tfmodisco_inputs.py \
-    --checkpoint-dir runs/pomeranian_kl10 --output-dir attributions/B_cell \
+    --run-dir runs/pomeranian_kl10 --output-dir attributions/B_cell \
     --quantity log_counts --basis one_vs_rest --basis-row B_cell_vs_rest
 ```
 
@@ -3259,7 +3294,7 @@ bpAI-TAC-style motif marginalisation scorer: substitutes deterministic motif seq
 
 ```bash
 python tools/score_motif_insertions.py \
-    --checkpoint-dir models/foxa1/single-fold \
+    --run-dir models/foxa1/single-fold \
     --intervals-path data/positive_split.bed \
     --motif FOXA1=AAACAA --motif GATA=GATAA \
     --background-mode dinuc-shuffle \
@@ -5666,6 +5701,7 @@ from .download import (
 from .ema import ExponentialMovingAverage
 from .experiment import (
     RunConfig,
+    check_steps,
     dump_experiment,
     experiment_config,
     load_experiment,
@@ -5867,6 +5903,7 @@ __all__ = [
     "experiment_config",
     "selected_stages",
     "step_arguments",
+    "check_steps",
     "RunConfig",
     # Optimization
     "CompositeOptimizer",

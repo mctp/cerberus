@@ -17,7 +17,6 @@ preprocessing to interpretation, as one configuration.
 from __future__ import annotations
 
 import csv
-import importlib
 import json
 import os
 import random
@@ -38,6 +37,7 @@ from cerberus.config import DataConfig, ModelConfig
 from cerberus.experiment import (
     STAGES,
     RunConfig,
+    check_steps,
     dump_experiment,
     experiment_config,
     load_experiment,
@@ -46,8 +46,14 @@ from cerberus.experiment import (
     step_arguments,
 )
 from cerberus.module import instantiate_metrics_and_loss, instantiate_model
-from tools import export_metrics
-from tools import run_experiment as tool
+
+# The tools import the modules next to them (``_step_cli``), as they do when they run.
+_TOOLS_DIR = Path(__file__).resolve().parent.parent / "tools"
+if str(_TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(_TOOLS_DIR))
+
+from tools import export_metrics  # noqa: E402
+from tools import run_experiment as tool  # noqa: E402
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples" / "configs"
 TASKS = ["a", "b", "c"]
@@ -834,18 +840,15 @@ def test_tasks_are_named_once_by_the_targets(tiny: dict[str, Any]):
         channels("[a, b]")
 
 
-def _check_with_the_tool(step: dict[str, Any]) -> None:
-    """Every flag of a step is a flag its tool defines; where the tool exposes its parser,
-    the whole command line is parsed with it."""
-    command = tool.step_command(step)
-    source = Path(command[1]).read_text()
-    for flag in set(step) - {"tool", "args"}:
-        assert f'"--{flag}"' in source, f"{step['tool']} has no flag --{flag}"
-    module = importlib.import_module(f"tools.{step['tool']}")
-    if hasattr(module, "_parse_args"):
-        module._parse_args(command[2:])
-    elif hasattr(module, "_build_arg_parser"):
-        module._build_arg_parser().parse_args(command[2:])
+def _refused_by_the_tools(steps: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """What the parsers of their tools say against these steps. Every step must be
+    checkable: a tool without ``build_parser()`` fails here."""
+    commands = {name: tool.step_command(step) for name, step in steps.items()}
+    problems, unchecked = check_steps(
+        {name: (Path(command[1]), command[2:]) for name, command in commands.items()}
+    )
+    assert unchecked == []
+    return problems
 
 
 def test_example_stages_compose_into_tool_commands():
@@ -876,9 +879,12 @@ def test_example_stages_compose_into_tool_commands():
         "--species", "human", "--fold-type", "chrom_partition",
         "--num-folds", "5", "--test-fold", "0", "--val-fold", "1",
     ]  # fmt: skip
-    for stage in ("preprocess", "evaluate", "interpret"):
-        for step in resolved[stage].values():
-            _check_with_the_tool(step)
+    steps = {
+        f"{stage}.{name}": step
+        for stage in ("preprocess", "evaluate", "interpret")
+        for name, step in resolved[stage].items()
+    }
+    assert _refused_by_the_tools(steps) == {}
 
     # Changing one flag of a step is a change of one component.
     other = load_experiment(
@@ -1452,7 +1458,8 @@ def test_dry_run_prints_a_configuration_and_nothing_else(
             str(tiny["config"]),
             "--dry-run",
             "--set", f"run.dir={tmp_path / 'run'}",
-            "--set", "preprocess={tracks: {tool: scatac_pseudobulk}}",
+            "--set", "preprocess={tracks: {tool: scatac_pseudobulk, genome: hg38, "
+            "args: [fragments.tsv.gz, cells.tsv, tracks]}}",
         ],
         capture_output=True,
         text=True,
@@ -1463,3 +1470,50 @@ def test_dry_run_prints_a_configuration_and_nothing_else(
     printed = tmp_path / "printed.yaml"
     printed.write_text(done.stdout)
     assert selected_stages(load_experiment([printed])) == ["preprocess", "train"]
+
+
+def test_the_flags_of_every_step_are_checked_before_the_first_stage(
+    tiny: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    """Every step is parsed by the parser of its own tool before anything runs. A misspelled
+    flag and a refused combination of flags stop the run before training, not after it, and
+    ``--dry-run`` reports them as well."""
+    run = tmp_path / "run"
+    metrics = {"tool": "export_metrics", "run-dir": "${run.dir}", "splt": "test"}
+    scores = {
+        "tool": "export_tfmodisco_inputs",
+        "run-dir": "${run.dir}",
+        "output-dir": "${run.dir}/interpret",
+        "quantity": "log_counts",
+        "target-channel": 1,
+    }
+    arguments = [
+        str(tiny["config"]),
+        "--set", f"run.dir={run}",
+        "--set", f"evaluate={{metrics: {json.dumps(metrics)}}}",
+        "--set", f"interpret={{scores: {json.dumps(scores)}}}",
+    ]  # fmt: skip
+    for extra in ([], ["--dry-run"]):
+        with pytest.raises(SystemExit):
+            tool.main([*arguments, *extra])
+        said = capsys.readouterr().err
+        assert "evaluate, step metrics: unrecognized arguments: --splt" in said
+        assert "interpret, step scores: --quantity names the whole readout" in said
+        assert not run.exists()  # nothing was trained
+
+
+def test_a_step_whose_flags_cannot_be_checked_is_named(
+    tiny: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    """A shell script has no parser to ask, and the dry run says so."""
+    tool.main(
+        [
+            str(tiny["config"]),
+            "--dry-run",
+            "--set", f"run.dir={tmp_path / 'run'}",
+            "--set", "run.stages=preprocess",
+            "--set", "preprocess={bam: {tool: preprocess_bam_bed_for_cerberus}}",
+        ]
+    )  # fmt: skip
+    printed = capsys.readouterr().out
+    assert "# preprocess, step bam: its flags are checked when it runs" in printed

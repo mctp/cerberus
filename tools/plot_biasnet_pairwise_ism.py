@@ -20,6 +20,7 @@ import argparse
 import csv
 import gzip
 import logging
+from collections.abc import Sequence
 from itertools import combinations
 from pathlib import Path
 
@@ -639,7 +640,7 @@ def save_pairwise_csv(
 # ---------------------------------------------------------------------------
 
 
-def main():
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Plot BiasNet pairwise ISM epistasis analysis"
     )
@@ -708,7 +709,11 @@ def main():
         default=None,
         help="Device (e.g., 'cuda', 'cpu'). Auto-detects if not set.",
     )
-    args = parser.parse_args()
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    args = build_parser().parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 

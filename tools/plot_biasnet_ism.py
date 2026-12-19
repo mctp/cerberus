@@ -19,6 +19,7 @@ import argparse
 import csv
 import gzip
 import logging
+from collections.abc import Sequence
 from pathlib import Path
 
 import matplotlib.patheffects as path_effects
@@ -577,7 +578,7 @@ def save_ism_csv(ism: np.ndarray, window: int, n_seqs: int, out_path: Path):
 # ---------------------------------------------------------------------------
 
 
-def main():
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Plot BiasNet ISM motif as IC logo + heatmap"
     )
@@ -638,7 +639,11 @@ def main():
         default=None,
         help="Device (e.g., 'cuda', 'cpu'). Auto-detects if not set.",
     )
-    args = parser.parse_args()
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    args = build_parser().parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 

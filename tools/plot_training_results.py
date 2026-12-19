@@ -15,26 +15,28 @@ Usage:
 import argparse
 import logging
 import os
+from collections.abc import Sequence
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 import polars as pl
+from _step_cli import StepParser, add_run_dir_argument
 
 logger = logging.getLogger(__name__)
 
 
-def get_args():
-    parser = argparse.ArgumentParser(
-        description="Plot training results from PyTorch Lightning logs"
-    )
-    parser.add_argument(
+_EXAMPLE_RUN = "tests/data/models/chip_ar_mdapca2b_bpnet/single-fold"
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = StepParser(description="Plot training results from PyTorch Lightning logs")
+    add_run_dir_argument(
+        parser,
         "run_dir",
-        type=str,
-        nargs="?",
-        default="tests/data/models/chip_ar_mdapca2b_bpnet/single-fold",
-        help="Path to the output directory or specific log version",
+        f"Path to the output directory or specific log version. Default: {_EXAMPLE_RUN}.",
+        default=Path(_EXAMPLE_RUN),
     )
-    return parser.parse_args()
+    return parser
 
 
 def _plot_curves(
@@ -251,10 +253,10 @@ def plot_metrics(metrics_path, output_dir):
     logger.info(f"Plots saved to {plots_dir}")
 
 
-def main():
+def main(argv: Sequence[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
-    args = get_args()
-    base_path = Path(args.run_dir).resolve()
+    args = build_parser().parse_args(argv)
+    base_path = args.run_dir.resolve()
 
     if not base_path.exists():
         logger.error(f"Directory {base_path} does not exist.")

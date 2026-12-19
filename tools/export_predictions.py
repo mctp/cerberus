@@ -4,9 +4,11 @@ import csv
 import gzip
 import json
 import logging
+from collections.abc import Sequence
 from pathlib import Path
 
 import torch
+from _step_cli import StepParser, add_run_dir_argument
 
 import cerberus
 from cerberus.config import SamplerConfig
@@ -31,13 +33,9 @@ from cerberus.utils import parse_use_folds, resolve_device
 logger = logging.getLogger(__name__)
 
 
-def main():
-    parser = argparse.ArgumentParser(
-        description="Export predicted vs observed log-counts to TSV."
-    )
-    parser.add_argument(
-        "model_path", type=str, help="Path to the trained model directory."
-    )
+def build_parser() -> argparse.ArgumentParser:
+    parser = StepParser(description="Export predicted vs observed log-counts to TSV.")
+    add_run_dir_argument(parser, "model_path", "Path to the trained model directory.")
     parser.add_argument(
         "peaks", type=str, help="Path to the peak file (bed/narrowPeak)."
     )
@@ -48,18 +46,24 @@ def main():
         "--output", type=str, default="predictions.tsv", help="Output filename (TSV)."
     )
     parser.add_argument(
-        "--batch_size", type=int, default=64, help="Batch size for prediction."
+        "--batch-size",
+        "--batch_size",
+        type=int,
+        default=64,
+        help="Batch size for prediction.",
     )
     parser.add_argument(
         "--device", type=str, default=None, help="Device to use (cuda/mps/cpu)."
     )
     parser.add_argument(
+        "--max-batches",
         "--max_batches",
         type=int,
         default=None,
         help="Maximum number of batches to process (default: all).",
     )
     parser.add_argument(
+        "--use-folds",
         "--use_folds",
         type=str,
         default=None,
@@ -91,8 +95,11 @@ def main():
         default=1234,
         help="Random seed for background interval generation (only used with --include-background).",
     )
+    return parser
 
-    args = parser.parse_args()
+
+def main(argv: Sequence[str] | None = None) -> None:
+    args = build_parser().parse_args(argv)
 
     cerberus.setup_logging()
 

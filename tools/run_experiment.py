@@ -15,7 +15,9 @@
 Files are merged in order (mappings merge key by key, other values replace); ``--set
 dotted.key=value`` then replaces single values. ``train`` calls
 ``cerberus.train.train_single`` (``train_multi`` with ``run.multi``); a step of any other stage
-runs a tool of this directory. ``docs/experiment_components.md`` describes the configuration.
+runs a tool of this directory. Before the first stage starts, the arguments of every step are
+parsed by the parser of its tool, so a misspelled flag stops the run before training and not
+after it. ``docs/experiment_components.md`` describes the configuration.
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ import cerberus
 from cerberus.config import CerberusConfig
 from cerberus.experiment import (
     RunConfig,
+    check_steps,
     dump_experiment,
     experiment_config,
     load_experiment,
@@ -131,8 +134,8 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="Check the configuration, print it and exit. The output is a configuration "
         "file; the command of every step follows as a comment, with its references "
-        "resolved. The flags of a step are not checked here: its tool checks them when "
-        "the step runs.",
+        "resolved. The flags of every step are checked by the parser of its tool, as "
+        "before a run.",
     )
     # Files and --set may come in any order.
     args = parser.parse_intermixed_args(argv)
@@ -144,10 +147,11 @@ def main(argv: list[str] | None = None) -> None:
     # Under DDP every rank runs this script; only the first one writes and runs the steps.
     first_rank = rank_zero_only.rank == 0
 
-    # Checked before the first stage starts: the shape of the configuration, the tool of every
-    # step, and for training the five blocks, the folds and the precision.
+    # Checked before the first stage starts: the shape of the configuration, the tool and the
+    # flags of every step, and for training the five blocks, the folds and the precision.
     config: CerberusConfig | None = None
     settings: dict[str, Any] = {}
+    unchecked: list[str] = []
     try:
         # The record keeps references (${run.dir}) as written, so it can run again elsewhere.
         record = load_experiment(args.config, args.set)
@@ -169,6 +173,21 @@ def main(argv: list[str] | None = None) -> None:
             for stage in stages
             if stage != "train"
         }
+        if first_rank:
+            # Each step is parsed by the parser of its own tool; nothing runs.
+            problems, unchecked = check_steps(
+                {
+                    f"{stage}, step {name}": (Path(command[1]), command[2:])
+                    for stage, steps in commands.items()
+                    for name, command in steps.items()
+                }
+            )
+            if problems:
+                raise ValueError(
+                    "\n".join(
+                        f"{label}: {problem}" for label, problem in problems.items()
+                    )
+                )
         if "train" in stages:
             config = experiment_config(experiment)
             settings = train_settings(run)
@@ -207,9 +226,13 @@ def main(argv: list[str] | None = None) -> None:
         for stage, steps in commands.items():
             for name, command in steps.items():
                 print(f"# {stage}, step {name}: {shlex.join(command)}")
+        for label in unchecked:
+            print(f"# {label}: its flags are checked when it runs, not here")
         return
 
     logger.info("Stages: %s", ", ".join(stages))
+    for label in unchecked:
+        logger.info("%s: its flags are checked when it runs, not before", label)
     for position, stage in enumerate(stages):
         if stage == "train" and config is not None:
             train(config, experiment["seed"], run.multi, run_dir, settings)

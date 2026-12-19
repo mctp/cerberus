@@ -10,7 +10,7 @@
 interpret:
   attributions:
     tool: export_tfmodisco_inputs
-    checkpoint-dir: ${run.dir}
+    run-dir: ${run.dir}
     fold: ${genome_config.fold_args.test_fold}
     split: test
     n-examples: 2000

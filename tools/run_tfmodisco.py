@@ -35,6 +35,7 @@ import argparse
 import logging
 import shutil
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
@@ -150,7 +151,7 @@ def _run_descriptive_report(
     )
 
 
-def _build_arg_parser() -> argparse.ArgumentParser:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
             "Run TF-MoDISco aggregation from precomputed sequence and attribution NPZ files."
@@ -257,10 +258,9 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main() -> None:
+def main(argv: Sequence[str] | None = None) -> None:
     cerberus.setup_logging()
-    parser = _build_arg_parser()
-    args = parser.parse_args()
+    args = build_parser().parse_args(argv)
 
     output_h5 = args.modisco_output.resolve()
 

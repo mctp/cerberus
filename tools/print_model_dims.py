@@ -3,6 +3,7 @@ import importlib
 import inspect
 import pkgutil
 import sys
+from collections.abc import Sequence
 from dataclasses import is_dataclass
 
 import torch
@@ -193,7 +194,7 @@ def print_model_dims(model_name, input_len=None, output_len=None, verbose=False)
         print(output)
 
 
-if __name__ == "__main__":
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Print dimensions of a Cerberus model."
     )
@@ -201,18 +202,26 @@ if __name__ == "__main__":
         "model", type=str, help="Name of the model class (e.g., Pomeranian, BPNet)"
     )
     parser.add_argument(
+        "--input-len",
         "--input_len",
         type=int,
         default=None,
         help="Input sequence length (default: inferred from model or 2112)",
     )
     parser.add_argument(
+        "--output-len",
         "--output_len",
         type=int,
         default=None,
         help="Output sequence length (default: inferred from model or 1024)",
     )
-    # parser.add_argument("--verbose", action="store_true", help="Print more detailed layer information")
+    return parser
 
-    args = parser.parse_args()
+
+def main(argv: Sequence[str] | None = None) -> None:
+    args = build_parser().parse_args(argv)
     print_model_dims(args.model, args.input_len, args.output_len)
+
+
+if __name__ == "__main__":
+    main()

@@ -19,6 +19,7 @@ from .download import (
 from .ema import ExponentialMovingAverage
 from .experiment import (
     RunConfig,
+    check_steps,
     dump_experiment,
     experiment_config,
     load_experiment,
@@ -220,6 +221,7 @@ __all__ = [
     "experiment_config",
     "selected_stages",
     "step_arguments",
+    "check_steps",
     "RunConfig",
     # Optimization
     "CompositeOptimizer",

@@ -4,7 +4,7 @@
 evaluate:
   tracks_B_cell:
     tool: export_bigwig
-    args: ["${run.dir}"]
+    run-dir: ${run.dir}
     output: ${run.dir}/evaluate/B_cell.predicted.bw
     channel-index: 0                  # position among the sorted names of data_config.targets
     region: chr1:1000000-2000000      # or regions-bed: a BED of regions more than one

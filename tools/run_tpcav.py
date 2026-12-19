@@ -6,10 +6,12 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import torch
+from _step_cli import StepParser
 
 from cerberus import setup_logging
 from cerberus.interpret import TARGET_REDUCTIONS
@@ -23,20 +25,31 @@ from cerberus.utils import resolve_device
 
 logger = logging.getLogger(__name__)
 
-def _build_arg_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+def _check_outputs(args: argparse.Namespace, written: frozenset[str]) -> None:
+    if not args.list_layers:
+        if args.output_dir is None:
+            raise ValueError("--output-dir is required unless --list-layers is used.")
+        if args.motif_file is None:
+            raise ValueError("--motif-file is required unless --list-layers is used.")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = StepParser(
         description=(
             "Run minimal TPCAV analysis on a trained single-task Cerberus BPNet "
             "checkpoint using the upstream tpcav package."
         )
     )
     parser.add_argument(
+        "--run-dir",
         "--checkpoint-dir",
+        dest="checkpoint_dir",
         type=Path,
         required=True,
         help=(
             "Training output directory. Can be a fold directory (contains model.pt) "
             "or a parent directory with fold_* subdirectories."
+            " --checkpoint-dir is the same flag under its earlier name."
         ),
     )
     parser.add_argument(
@@ -192,6 +205,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         default=None,
         help="Output directory for TPCAV artifacts. Required unless --list-layers.",
     )
+    parser.add_check(_check_outputs)
     return parser
 
 
@@ -278,16 +292,9 @@ def _write_run_metadata(
         json.dump(meta, fh, indent=2, sort_keys=True)
 
 
-def main() -> None:
+def main(argv: Sequence[str] | None = None) -> None:
     setup_logging()
-    parser = _build_arg_parser()
-    args = parser.parse_args()
-
-    if not args.list_layers:
-        if args.output_dir is None:
-            parser.error("--output-dir is required unless --list-layers is used.")
-        if args.motif_file is None:
-            parser.error("--motif-file is required unless --list-layers is used.")
+    args = build_parser().parse_args(argv)
 
     device = resolve_device(args.device)
     logger.info("Using device: %s", device)

@@ -16,8 +16,7 @@ _TOOLS_DIR = Path(__file__).resolve().parent.parent / "tools"
 if str(_TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(_TOOLS_DIR))
 
-from tools.run_tfmodisco import _build_arg_parser, _run_descriptive_report  # noqa: E402
-
+from tools.run_tfmodisco import _run_descriptive_report, build_parser  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # CLI parser surface
@@ -25,7 +24,7 @@ from tools.run_tfmodisco import _build_arg_parser, _run_descriptive_report  # no
 
 
 def test_parser_exposes_descriptive_report_flags():
-    parser = _build_arg_parser()
+    parser = build_parser()
     args = parser.parse_args([])
     # Default off; opt-in via --run-descriptive-report.
     assert args.run_descriptive_report is False
@@ -38,13 +37,13 @@ def test_parser_exposes_descriptive_report_flags():
 
 
 def test_parser_run_descriptive_report_enables_flag():
-    parser = _build_arg_parser()
+    parser = build_parser()
     args = parser.parse_args(["--run-descriptive-report"])
     assert args.run_descriptive_report is True
 
 
 def test_parser_descriptive_report_no_tomtom_lite():
-    parser = _build_arg_parser()
+    parser = build_parser()
     args = parser.parse_args(["--no-descriptive-report-tomtom-lite"])
     assert args.descriptive_report_tomtom_lite is False
 

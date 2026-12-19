@@ -3,7 +3,7 @@
 
 Usage:
     # Genome-wide
-    python tools/export_bigwig.py path/to/model_dir --output predictions.bw
+    python tools/export_bigwig.py --run-dir path/to/model_dir --output predictions.bw
 
     # Single region
     python tools/export_bigwig.py path/to/model_dir --output predictions.bw --region chr1:1000000-2000000
@@ -14,7 +14,10 @@ Usage:
 
 import argparse
 import logging
+from collections.abc import Sequence
 from pathlib import Path
+
+from _step_cli import StepParser, add_run_dir_argument
 
 import cerberus
 from cerberus.dataset import CerberusDataset
@@ -52,13 +55,16 @@ def _parse_bed(bed_path: str) -> list[Interval]:
     return regions
 
 
-def main():
-    parser = argparse.ArgumentParser(
+def _check_regions(args: argparse.Namespace, written: frozenset[str]) -> None:
+    if args.region and args.regions_bed:
+        raise ValueError("--region and --regions-bed are mutually exclusive.")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = StepParser(
         description="Export genome-wide model predictions to a BigWig file."
     )
-    parser.add_argument(
-        "model_path", type=str, help="Path to the trained model directory."
-    )
+    add_run_dir_argument(parser, "model_path", "Path to the trained model directory.")
     parser.add_argument(
         "--output",
         type=str,
@@ -72,6 +78,7 @@ def main():
         help="Stride for sliding window predictions. Defaults to output_len // 2.",
     )
     parser.add_argument(
+        "--batch-size",
         "--batch_size",
         type=int,
         default=64,
@@ -84,6 +91,7 @@ def main():
         help="Device to use (cuda/mps/cpu). Auto-detected if not specified.",
     )
     parser.add_argument(
+        "--use-folds",
         "--use_folds",
         type=str,
         default=None,
@@ -111,10 +119,12 @@ def main():
             "(default: 0)."
         ),
     )
-    args = parser.parse_args()
+    parser.add_check(_check_regions)
+    return parser
 
-    if args.region and args.regions_bed:
-        parser.error("--region and --regions-bed are mutually exclusive.")
+
+def main(argv: Sequence[str] | None = None) -> None:
+    args = build_parser().parse_args(argv)
 
     cerberus.setup_logging()
 

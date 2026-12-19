@@ -7,7 +7,7 @@ sequences.  Supports single-fold and multi-fold ensemble models.
 
 Usage:
     # From a VCF
-    python tools/score_variants.py path/to/model_dir \\
+    python tools/score_variants.py --run-dir path/to/model_dir \\
         --vcf variants.vcf.gz --output effects.tsv
 
     # From a tab-delimited variant file
@@ -26,10 +26,11 @@ import argparse
 import csv
 import gzip
 import logging
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 import pyfaidx
+from _step_cli import StepParser, add_run_dir_argument
 
 import cerberus
 from cerberus.interval import resolve_interval
@@ -50,15 +51,15 @@ def _load_variants(args: argparse.Namespace) -> Iterator:
         return load_variants(args.variants, zero_based=args.zero_based)
 
 
-def _build_arg_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+def build_parser() -> argparse.ArgumentParser:
+    parser = StepParser(
         description="Score variant effects using a trained Cerberus model."
     )
 
-    parser.add_argument(
+    add_run_dir_argument(
+        parser,
         "model_path",
-        type=str,
-        help="Path to the trained model directory (ModelEnsemble compatible).",
+        "Path to the trained model directory (ModelEnsemble compatible).",
     )
 
     # -- Variant source (mutually exclusive) --
@@ -119,6 +120,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
 
     # -- Inference options --
     parser.add_argument(
+        "--batch-size",
         "--batch_size",
         type=int,
         default=64,
@@ -131,6 +133,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         help="Device: auto (default), cpu, cuda, cuda:0, mps, ...",
     )
     parser.add_argument(
+        "--use-folds",
         "--use_folds",
         type=str,
         default=None,
@@ -189,10 +192,9 @@ def _write_results(
     return n_written
 
 
-def main() -> None:
+def main(argv: Sequence[str] | None = None) -> None:
     cerberus.setup_logging()
-    parser = _build_arg_parser()
-    args = parser.parse_args()
+    args = build_parser().parse_args(argv)
 
     device = resolve_device(args.device)
     logger.info("Using device: %s", device)

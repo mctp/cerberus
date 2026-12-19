@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import csv
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -208,7 +209,7 @@ def _iter_nearest_center_entries(
         cur_end = next_end
 
 
-def _build_arg_parser() -> argparse.ArgumentParser:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
             "Export projected attribution BigWig from ohe/attribution NPZ and "
@@ -248,9 +249,9 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main() -> None:
+def main(argv: Sequence[str] | None = None) -> None:
     cerberus.setup_logging()
-    args = _build_arg_parser().parse_args()
+    args = build_parser().parse_args(argv)
 
     ohe = _load_modisco_array(args.ohe_path.resolve(), "Sequence")
     attrs = _load_modisco_array(args.attr_path.resolve(), "Attribution")

@@ -19,12 +19,22 @@ This module builds and checks that mapping; ``tools/run_experiment.py`` runs it,
     )
     config = experiment_config(resolve_references(experiment))  # the five blocks, validated
     text = dump_experiment(experiment)  # what a run records, and load_experiment reads back
+
+The arguments of the steps are checked by the tools themselves, without running them
+(:func:`check_steps`): a tool that keeps the tool contract exposes its parser as
+``build_parser()``.
 """
 
 from __future__ import annotations
 
+import contextlib
+import importlib.util
+import io
+import json
 import logging
 import re
+import subprocess
+import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -411,3 +421,115 @@ def selected_stages(experiment: Mapping[str, Any]) -> list[str]:
     if left_out:
         logger.info("Configured but not selected by run.stages: %s", left_out)
     return [stage for stage in configured if stage in chosen]
+
+
+# ---------------------------------------------------------------------- steps, checked early
+#: What :func:`check_steps` says of a step whose tool does not expose its parser.
+NOT_CHECKED = "its tool has no build_parser(), so its flags are checked when it runs"
+# Run in a child interpreter: importing a tool can start thread pools and set environment
+# variables, and the process that checks the steps is the one that trains next.
+_CHECK_IN_CHILD = (
+    "from cerberus.experiment import _check_steps_from_stdin as check; check()"
+)
+
+
+def _parser_verdict(script: Path, arguments: Sequence[str], index: int) -> str | None:
+    """``None`` when the parser of ``script`` accepts ``arguments``; else what is wrong."""
+    # A script finds the modules next to it, as it does when it runs.
+    directory = str(script.parent)
+    if directory not in sys.path:
+        sys.path.insert(0, directory)
+    name = f"_cerberus_step_{index}"
+    spec = importlib.util.spec_from_file_location(name, script)
+    if spec is None or spec.loader is None:
+        return f"{script} cannot be imported"
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module  # dataclasses look their module up while it is executed
+    try:
+        spec.loader.exec_module(module)
+    except Exception as error:  # the tool would fail the same way when its step runs
+        return f"{script.name} cannot be imported: {type(error).__name__}: {error}"
+    build = getattr(module, "build_parser", None)
+    if build is None:
+        return NOT_CHECKED
+    said = io.StringIO()
+    try:
+        parser = build()
+        parser.prog = script.name
+        with contextlib.redirect_stderr(said), contextlib.redirect_stdout(said):
+            parser.parse_args(list(arguments))
+    except SystemExit as exit_:
+        if exit_.code in (0, None):  # --help and --version print and leave
+            return None
+        # argparse prints the usage, then "<prog>: error: <message>".
+        return said.getvalue().rsplit(": error: ", 1)[-1].strip() or "refused"
+    except Exception as error:
+        return f"{type(error).__name__}: {error}"
+    return None
+
+
+def _check_steps_from_stdin() -> None:
+    """The child side of :func:`check_steps`: jobs as JSON in, verdicts as one JSON line out."""
+    jobs = json.load(sys.stdin)
+    out = sys.stdout
+    # A tool may print while it is imported; the verdicts are the last line of the output.
+    with contextlib.redirect_stdout(sys.stderr):
+        verdicts = [
+            _parser_verdict(Path(script), arguments, index)
+            for index, (script, arguments) in enumerate(jobs)
+        ]
+    out.write("\n" + json.dumps(verdicts) + "\n")
+
+
+def check_steps(
+    steps: Mapping[str, tuple[Path, Sequence[str]]],
+) -> tuple[dict[str, str], list[str]]:
+    """Parse the arguments of every step with the parser of its tool, running nothing.
+
+    A tool that keeps the tool contract (``docs/experiment_components.md``) exposes its parser
+    as ``build_parser()``, which opens no file. So a misspelled flag, a value that is not one
+    of the choices, a missing required flag and a refused combination of flags are found
+    before the first stage starts, and not when the step runs, after training.
+
+    The parsers run together in one child interpreter, so importing the tools changes
+    nothing in this process. A tool that cannot be imported there (a dependency that is not
+    installed) would fail the same way when its step runs, and is a problem here.
+
+    Args:
+        steps: For each step, by a label for messages: the script of its tool and its
+            arguments (:func:`step_arguments`).
+
+    Returns:
+        The problems, by label, and the labels of the steps that could not be checked: those
+        whose tool is not a Python script or has no ``build_parser()``.
+
+    Raises:
+        RuntimeError: If the child interpreter itself fails.
+    """
+    unchecked = [
+        label for label, (script, _) in steps.items() if script.suffix != ".py"
+    ]
+    labels = [label for label in steps if label not in unchecked]
+    if not labels:
+        return {}, unchecked
+    jobs = [[str(steps[label][0]), list(steps[label][1])] for label in labels]
+    child = subprocess.run(
+        [sys.executable, "-c", _CHECK_IN_CHILD],
+        input=json.dumps(jobs),
+        capture_output=True,
+        text=True,
+    )
+    lines = child.stdout.strip().splitlines()
+    if child.returncode or not lines:
+        raise RuntimeError(
+            f"The steps could not be checked (exit status {child.returncode}):\n"
+            f"{child.stderr.strip()}"
+        )
+    problems: dict[str, str] = {}
+    for label, verdict in zip(labels, json.loads(lines[-1]), strict=True):
+        if verdict == NOT_CHECKED:
+            unchecked.append(label)
+        elif verdict is not None:
+            problems[label] = verdict
+    logger.debug("Checked %d step(s): %d problem(s)", len(labels), len(problems))
+    return problems, unchecked

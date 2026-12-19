@@ -151,7 +151,7 @@ python tools/export_bigwig.py \
     path/to/model_dir \
     --output predictions.bw \
     --stride 50 \
-    --batch_size 256 \
+    --batch-size 256 \
     --device cuda
 ```
 
@@ -170,8 +170,8 @@ The exported track contains the reconstructed linear signal (counts per bp). Big
 |---|---|
 | `--output` | Output BigWig path (default: `predictions.bw`). |
 | `--stride` | Sliding window stride in bp. Defaults to `output_len // 2` (50% overlap). |
-| `--use_folds` | Folds to use, e.g. `test`, `test+val`, `all`. Defaults to `test+val`. |
-| `--batch_size` | Batch size for inference (default: 64). |
+| `--use-folds` | Folds to use, e.g. `test`, `test+val`, `all`. Defaults to `test+val`. |
+| `--batch-size` | Batch size for inference (default: 64). |
 | `--device` | Override device selection (`cuda`, `mps`, `cpu`). |
 | `--channel-index` | Output channel index to export (default: `0`). Run once per channel for multi-channel models. |
 
@@ -184,7 +184,7 @@ python tools/export_predictions.py \
     path/to/peaks.bed \
     path/to/observed.bigwig \
     --output predictions.tsv.gz \
-    --batch_size 128 \
+    --batch-size 128 \
     --device cuda
 ```
 
@@ -226,8 +226,8 @@ where `p = count_pseudocount`, rather than the naive `logsumexp`, which would gi
 | `--include-background` | Include complexity-matched background (non-peak) intervals alongside peaks, replicating the training evaluation setup. Requires the model to have been trained with a `peak` sampler. Adds an `interval_source` column to the output (sampler class name). |
 | `--background-ratio` | Ratio of background intervals to peaks (default: taken from model's sampler config). Only used with `--include-background`. |
 | `--seed` | Random seed for background interval generation (default: 1234). Only used with `--include-background`. |
-| `--use_folds` | Folds to use, e.g. `test`, `test+val`, `all`. Defaults to `test+val` for multi-fold ensembles, `all` for single-fold. |
-| `--max_batches` | Limit the number of batches processed (useful for quick checks). |
+| `--use-folds` | Folds to use, e.g. `test`, `test+val`, `all`. Defaults to `test+val` for multi-fold ensembles, `all` for single-fold. |
+| `--max-batches` | Limit the number of batches processed (useful for quick checks). |
 | `--device` | Override device selection (`cuda`, `mps`, `cpu`). |
 
 ### Held-out Metrics (`tools/export_metrics.py`)
@@ -277,7 +277,7 @@ Scores the predicted effect of genomic variants (from VCF or TSV) by comparing m
 python tools/score_variants.py path/to/model_dir \
     --vcf variants.vcf.gz \
     --output effects.tsv \
-    --batch_size 64 \
+    --batch-size 64 \
     --device cuda
 ```
 
@@ -287,8 +287,8 @@ python tools/score_variants.py path/to/model_dir \
 | `--output` | Output TSV path (default: `variant_effects.tsv`). Supports `.gz`. |
 | `--fasta` | Override FASTA path (default: from model config). |
 | `--region` | Restrict to variants in a region (e.g. `chr1:1000000-2000000`). |
-| `--batch_size` | Variants per inference batch (default: 64). |
-| `--use_folds` | Folds for ensemble prediction (e.g. `test`, `test+val`, `all`). |
+| `--batch-size` | Variants per inference batch (default: 64). |
+| `--use-folds` | Folds for ensemble prediction (e.g. `test`, `test+val`, `all`). |
 | `--device` | Device override (`cuda`, `mps`, `cpu`). |
 
 ## Model Outputs
@@ -354,7 +354,7 @@ The two-step interpretation pipeline lives in `tools/export_tfmodisco_inputs.py`
 
 ```bash
 python tools/export_tfmodisco_inputs.py \
-    --checkpoint-dir models/foxa1/single-fold \
+    --run-dir models/foxa1/single-fold \
     --output-dir attributions/foxa1 \
     --target-mode log_counts --target-channel 0
 ```
@@ -366,7 +366,7 @@ Tasks are named, not counted:
 
 ```bash
 python tools/export_tfmodisco_inputs.py \
-    --checkpoint-dir runs/pomeranian_kl10 --output-dir attributions/B_cell \
+    --run-dir runs/pomeranian_kl10 --output-dir attributions/B_cell \
     --quantity log_counts --basis one_vs_rest --basis-row B_cell_vs_rest
 ```
 
@@ -421,7 +421,7 @@ bpAI-TAC-style motif marginalisation scorer: substitutes deterministic motif seq
 
 ```bash
 python tools/score_motif_insertions.py \
-    --checkpoint-dir models/foxa1/single-fold \
+    --run-dir models/foxa1/single-fold \
     --intervals-path data/positive_split.bed \
     --motif FOXA1=AAACAA --motif GATA=GATAA \
     --background-mode dinuc-shuffle \

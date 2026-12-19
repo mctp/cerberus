@@ -14,6 +14,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   adapter is introduced.
 
 ### Added
+- **The tool contract, and the flags of every step checked before the first
+  stage.** Every tool that runs as a step exposes `build_parser()` (it opens
+  no file) and `main(argv=None)`. `tools/run_experiment.py` gives the
+  arguments of every step of the selected stages to the parser of its tool
+  before anything runs, and in `--dry-run` (`cerberus.experiment.check_steps`):
+  a misspelled flag, a value that is not one of the choices, a missing
+  required flag and a refused combination of flags now stop the run before
+  training instead of after it. The parsers run in one separate interpreter,
+  so the training process imports no tool; a shell step cannot be checked and
+  the dry run says so. Flags that several tools take are defined once in
+  modules next to the tools: `tools/_step_cli.py` (`StepParser`, a parser
+  that also checks flags against each other; `add_run_dir_argument`;
+  `write_record`, a JSON result written whole or not at all),
+  `tools/_heldout_cli.py` (the held-out fold: `--fold`, `--split`, `--seed`,
+  `--batch-size`, `--num-workers`, `--device`) and `tools/_readout_cli.py`
+  (the readout: `--quantity`, `--branch`, `--basis`, `--basis-row`).
+  `docs/experiment_components.md` gains the section "The tool contract", and
+  `tests/test_tool_contract.py` holds every tool to it.
 - **Held-out metrics: `CerberusModule.test_step` and
   `tools/export_metrics.py`.** `CerberusModule` scores a test fold as it
   scores the validation fold (the loss, its terms and the metric collection,
@@ -257,6 +275,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   be read without the Tn5 bias branch.
 
 ### Changed
+- **One spelling for the flags the tools share; every earlier spelling still
+  works.** The run directory is `--run-dir` in every tool that reads a trained
+  run: `export_bigwig`, `export_predictions`, `export_metrics`,
+  `score_variants` and `plot_training_results` take it as the flag or, as
+  before, as their first argument (giving both is refused), and in
+  `export_tfmodisco_inputs`, `score_motif_insertions` and `run_tpcav` it is
+  the new name of `--checkpoint-dir`. Flags written with an underscore gain
+  the dash spelling the other tools use: `--batch-size`, `--use-folds`,
+  `--max-batches` (`export_bigwig`, `export_predictions`, `score_variants`)
+  and `--input-len`, `--output-len` (`print_model_dims`). The tools'
+  `_build_arg_parser()` is now `build_parser()`, and `main` takes `argv`.
+  `run_tpcav` and `export_bigwig` refuse an incomplete or contradictory
+  command line in the parser, with the messages they had. The documentation
+  and `examples/configs/` use the shared spellings.
 - **`WeightedReadout` refuses values of another width than its weights.** A
   model with one shared count per sequence (`(B, 1)`) was broadcast over the
   weights of `T` tasks and attributed without an error; it now raises.

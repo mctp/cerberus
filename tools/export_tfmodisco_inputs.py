@@ -29,7 +29,7 @@ The readout (the scalar that is attributed) is named in one of two ways:
   the file of a saved lineage, PCA or custom basis); ``--basis-row`` is one of its rows, by
   task name (``B_cell``, ``B_cell_vs_rest``, ``B_cell_minus_T_cell``)::
 
-      python tools/export_tfmodisco_inputs.py --checkpoint-dir runs/x --output-dir out \\
+      python tools/export_tfmodisco_inputs.py --run-dir runs/x --output-dir out \\
           --quantity log_counts --basis one_vs_rest --basis-row B_cell_vs_rest
 """
 
@@ -45,24 +45,23 @@ from typing import Any
 
 import numpy as np
 import torch
+from _readout_cli import add_readout_arguments, named_readout
+from _step_cli import StepParser
 from torch.utils.data import DataLoader
 
 import cerberus
-from cerberus import ContrastBasis
 from cerberus.config import CerberusConfig
 from cerberus.datamodule import CerberusDataModule
 from cerberus.dataset import CerberusDataset
 from cerberus.interpret import (
     TARGET_REDUCTIONS,
     AttributionTarget,
-    WeightedReadout,
     compute_ism_attributions,
     compute_taylor_ism_attributions,
     mean_center_attributions,
     resolve_ism_span,
 )
 from cerberus.model_ensemble import ModelEnsemble
-from cerberus.quantity import BRANCHES, OUTPUTS, Quantity
 from cerberus.utils import resolve_device
 
 logger = logging.getLogger(__name__)
@@ -82,8 +81,36 @@ _TARGET_MODE_FLAGS = (
 _QUANTITY_FLAGS = ("branch", "basis", "basis_row")
 
 
-def _build_arg_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+def _check_readout_flags(args: argparse.Namespace, written: frozenset[str]) -> None:
+    """A readout named both ways is refused.
+
+    ``--target-mode`` and ``--quantity`` each name the whole readout, so a command line
+    that gives ``--quantity`` together with a ``--target-mode`` flag would leave one of
+    them unused without notice. That happens when two configuration files are merged:
+    merging keeps the keys of both, and a step drops a flag by setting it to ``null``.
+    """
+
+    def spelled(flags: Sequence[str]) -> str:
+        return ", ".join("--" + flag.replace("_", "-") for flag in flags)
+
+    given = [flag for flag in _TARGET_MODE_FLAGS if flag in written]
+    if args.quantity is None:
+        orphans = [flag for flag in _QUANTITY_FLAGS if getattr(args, flag) is not None]
+        if orphans:
+            raise ValueError(
+                f"{spelled(orphans)} belong(s) to --quantity, which is not given"
+            )
+    elif given:
+        raise ValueError(
+            f"--quantity names the whole readout, and so does {spelled(given)}. Give one "
+            "of the two (in a step of an experiment configuration, a flag set to null is "
+            "left out). With --quantity the branch is --branch and one bin is "
+            "--window-start i --window-end i+1"
+        )
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = StepParser(
         description=(
             "Export TF-MoDISco-compatible inputs (ohe.npz + shap.npz) from a trained "
             "Cerberus model."
@@ -91,13 +118,16 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     )
 
     parser.add_argument(
+        "--run-dir",
         "--checkpoint-dir",
+        dest="checkpoint_dir",
         type=Path,
         required=True,
         help=(
             "Training root directory containing ensemble_metadata.yaml, "
             "hparams.yaml, and fold_N/ subdirectories "
-            "(the standard ModelEnsemble layout)."
+            "(the standard ModelEnsemble layout). --checkpoint-dir is the same flag "
+            "under its earlier name."
         ),
     )
     parser.add_argument(
@@ -307,46 +337,11 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         default=None,
         help="End bin (exclusive) for *_window_sum target modes.",
     )
-    parser.add_argument(
-        "--quantity",
-        choices=OUTPUTS,
-        default=None,
-        help=(
-            "Name the readout by its parts instead of --target-mode: the value read per "
-            "task (cerberus.quantity.Quantity). A window of output bins is --window-start "
-            "and --window-end. Combine the tasks with --basis and --basis-row."
-        ),
-    )
-    parser.add_argument(
-        "--branch",
-        choices=BRANCHES,
-        default=None,
-        help=(
-            "With --quantity: the branch that is read. total is the model's output; "
-            "accessibility is a bias-factorized model's accessibility branch, without "
-            "the Tn5 bias. Default: accessibility when the model has that branch."
-        ),
-    )
-    parser.add_argument(
-        "--basis",
-        type=str,
-        default=None,
-        help=(
-            "With --quantity: how the tasks are combined (cerberus.contrast."
-            "ContrastBasis). absolute (default), one_vs_rest, pairwise, or the path of a "
-            "basis saved with ContrastBasis.save (lineage, PCA, custom rows)."
-        ),
-    )
-    parser.add_argument(
-        "--basis-row",
-        type=str,
-        default=None,
-        help=(
-            "With --quantity: the row of the basis that is attributed, by name. Tasks "
-            "are the names of data_config.targets: <task> (absolute), <task>_vs_rest "
-            "(one_vs_rest), <a>_minus_<b> (pairwise), or a row name of a saved basis. "
-            "Not needed for a basis with one row."
-        ),
+    add_readout_arguments(
+        parser,
+        default_quantity=None,
+        window=False,
+        note="Name the readout by its parts instead of --target-mode. ",
     )
 
     parser.add_argument(
@@ -394,44 +389,13 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         help="Output filename for export metadata JSON.",
     )
 
+    parser.add_check(_check_readout_flags)
     return parser
 
 
 def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
-    """Parse the command line. A readout named both ways is refused.
-
-    ``--target-mode`` and ``--quantity`` each name the whole readout, so a command line
-    that gives ``--quantity`` together with a ``--target-mode`` flag would leave one of
-    them unused without notice. That happens when two configuration files are merged:
-    merging keeps the keys of both, and a step drops a flag by setting it to ``null``.
-    """
-    parser = _build_arg_parser()
-    # argparse fills in a default only where the namespace has no value yet, so a flag
-    # that the command line does not give still holds this marker after parsing.
-    not_given = object()
-    args = parser.parse_args(
-        argv, argparse.Namespace(**dict.fromkeys(_TARGET_MODE_FLAGS, not_given))
-    )
-    given = [flag for flag in _TARGET_MODE_FLAGS if getattr(args, flag) is not not_given]
-    for flag in _TARGET_MODE_FLAGS:
-        if flag not in given:
-            setattr(args, flag, parser.get_default(flag))
-
-    def spelled(flags: Sequence[str]) -> str:
-        return ", ".join("--" + flag.replace("_", "-") for flag in flags)
-
-    if args.quantity is None:
-        orphans = [flag for flag in _QUANTITY_FLAGS if getattr(args, flag) is not None]
-        if orphans:
-            parser.error(f"{spelled(orphans)} belong(s) to --quantity, which is not given")
-    elif given:
-        parser.error(
-            f"--quantity names the whole readout, and so does {spelled(given)}. Give one "
-            "of the two (in a step of an experiment configuration, a flag set to null is "
-            "left out). With --quantity the branch is --branch and one bin is "
-            "--window-start i --window-end i+1"
-        )
-    return args
+    """Parse the command line. A readout named both ways is refused."""
+    return build_parser().parse_args(argv)
 
 
 def _parse_include_sources(
@@ -584,53 +548,6 @@ def _resolve_chrombpnet_accessibility_model(model: object) -> torch.nn.Module | 
     return getattr(model, "accessibility_model", None)
 
 
-def _named_readout(
-    args: argparse.Namespace,
-    model: torch.nn.Module,
-    tasks: Sequence[str],
-    n_bins: int,
-) -> tuple[torch.nn.Module, torch.nn.Module, dict[str, Any]]:
-    """The readout that ``--quantity``, ``--branch``, ``--basis`` and ``--basis-row`` name.
-
-    Args:
-        args: The parsed command line.
-        model: The trained model.
-        tasks: Task names in the order of the model's output channels: the sorted names
-            of ``data_config.targets``.
-        n_bins: Output bins of the model, to complete a window given by one of its ends.
-
-    Returns:
-        The module that maps sequences to one scalar each; the module whose layers that
-        scalar runs through (the accessibility branch, or the whole model); and the
-        ``score_config.readout`` record of the run (:mod:`cerberus.components`).
-    """
-    accessibility_model = _resolve_chrombpnet_accessibility_model(model)
-    branch = args.branch or ("total" if accessibility_model is None else "accessibility")
-    window = None
-    if args.window_start is not None or args.window_end is not None:
-        window = (args.window_start or 0, n_bins if args.window_end is None else args.window_end)
-    quantity = Quantity(args.quantity, branch=branch, window=window)
-    basis = ContrastBasis.from_name(args.basis or "absolute", tasks)
-    row = args.basis_row
-    if row is None:
-        if len(basis.names) != 1:
-            raise ValueError(
-                f"--basis-row is needed: the {basis.kind} basis has the rows {basis.names}"
-            )
-        row = basis.names[0]
-    elif row not in basis.names:
-        raise ValueError(
-            f"--basis-row {row!r} is not a row of the {basis.kind} basis; its rows are "
-            f"{basis.names}"
-        )
-    target = WeightedReadout(quantity.readout(model), basis.row(row))
-    attributed = model if branch == "total" else accessibility_model
-    assert attributed is not None  # Quantity.readout refused the branch otherwise
-    record = {"quantity": quantity.to_dict(), "basis": {"kind": basis.kind, "row": row}}
-    logger.info("Readout: %s", record)
-    return target, attributed, record
-
-
 def _export_arrays(args: argparse.Namespace) -> tuple[Path, Path, Path]:
     IntegratedGradients = None
     DeepLiftShap = None
@@ -704,7 +621,7 @@ def _export_arrays(args: argparse.Namespace) -> tuple[Path, Path, Path]:
     readout_record: dict[str, Any] | None = None
     target_channels: int | tuple[int, int] | None = None
     if args.quantity is not None:
-        target_model, model, readout_record = _named_readout(
+        target_model, model, readout_record = named_readout(
             args,
             model,
             tasks=sorted(cfg.data_config.targets),

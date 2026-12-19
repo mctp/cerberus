@@ -26,11 +26,11 @@ from cerberus.models.bpnet import BPNet, MultitaskBPNet  # noqa: E402
 from cerberus.models.chrombpnet import MultitaskChromBPNet  # noqa: E402
 from tools.export_tfmodisco_inputs import (  # noqa: E402
     _DELTA_TARGET_MODES,
-    _build_arg_parser,
-    _named_readout,
     _parse_args,
     _resolve_chrombpnet_accessibility_model,
     _resolve_target_channels,
+    build_parser,
+    named_readout,
 )
 
 
@@ -93,7 +93,7 @@ _REQUIRED = ["--checkpoint-dir", "x", "--output-dir", "y"]
 
 
 def test_parser_exposes_intervals_as_simple_sampler():
-    parser = _build_arg_parser()
+    parser = build_parser()
     args = parser.parse_args(_REQUIRED + ["--intervals-as-simple-sampler"])
     assert args.intervals_as_simple_sampler is True
 
@@ -101,13 +101,13 @@ def test_parser_exposes_intervals_as_simple_sampler():
 def test_parser_exposes_chrombpnet_accessibility_only_default_none():
     """Default is ``None`` so the export auto-detects whether the loaded
     checkpoint has a bias-stripped accessibility branch."""
-    parser = _build_arg_parser()
+    parser = build_parser()
     args = parser.parse_args(_REQUIRED)
     assert args.chrombpnet_accessibility_only is None
 
 
 def test_parser_exposes_chrombpnet_accessibility_only_explicit():
-    parser = _build_arg_parser()
+    parser = build_parser()
     args = parser.parse_args(_REQUIRED + ["--chrombpnet-accessibility-only"])
     assert args.chrombpnet_accessibility_only is True
     args = parser.parse_args(_REQUIRED + ["--no-chrombpnet-accessibility-only"])
@@ -115,7 +115,7 @@ def test_parser_exposes_chrombpnet_accessibility_only_explicit():
 
 
 def test_parser_exposes_target_cond_a_and_b():
-    parser = _build_arg_parser()
+    parser = build_parser()
     args = parser.parse_args(_REQUIRED)
     assert args.target_cond_a == 0
     assert args.target_cond_b == 1
@@ -133,7 +133,7 @@ def test_parser_exposes_target_cond_a_and_b():
 
 
 def test_parser_target_mode_choices_include_delta_modes():
-    parser = _build_arg_parser()
+    parser = build_parser()
     args = parser.parse_args(_REQUIRED + ["--target-mode", "delta_log_counts"])
     assert args.target_mode == "delta_log_counts"
     args = parser.parse_args(_REQUIRED + ["--target-mode", "delta_profile_window_sum"])
@@ -175,8 +175,8 @@ def _bias_factorized_model() -> MultitaskChromBPNet:
 
 
 def _named(model: torch.nn.Module, *flags: str):
-    """``_named_readout`` of a command line, as ``_export_arrays`` calls it."""
-    return _named_readout(_parse_args(_REQUIRED + list(flags)), model, _TASKS, _N_BINS)
+    """``named_readout`` of a command line, as ``_export_arrays`` calls it."""
+    return named_readout(_parse_args(_REQUIRED + list(flags)), model, _TASKS, _N_BINS)
 
 
 def test_parse_args_keeps_the_target_mode_defaults():
@@ -375,5 +375,5 @@ def test_named_readout_of_one_task_needs_no_row():
         output_channels=["only"], input_len=_INPUT_LEN, output_len=_N_BINS, **_SMALL
     ).eval()
     args = _parse_args(_REQUIRED + ["--quantity", "profile_shape"])
-    _, _, record = _named_readout(args, model, ["only"], _N_BINS)
+    _, _, record = named_readout(args, model, ["only"], _N_BINS)
     assert record["basis"] == {"kind": "absolute", "row": "only"}

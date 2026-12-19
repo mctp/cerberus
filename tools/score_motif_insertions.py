@@ -14,6 +14,7 @@ import csv
 import logging
 import re
 from collections import defaultdict
+from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
@@ -37,7 +38,7 @@ _SUMMARY_METRICS = (
 )
 
 
-def _build_arg_parser() -> argparse.ArgumentParser:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
             "Substitute motifs into no-motif backgrounds and report per-head "
@@ -45,10 +46,15 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         )
     )
     parser.add_argument(
+        "--run-dir",
         "--checkpoint-dir",
+        dest="checkpoint_dir",
         type=Path,
         required=True,
-        help="ModelEnsemble-compatible training root, e.g. models/run/single-fold.",
+        help=(
+            "ModelEnsemble-compatible training root, e.g. models/run/single-fold."
+            " --checkpoint-dir is the same flag under its earlier name."
+        ),
     )
     parser.add_argument("--fold", type=int, default=0)
     parser.add_argument(
@@ -459,10 +465,9 @@ def _write_summary(
     return rows_written
 
 
-def main() -> None:
+def main(argv: Sequence[str] | None = None) -> None:
     cerberus.setup_logging()
-    parser = _build_arg_parser()
-    args = parser.parse_args()
+    args = build_parser().parse_args(argv)
     motifs = _collect_motifs(args)
     summary_output = args.summary_output or _default_summary_path(args.output)
     logger.info(

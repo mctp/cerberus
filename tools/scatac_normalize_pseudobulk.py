@@ -752,7 +752,7 @@ def _write_data_config(
     return path
 
 
-def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
             "CPM-normalize scATAC pseudobulk BigWigs and apply CREsted-style "
@@ -967,7 +967,11 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="Overwrite existing normalized BigWigs and metadata.",
     )
     parser.add_argument("-v", "--verbose", action="store_true", help="Verbose logging.")
-    return parser.parse_args(argv)
+    return parser
+
+
+def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    return build_parser().parse_args(argv)
 
 
 def _resolve_cpm_scales(

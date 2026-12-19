@@ -19,14 +19,13 @@ if str(_TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(_TOOLS_DIR))
 
 from tools.score_motif_insertions import (  # noqa: E402
-    _build_arg_parser,
     _deduplicate_motif_names,
     _dinucleotide_shuffle_indices,
     _insert_motif,
     _parse_inline_motifs,
     _wilcoxon_pvalue,
+    build_parser,
 )
-
 
 # ---------------------------------------------------------------------------
 # Dinucleotide shuffle -- the no-motif background generator
@@ -192,7 +191,7 @@ def test_wilcoxon_pvalue_clear_signal():
 
 
 def test_parser_has_chrombpnet_accessibility_only_flag():
-    parser = _build_arg_parser()
+    parser = build_parser()
     args = parser.parse_args([
         "--checkpoint-dir", "ckpt",
         "--intervals-path", "x.bed",
@@ -204,7 +203,7 @@ def test_parser_has_chrombpnet_accessibility_only_flag():
 
 
 def test_parser_collects_multiple_motif_specs():
-    parser = _build_arg_parser()
+    parser = build_parser()
     args = parser.parse_args([
         "--checkpoint-dir", "ckpt",
         "--intervals-path", "x.bed",

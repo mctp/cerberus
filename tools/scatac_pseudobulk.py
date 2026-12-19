@@ -699,7 +699,7 @@ def _merge_peaks(
     return _bgzip_and_tabix(bed_path)
 
 
-def main(argv: Sequence[str] | None = None) -> None:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Generate pseudobulk BigWig files and call peaks from scATAC-seq fragments (SnapATAC2).",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -957,7 +957,11 @@ def main(argv: Sequence[str] | None = None) -> None:
         action="store_true",
         help="Enable verbose logging",
     )
+    return parser
 
+
+def main(argv: Sequence[str] | None = None) -> None:
+    parser = build_parser()
     args = parser.parse_args(argv)
 
     if len(args.barcode_format) == 1:
