@@ -399,6 +399,7 @@ def main():
 
     # 5. Write to TSV
     output_path = Path(args.output)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
     logger.info(f"Writing results to {output_path}...")
 
     if output_path.suffix == ".gz":

@@ -159,6 +159,7 @@ def main():
 
     # 6. Run prediction and write BigWig
     output_path = Path(args.output)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
     mode = f"{len(regions)} region(s)" if regions else "genome-wide"
     logger.info(
         f"Starting {mode} prediction (stride={args.stride}, batch_size={args.batch_size})..."

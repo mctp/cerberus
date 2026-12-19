@@ -204,6 +204,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `partition_intervals_by_fold` raises a `ValueError` for a `test_fold` or
   `val_fold` that is not one of the folds; it used to return an empty
   held-out set and train on everything.
+- **`tools/export_bigwig.py` and `tools/export_predictions.py` create the
+  directory of `--output`**, as the other export tools do.
 - **`predict_to_bigwig` raises when the track is not written in full.** The
   BigWig writer prints and drops an error raised while it reads the
   predictions (a `channel_index` the model does not have, a model without a
