@@ -370,6 +370,45 @@ evaluate:
   locus; `--no-expected-ig` keeps the occlusion, gradient and random rows. A model whose
   input is shorter than 1,000 bp needs a smaller `--edit-region`.
 
+### Compare Runs (`tools/compare_runs.py`)
+Puts a run next to one or more baselines: which component differs, and what the difference
+is worth.
+
+```bash
+python tools/compare_runs.py --run-dir runs/pomeranian_kl10 \
+    --against runs/pomeranian_nokl --output comparison.json
+```
+
+As a step of the `evaluate` stage, after the steps whose results it reads:
+
+```yaml
+evaluate:
+  comparison:
+    tool: compare_runs
+    run-dir: ${run.dir}
+    against: [runs/pomeranian_nokl]
+    output: ${run.dir}/evaluate/comparison.json
+```
+
+- **The component.** `cerberus.components.diff` and `label` over the configurations of the
+  two runs: `single component: objective`, `confounded: architecture + recipe`, or
+  `protocol also differs`. A run the entry trained is read from its `train.yaml` (what was
+  asked); a run trained by a `tools/train_*.py` from the `hparams.yaml` of a fold (what was
+  built). Two runs recorded different ways are compared on the keys they share.
+- **The numbers.** Every result a step of either run wrote — a JSON file under the run
+  directory whose top level has `run_dir` and `folds` — paired by its path relative to the
+  run directory. A cell that holds an estimate with its interval is read as the estimate, so
+  `summary.absolute.occlusion.readout_drop` is one row of the table.
+- **The paired difference.** Where both runs wrote per-locus rows (the edit panel, the
+  attribution checks), the difference is taken on the loci both scored and averaged with a
+  95% interval from resampling 1-Mb genomic blocks. This is the number to read: a difference
+  of two means over different loci is not comparable, and the interval says whether the
+  per-locus difference is larger than the sample of loci. It covers the sample of loci only,
+  not the training seed.
+- **Output.** A markdown table on standard output, and with `--output` the whole comparison
+  as JSON: `{"run_dir", "comparisons": [{"against", "configurations", "components", "folds",
+  "results", "results_only_in_run", "results_only_in_against"}]}`.
+
 ### Score Variants (`tools/score_variants.py`)
 Scores the predicted effect of genomic variants (from VCF or TSV) by comparing model predictions on reference vs alternative sequences. See [Variant Effect Prediction](variants.md) for full documentation.
 

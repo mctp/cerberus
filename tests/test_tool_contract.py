@@ -39,6 +39,7 @@ STEP_TOOLS = sorted(
 # The tools that read a trained run take its directory as --run-dir.
 RUN_TOOLS = [
     "check_attributions",
+    "compare_runs",
     "export_bigwig",
     "export_contrast_metrics",
     "export_metrics",

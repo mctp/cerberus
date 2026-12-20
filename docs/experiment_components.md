@@ -95,7 +95,7 @@ flowchart TB
         I1 --> I2 --> I3
     end
 
-    RECORD["<b>RECORD AND COMPARE</b><br/>✓ &lt;stage&gt;.yaml: what was asked<br/>✓ hparams.yaml: what was built<br/>✓ components.describe · diff · label<br/>○ comparison table with noise floors"]:::partial
+    RECORD["<b>RECORD AND COMPARE</b><br/>✓ &lt;stage&gt;.yaml: what was asked<br/>✓ hparams.yaml: what was built<br/>✓ components.describe · diff · label<br/>✓ comparison table: paired differences with block intervals<br/>◐ the noise floor of a seed is not in it"]:::partial
 
     CFG ==> PRE
     PRE ==>|"data_config.yaml:<br/>tracks, target_scale<br/>(a file of the next invocation)"| TRAIN
@@ -367,7 +367,7 @@ only" is a library function without a tool, so it cannot be a step yet.
 | Attribution tracks | ✓ attribution scores as a BigWig | step `export_attribution_bigwig` |
 | Concept attribution | ◐ TPCAV: single-task BPNet only | step `run_tpcav` |
 | Model access | ✓ any PyTorch model in a run directory (`ModelEnsemble`)<br>○ task stack<br>○ AlphaGenome 2 API (forward only) | the run directory; Python: `cerberus.ReadoutBackend` |
-| Record and compare | ✓ `<stage>.yaml` (what was asked) and `hparams.yaml` (what was built, per fold)<br>✓ `components.describe`, `diff`, `label` over the whole configuration, steps and `run` included<br>◐ labels follow key names: a change of `model_cls` counts as architecture, task structure and Tn5 bias together, and is reported as confounded; so is heads against FiLM conditioning behind the bias wrapper (architecture and task structure)<br>○ comparison table with noise floors | `cerberus.components` |
+| Record and compare | ✓ `<stage>.yaml` (what was asked) and `hparams.yaml` (what was built, per fold)<br>✓ `components.describe`, `diff`, `label` over the whole configuration, steps and `run` included<br>✓ a comparison table as a step: the component verdict, every number the steps of both runs wrote, and where both scored the same loci the difference taken locus by locus with a 95% block-bootstrap interval<br>✓ runs recorded different ways (an experiment configuration against a `hparams.yaml`) are compared on the keys they share<br>◐ labels follow key names: a change of `model_cls` counts as architecture, task structure and Tn5 bias together, and is reported as confounded; so is heads against FiLM conditioning behind the bias wrapper (architecture and task structure)<br>◐ the interval covers the sample of loci, not the training seed: a one-seed difference is not a noise floor over seeds | `cerberus.components`; step `compare_runs`: `run-dir`, `against`, `fold`, `output` |
 
 ## What is not built yet
 

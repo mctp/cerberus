@@ -44,6 +44,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tools/_readout_cli.py` gains the two halves of a readout for such a tool
   (`add_quantity_arguments`, `add_basis_arguments`), and
   `tools/_heldout_cli.py` the loader of one fold's model (`fold_model`).
+- **`tools/compare_runs.py`: two runs side by side.** Reads the
+  configurations of a run and one or more baselines and says which
+  components differ (`cerberus.components.diff`, `label`), then puts every
+  number the steps of both runs wrote next to each other (a result is a JSON
+  file under the run directory whose top level has `run_dir` and `folds`,
+  paired by its path relative to the run). Where both runs scored the same
+  loci, the difference is taken locus by locus and carries a 95% interval
+  from resampling 1-Mb genomic blocks
+  (`cerberus.interpret.paired_difference`), so a difference can be read
+  against the noise of the locus sample. A markdown table on standard
+  output, the whole comparison as JSON with `--output`; a step of the
+  `evaluate` stage.
 - **The estimators of `cerberus.interpret` as attribution methods of the
   step.** `tools/export_tfmodisco_inputs.py --attribution-method` gains
   `expected_ig` (expected integrated gradients from `--n-references`

@@ -1301,6 +1301,14 @@ def test_end_to_end_train_evaluate_interpret(
                     "ig-steps": 4,
                     "output": "${run.dir}/evaluate/edit_panel.json",
                 },
+                # The run against itself: every number of every step it wrote, paired. It
+                # runs last, so the results of the steps above are there to read.
+                "comparison": {
+                    "tool": "compare_runs",
+                    "run-dir": "${run.dir}",
+                    "against": ["${run.dir}"],
+                    "output": "${run.dir}/evaluate/against_itself.json",
+                },
             },
             "interpret": {
                 "attributions": {
@@ -1552,6 +1560,29 @@ def test_end_to_end_train_evaluate_interpret(
         endpoints = backend.predict(np.concatenate([x[None], references])) @ weights
         difference = float(endpoints[0] - endpoints[1:].mean())
         assert abs(allocated.sum() - difference) / (1 + abs(difference)) < 0.1
+
+    # A run against itself: the same design, and every number it wrote paired with itself.
+    comparison = json.loads((out / "evaluate" / "against_itself.json").read_text())[
+        "comparisons"
+    ][0]
+    assert comparison["components"]["label"] == "identical"
+    assert comparison["configurations"]["run"].endswith("train.yaml")
+    assert (
+        comparison["results_only_in_run"] == comparison["results_only_in_against"] == []
+    )
+    panel_cell = comparison["results"]["evaluate/edit_panel.json"]["0"]
+    assert {value["difference"] for value in panel_cell["numbers"].values()} == {0.0}
+    assert panel_cell["paired"]["mean_ovr.occlusion.readout_drop"] == {
+        "mean": 0.0,
+        "low": 0.0,
+        "high": 0.0,
+        "n": 6,
+        "n_blocks": 1,
+    }
+    # The results of the steps that ran before it, metrics and contrasts among them.
+    assert {"evaluate/test_metrics.json", "evaluate/test_contrast_metrics.json"} <= set(
+        comparison["results"]
+    )
 
     # The checks of the attribution: the same readout, named the same way.
     checks = json.loads((out / "interpret" / "attribution_checks.json").read_text())

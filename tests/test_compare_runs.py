@@ -1,0 +1,220 @@
+"""``tools/compare_runs.py``: two runs side by side.
+
+The runs here are directories of files, without a model: the tool reads what the steps of a
+run wrote. ``tests/test_experiment.py`` runs it through the entry on a trained run.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+_TOOLS_DIR = Path(__file__).resolve().parent.parent / "tools"
+if str(_TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(_TOOLS_DIR))
+
+from tools.compare_runs import (  # noqa: E402
+    build_parser,
+    compare,
+    configuration,
+    numbers,
+    paired,
+    results,
+    shared_components,
+    table,
+)
+
+_CONFIG: dict[str, Any] = {
+    "model_config": {
+        "model_cls": "cerberus.models.BPNet",
+        "loss_cls": "cerberus.loss.MSEMultinomialLoss",
+        "loss_args": {"alpha": 1.0},
+        "name": "a run",
+    },
+    "train_config": {"max_epochs": 1},
+    "seed": 42,
+}
+
+
+def _rows(drops: list[float], mode: str = "absolute", method: str = "occlusion"):
+    return [
+        {
+            "locus": f"chr1:{i}00-{i}08",
+            "block": f"chr1:{i}",
+            "mode": mode,
+            "method": method,
+            "readout_drop": drop,
+        }
+        for i, drop in enumerate(drops)
+    ]
+
+
+def _run(root: Path, name: str, *, rows: list[float], config: dict[str, Any]) -> Path:
+    run_dir = root / name
+    (run_dir / "evaluate").mkdir(parents=True)
+    (run_dir / "ensemble_metadata.yaml").write_text(yaml.safe_dump({"folds": [0]}))
+    (run_dir / "train.yaml").write_text(yaml.safe_dump(config))
+    (run_dir / "evaluate" / "edit_panel.json").write_text(
+        json.dumps(
+            {
+                "run_dir": str(run_dir),
+                "folds": {
+                    "0": {
+                        "n_loci": len(rows),
+                        "summary": {
+                            "absolute": {
+                                "occlusion": {
+                                    "readout_drop": {
+                                        "mean": sum(rows) / len(rows),
+                                        "low": 0.0,
+                                        "high": 1.0,
+                                        "n": len(rows),
+                                        "n_blocks": len(rows),
+                                    }
+                                }
+                            }
+                        },
+                        "rows": _rows(rows),
+                    }
+                },
+            }
+        )
+    )
+    return run_dir
+
+
+# ---------------------------------------------------------------- what a run holds
+
+
+def test_only_the_results_of_a_step_are_read(tmp_path: Path):
+    run_dir = _run(tmp_path, "a", rows=[1.0], config=_CONFIG)
+    (run_dir / "evaluate" / "notes.json").write_text(json.dumps({"something": 1}))
+    (run_dir / "evaluate" / "broken.json").write_text("{not json")
+    assert list(results(run_dir)) == ["evaluate/edit_panel.json"]
+
+
+def test_the_configuration_of_a_run_is_what_it_recorded(tmp_path: Path):
+    run_dir = _run(tmp_path, "a", rows=[1.0], config=_CONFIG)
+    config, where = configuration(run_dir)
+    assert config == _CONFIG and where.endswith("train.yaml")
+
+
+# ---------------------------------------------------------------- the numbers of a result
+
+
+def test_an_estimate_with_an_interval_is_one_number():
+    """A bootstrap cell is read as its mean, not as five rows; rows are left out."""
+    fold = {
+        "n_loci": 6,
+        "summary": {"absolute": {"occlusion": {"drop": {"mean": 0.5, "low": 0.1, "high": 0.9, "n": 6}}}},
+        "ratio": {"ratio": 2.0, "low": 1.0, "high": 3.0, "n": 6},
+        "rows": [{"locus": "chr1:1-2", "drop": 1.0}],
+        "quantity": {"output": "log_counts", "branch": "total"},
+        "weights": True,
+    }  # fmt: skip
+    assert numbers(fold) == {
+        "n_loci": 6.0,
+        "summary.absolute.occlusion.drop": 0.5,
+        "ratio": 2.0,
+    }
+
+
+# ---------------------------------------------------------------- the paired difference
+
+
+def test_a_metric_is_paired_on_the_loci_both_runs_scored():
+    a = _rows([0.3, 0.4, 0.5])
+    b = _rows([0.1, 0.2, 0.3])
+    difference = paired(a, b)
+    assert list(difference) == ["absolute.occlusion.readout_drop"]
+    cell = difference["absolute.occlusion.readout_drop"]
+    assert cell["mean"] == pytest.approx(0.2) and cell["n"] == 3
+    # Only the shared loci: the second run scored one locus fewer.
+    assert paired(a, b[:2])["absolute.occlusion.readout_drop"]["n"] == 2
+
+
+def test_rows_that_name_no_mode_are_one_group():
+    """The attribution checks write a row per locus with no mode or method."""
+    a = [{"locus": "chr1:1-2", "block": "chr1:0", "step_map_r": 0.9}]
+    b = [{"locus": "chr1:1-2", "block": "chr1:0", "step_map_r": 0.4}]
+    assert paired(a, b)["step_map_r"]["mean"] == pytest.approx(0.5)
+
+
+def test_a_method_only_one_run_scored_is_left_out():
+    a = _rows([0.3], method="occlusion") + _rows([0.2], method="expected_ig")
+    b = _rows([0.1], method="occlusion")
+    assert list(paired(a, b)) == ["absolute.occlusion.readout_drop"]
+
+
+# ---------------------------------------------------------------- the components
+
+
+def test_the_verdict_names_the_component_that_differs():
+    other = {
+        **_CONFIG,
+        "model_config": {**_CONFIG["model_config"], "loss_args": {"alpha": 2.0}},
+    }
+    changed = shared_components(_CONFIG, other)
+    assert changed["label"] == "single component: objective"
+    assert changed["changed"]["objective"] == [["model_config.loss_args.alpha", 1.0, 2.0]]
+    assert shared_components(_CONFIG, _CONFIG)["label"] == "identical"
+
+
+def test_a_key_only_one_configuration_has_is_not_a_difference():
+    """A run recorded as hparams.yaml and a run recorded as an experiment configuration are
+    compared on the keys they have in common."""
+    other = {**_CONFIG, "run": {"dir": "elsewhere", "multi": True}}
+    changed = shared_components(_CONFIG, other)
+    assert changed["label"] == "identical"
+    # model_config (four leaves, loss_args.alpha among them), train_config and seed.
+    assert changed["n_keys_compared"] == 6
+
+
+# ---------------------------------------------------------------- the comparison
+
+
+def test_two_runs_are_compared_on_what_both_wrote(tmp_path: Path):
+    here = _run(tmp_path, "here", rows=[0.3, 0.4, 0.5], config=_CONFIG)
+    there = _run(
+        tmp_path,
+        "there",
+        rows=[0.1, 0.2, 0.3],
+        config={**_CONFIG, "seed": 7},
+    )
+    (there / "evaluate" / "extra.json").write_text(
+        json.dumps({"run_dir": str(there), "folds": {"0": {"x": 1}}})
+    )
+    args = build_parser().parse_args(["--run-dir", str(here), "--against", str(there)])
+    comparison = compare(here, there, args)
+
+    assert comparison["components"]["label"] == "single component: seed"
+    assert comparison["folds"] == [0]
+    assert comparison["results_only_in_against"] == ["evaluate/extra.json"]
+    cell = comparison["results"]["evaluate/edit_panel.json"]["0"]
+    drop = cell["numbers"]["summary.absolute.occlusion.readout_drop"]
+    assert drop["difference"] == pytest.approx(0.2)
+    assert cell["paired"]["absolute.occlusion.readout_drop"]["mean"] == pytest.approx(0.2)
+
+    # The table carries the paired difference on the row of the number it belongs to.
+    printed = "\n".join(table(comparison))
+    assert "single component: seed" in printed
+    row = next(
+        line
+        for line in printed.splitlines()
+        if "summary.absolute.occlusion.readout_drop" in line
+    )
+    assert "+0.2" in row and "n=3" in row
+
+
+def test_runs_that_share_no_fold_are_refused(tmp_path: Path):
+    here = _run(tmp_path, "here", rows=[0.3], config=_CONFIG)
+    there = _run(tmp_path, "there", rows=[0.3], config=_CONFIG)
+    (there / "ensemble_metadata.yaml").write_text(yaml.safe_dump({"folds": [1]}))
+    args = build_parser().parse_args(["--run-dir", str(here), "--against", str(there)])
+    with pytest.raises(ValueError, match="share no trained fold"):
+        compare(here, there, args)

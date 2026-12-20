@@ -13,6 +13,10 @@
 # expected integrated gradients find the same window (readability). It is the costly step of
 # this stage: `n-loci` loci per task, each with `n-references * (ig-steps + 1)` gradient
 # evaluations per readout. `no-expected-ig: true` keeps the occlusion and gradient rows only.
+#
+# `comparison` puts this run next to one or more baselines: which component differs, and
+# every number the steps of both runs wrote, with the per-locus difference and its interval
+# where both scored the same loci. It runs last, after the steps whose results it reads.
 
 evaluate:
   metrics:
@@ -33,3 +37,8 @@ evaluate:
     n-loci: 100                  # per task, by observed one-vs-rest contrast
     basis: [absolute, one_vs_rest]
     output: ${run.dir}/evaluate/edit_panel.json
+  comparison:
+    tool: compare_runs
+    run-dir: ${run.dir}
+    against: [runs/pomeranian_nokl]   # one baseline run directory or several
+    output: ${run.dir}/evaluate/comparison.json
