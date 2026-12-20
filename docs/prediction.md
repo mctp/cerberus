@@ -393,8 +393,9 @@ evaluate:
 - **The component.** `cerberus.components.diff` and `label` over the configurations of the
   two runs: `single component: objective`, `confounded: architecture + recipe`, or
   `protocol also differs`. A run the entry trained is read from its `train.yaml` (what was
-  asked); a run trained by a `tools/train_*.py` from the `hparams.yaml` of a fold (what was
-  built). Two runs recorded different ways are compared on the keys they share.
+  asked); a run trained by a `tools/train_*.py` from the `hparams.yaml` Lightning wrote for
+  its first trained fold (what was built), read as a file, without building the model. Two
+  runs recorded different ways are compared on the keys they share.
 - **The numbers.** Every result a step of either run wrote — a JSON file under the run
   directory whose top level has `run_dir` and `folds` — paired by its path relative to the
   run directory. A cell that holds an estimate with its interval is read as the estimate, so
