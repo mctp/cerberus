@@ -123,6 +123,19 @@ def test_a_blacklist_is_merged_and_searched(tmp_path: Path):
     assert not blacklisted(np.array([5]), None).any()
 
 
+def test_a_bam_without_an_index_is_named_before_anything_is_read(tmp_path: Path):
+    """A panel is hours of work: a missing file or index stops the tool at once."""
+    from tools.bulk_insertions import check_bams
+
+    bam = _bam(tmp_path / "a.bam", [(100, False, 40, FORWARD)])
+    check_bams({"A": [bam]})
+    Path(str(bam) + ".bai").unlink()
+    with pytest.raises(FileNotFoundError, match="has no index"):
+        check_bams({"A": [bam]})
+    with pytest.raises(FileNotFoundError, match="no BAM at"):
+        check_bams({"B": [tmp_path / "missing.bam"]})
+
+
 # ---------------------------------------------------------------- the insertions
 
 

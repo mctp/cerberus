@@ -358,6 +358,27 @@ def write_insertion_bed(path: Path, counts: dict[str, np.ndarray]) -> None:
                 handle.write(line * int(count))
 
 
+def check_bams(bams: dict[str, list[Path]]) -> None:
+    """Every BAM is there and is indexed, before any of them is read.
+
+    A chromosome is read with ``fetch``, which needs the index. A panel is hours of work, so
+    a missing file or a missing ``.bai`` stops the tool at once and says which one it is.
+
+    Raises:
+        FileNotFoundError: If a BAM is missing, or has no index next to it.
+    """
+    for group, files in bams.items():
+        for bam in files:
+            if not bam.is_file():
+                raise FileNotFoundError(f"{group}: no BAM at {bam}")
+            with pysam.AlignmentFile(str(bam), "rb") as alignments:
+                if not alignments.has_index():
+                    raise FileNotFoundError(
+                        f"{group}: {bam} has no index. Write one with "
+                        f"`samtools index {bam}` (the BAM must be sorted by coordinate)"
+                    )
+
+
 def genome_chroms(args: argparse.Namespace, bam: Path) -> dict[str, int]:
     """The chromosomes that are read, and their lengths."""
     if args.chrom_sizes is not None:
@@ -385,6 +406,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     bams = assignments(args.bam, "--bam")
     supplied = assignments(args.peaks, "--peaks")
+    check_bams(bams)
     chrom_sizes = genome_chroms(args, next(iter(bams.values()))[0])
     blacklist = read_blacklist(args.blacklist) if args.blacklist else {}
     genome_size = args.macs_genome_size or EFFECTIVE_GENOME_FRACTION * sum(
