@@ -74,6 +74,57 @@ Use `examples/chip_foxa1_k562_encode_bpnet_pomeranian.sh` to run preprocessing a
 - Multiple BAMs are merged with `samtools merge` before coverage generation.
 - Multiple BED files are concatenated, sorted, and merged into a single interval set.
 
+## Bulk ATAC insertion tracks (`tools/bulk_insertions.py`)
+
+The script above writes **read coverage**: how much sequence piled up at a base. A model of
+chromatin accessibility is trained on **Tn5 insertions**: where the transposase cut. For a
+bulk ATAC library (a BAM, not a fragment file), `tools/bulk_insertions.py` writes the
+insertion track, in the layout `tools/scatac_normalize_pseudobulk.py` reads, so a GEO panel
+of BAMs reaches training without a script in between.
+
+```bash
+python tools/bulk_insertions.py tracks/ \
+    --bam LNCaP=lncap_rep1.bam --bam LNCaP=lncap_rep2.bam --bam PC3=pc3.bam \
+    --chrom-sizes hg38.chrom.sizes --blacklist hg38-blacklist.bed --call-peaks
+```
+
+As a step of the `preprocess` stage:
+
+```yaml
+preprocess:
+  tracks:
+    tool: bulk_insertions
+    args: [${run.dir}/tracks]
+    bam: [LNCaP=lncap_rep1.bam, LNCaP=lncap_rep2.bam, PC3=pc3.bam]
+    chrom-sizes: hg38.chrom.sizes
+    blacklist: hg38-blacklist.bed
+    call-peaks: true
+  normalize:
+    tool: scatac_normalize_pseudobulk
+    args: [${run.dir}/tracks, ${run.dir}/tracks_normalized]
+    ...
+```
+
+- **The insertion.** A forward read cuts at `reference_start + 4`, a reverse read at
+  `reference_end - 5` (`--shift-forward`, `--shift-reverse`): both the centre of the 9-bp
+  duplication Tn5 leaves, so the two strands of one cut land on the same base. Each read of
+  a proper pair contributes one insertion, so a fragment contributes two.
+- **Which reads.** A proper pair, none of the flags unmapped, mate unmapped, secondary, QC
+  fail, duplicate or supplementary (3852), and mapping quality at least `--mapq` (30). An
+  insertion in a `--blacklist` region or off the end of its chromosome is dropped and
+  counted in the QC.
+- **Groups.** `--bam NAME=FILE` once per BAM; the BAMs of one name are summed, so replicates
+  and sequencing runs pool into one track. The names become the tasks of the model.
+- **Peaks.** `--call-peaks` runs MACS3 on the insertion sites of each group
+  (`--nomodel --shift -75 --extsize 150 --keep-dup all`); `--peaks NAME=FILE` takes the
+  peaks that came with the data. Either way they are merged into
+  `bulk_merge.narrowPeak.bed.gz`, the consensus set the samplers read.
+- **Raw counts.** The values are insertion counts, not CPM: the next step
+  (`scatac_normalize_pseudobulk.py`) reads the library size of each group from
+  `group_summary.tsv` and writes the `data_config.yaml` training reads.
+- **QC.** `insertion_qc.json` holds, per BAM, the reads kept, what was dropped and the
+  fraction of fragments shorter than 100 bp (the nucleosome-free fraction).
+
 ## scATAC pseudobulk normalisation
 
 For multi-task training on scATAC-seq cell-type pseudobulks, raw

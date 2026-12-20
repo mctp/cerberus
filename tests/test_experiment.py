@@ -738,6 +738,24 @@ STAGE_FILES = [
     "interpret_tfmodisco.yaml",
     "run_gpu.yaml",
 ]
+# A stage file that replaces one of those: the same stage, another route through it. It is
+# not composed with them (two routes through preprocess would both run), and is checked on
+# its own in test_an_alternative_stage_file_is_a_valid_stage.
+ALTERNATIVE_STAGE_FILES = ["preprocess_bulk_atac.yaml"]
+
+
+@pytest.mark.parametrize("name", ALTERNATIVE_STAGE_FILES)
+def test_an_alternative_stage_file_is_a_valid_stage(name: str):
+    """Another route through a stage: every key maps to a component, and every step is a
+    command its tool's own parser accepts."""
+    experiment = load_experiment(
+        [EXAMPLES / "protocol_atac_multitask.yaml", EXAMPLES / name], ["run.dir=runs/x"]
+    )
+    assert components.unmapped(experiment) == []
+    resolved = resolve_references(experiment)
+    stage = next(name for name in STAGES if name in resolved)
+    steps = {f"{stage}.{step}": value for step, value in resolved[stage].items()}
+    assert _refused_by_the_tools(steps) == {}
 
 
 @pytest.mark.parametrize("name", sorted(MODELS))
@@ -865,9 +883,11 @@ def test_example_stages_compose_into_tool_commands():
         *MODELS["pomeranian_bias_softmax_kl"],
         *STAGE_FILES,
     ]
-    assert {*files, *(f for model in MODELS.values() for f in model)} == {
-        path.name for path in EXAMPLES.glob("*.yaml")
-    }
+    assert {
+        *files,
+        *ALTERNATIVE_STAGE_FILES,
+        *(f for model in MODELS.values() for f in model),
+    } == {path.name for path in EXAMPLES.glob("*.yaml")}
     experiment = load_experiment(
         [EXAMPLES / f for f in files], ["seed=1", "run.dir=runs/pom_seed${seed}"]
     )

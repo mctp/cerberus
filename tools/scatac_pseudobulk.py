@@ -86,7 +86,6 @@ import logging
 import multiprocessing
 import os
 import shutil
-import statistics
 import warnings
 from collections.abc import Iterable, Sequence
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
@@ -99,8 +98,10 @@ from typing import Any, Literal
 os.environ.setdefault("HDF5_USE_FILE_LOCKING", "FALSE")
 
 import anndata as ad
-import pysam  # type: ignore
 import snapatac2 as snap  # type: ignore
+from _tracks_cli import BULK_MERGE_PREFIX, load_chrom_sizes
+from _tracks_cli import bgzip_and_tabix as _bgzip_and_tabix
+from _tracks_cli import merge_peaks as _merge_peaks
 
 logger = logging.getLogger(__name__)
 
@@ -116,23 +117,7 @@ GENOME_ALIASES: dict[str, Any] = {
 _BULK_GROUP_COL = "_bulk_group"
 _BULK_GROUP_VAL = "bulk"
 _BULK_CALL_PREFIX = "bulk_call"
-_BULK_MERGE_PREFIX = "bulk_merge"
-
-
-def load_chrom_sizes(path: Path) -> dict[str, int]:
-    """Load chromosome sizes from a .fai or .chrom.sizes file.
-
-    Accepts two formats:
-    - FASTA index (.fai): 5 tab-separated columns, name + length in cols 0-1.
-    - chrom.sizes: 2 tab-separated columns, name + length.
-    """
-    chrom_sizes: dict[str, int] = {}
-    with open(path) as f:
-        for line in f:
-            parts = line.strip().split("\t")
-            if len(parts) >= 2:
-                chrom_sizes[parts[0]] = int(parts[1])
-    return chrom_sizes
+_BULK_MERGE_PREFIX = BULK_MERGE_PREFIX
 
 
 _BARCODE_PLACEHOLDER = "{barcode}"
@@ -390,36 +375,6 @@ def _label_store(
     data.obs[_BULK_GROUP_COL] = [_BULK_GROUP_VAL] * len(cell_ids)
 
 
-def _bgzip_and_tabix(bed_path: Path) -> Path:
-    """Sort, bgzip, and tabix-index a BED file. Returns path to .bed.gz.
-
-    The original uncompressed BED file is removed after compression.
-    Uses pysam for bgzip/tabix instead of requiring external binaries.
-
-    Args:
-        bed_path: Path to an uncompressed BED file.
-
-    Returns:
-        Path to the bgzipped file (.bed.gz).
-    """
-    gz_path = bed_path.parent / (bed_path.name + ".gz")
-
-    # Sort by chrom, start, end in memory then write sorted file back
-    with open(bed_path) as f:
-        lines = f.readlines()
-    lines.sort(key=lambda line: (line.split("\t")[0], int(line.split("\t")[1])))
-    with open(bed_path, "w") as f:
-        f.writelines(lines)
-
-    # bgzip and tabix via pysam (no external binaries needed)
-    pysam.tabix_compress(str(bed_path), str(gz_path), force=True)  # type: ignore[attr-defined]
-    bed_path.unlink()
-    pysam.tabix_index(str(gz_path), preset="bed", force=True)  # type: ignore[attr-defined]
-
-    logger.info(f"  Indexed: {gz_path}")
-    return gz_path
-
-
 def _outputs_exist(paths: list[Path], stage_name: str) -> bool:
     """Check if all expected output files for a stage already exist and are non-empty.
 
@@ -571,132 +526,6 @@ def _call_peaks(
             list(pool.map(_bgzip_and_tabix, bed_paths))
     else:
         logger.info("No peaks to compress.")
-
-
-def _merge_peaks(
-    peak_files: list[Path],
-    out_dir: Path,
-    out_name: str = "merged",
-) -> Path:
-    """Merge overlapping narrowPeak peaks across groups into a single peak set.
-
-    Overlapping peaks are collapsed into one interval spanning the union.
-    The merged summit is the median absolute summit position of all
-    constituent peaks (reported as offset from the merged chromStart).
-    Score, signalValue, pValue, and qValue are taken as the max across
-    constituents.
-
-    Args:
-        peak_files: List of bgzipped narrowPeak BED files to merge.
-        out_dir: Output directory for the merged file.
-        out_name: Base name for the output file (default: "merged").
-
-    Returns:
-        Path to the bgzipped+tabixed merged file.
-    """
-    # Read all peaks: (chrom, start, end, score, signal, pval, qval, abs_summit)
-    peaks: list[tuple[str, int, int, int, float, float, float, int]] = []
-    for pf in peak_files:
-        with gzip.open(pf, "rt") as f:
-            for line in f:
-                parts = line.rstrip("\n").split("\t")
-                chrom = parts[0]
-                start = int(parts[1])
-                end = int(parts[2])
-                score = int(parts[4])
-                signal = float(parts[6])
-                pval = float(parts[7])
-                qval = float(parts[8])
-                summit_offset = int(parts[9])
-                peaks.append(
-                    (
-                        chrom,
-                        start,
-                        end,
-                        score,
-                        signal,
-                        pval,
-                        qval,
-                        start + summit_offset,
-                    )
-                )
-
-    logger.info(f"Read {len(peaks)} peaks from {len(peak_files)} files for merging")
-    if not peaks:
-        logger.info("No peaks to merge.")
-        bed_path = out_dir / f"{out_name}.narrowPeak.bed"
-        bed_path.write_text("")
-        return _bgzip_and_tabix(bed_path)
-
-    peaks.sort(key=lambda p: (p[0], p[1]))
-
-    # Merge overlapping intervals
-    merged: list[tuple[str, int, int, str, int, str, float, float, float, int]] = []
-    cur_chrom, cur_start, cur_end = peaks[0][0], peaks[0][1], peaks[0][2]
-    cur_scores = [peaks[0][3]]
-    cur_signals = [peaks[0][4]]
-    cur_pvals = [peaks[0][5]]
-    cur_qvals = [peaks[0][6]]
-    cur_summits = [peaks[0][7]]
-
-    for chrom, start, end, score, signal, pval, qval, abs_summit in peaks[1:]:
-        if chrom == cur_chrom and start <= cur_end:
-            # Overlapping — extend
-            cur_end = max(cur_end, end)
-            cur_scores.append(score)
-            cur_signals.append(signal)
-            cur_pvals.append(pval)
-            cur_qvals.append(qval)
-            cur_summits.append(abs_summit)
-        else:
-            # Emit merged peak
-            median_summit = int(statistics.median(cur_summits))
-            merged.append(
-                (
-                    cur_chrom,
-                    cur_start,
-                    cur_end,
-                    ".",
-                    min(max(cur_scores), 1000),
-                    ".",
-                    max(cur_signals),
-                    max(cur_pvals),
-                    max(cur_qvals),
-                    median_summit - cur_start,
-                )
-            )
-            cur_chrom, cur_start, cur_end = chrom, start, end
-            cur_scores = [score]
-            cur_signals = [signal]
-            cur_pvals = [pval]
-            cur_qvals = [qval]
-            cur_summits = [abs_summit]
-
-    # Emit last
-    median_summit = int(statistics.median(cur_summits))
-    merged.append(
-        (
-            cur_chrom,
-            cur_start,
-            cur_end,
-            ".",
-            min(max(cur_scores), 1000),
-            ".",
-            max(cur_signals),
-            max(cur_pvals),
-            max(cur_qvals),
-            median_summit - cur_start,
-        )
-    )
-
-    logger.info(f"Merged into {len(merged)} peaks")
-
-    bed_path = out_dir / f"{out_name}.narrowPeak.bed"
-    with open(bed_path, "w") as f:
-        for row in merged:
-            f.write("\t".join(str(x) for x in row) + "\n")
-
-    return _bgzip_and_tabix(bed_path)
 
 
 def build_parser() -> argparse.ArgumentParser:

@@ -44,6 +44,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tools/_readout_cli.py` gains the two halves of a readout for such a tool
   (`add_quantity_arguments`, `add_basis_arguments`), and
   `tools/_heldout_cli.py` the loader of one fold's model (`fold_model`).
+- **`tools/bulk_insertions.py`: bulk ATAC alignments to Tn5 insertion
+  tracks.** A bulk ATAC library is a BAM, and what a model is trained on is
+  where Tn5 cut, not how much read coverage piled up. The tool keeps the
+  reads that passed filtering (proper pair, none of the flags 3852, mapping
+  quality at least `--mapq`) and counts the insertion of each one (forward
+  `reference_start + 4`, reverse `reference_end - 5`, the centre of the 9-bp
+  duplication), dropping what falls in a `--blacklist` region or off the
+  end of a chromosome. The BAMs of one `--bam NAME=FILE` group are pooled.
+  The output directory is the layout of `tools/scatac_pseudobulk.py` — one
+  raw-count BigWig per group, its peaks (MACS3 on the insertion sites with
+  `--call-peaks`, or the peaks that came with the data with `--peaks`), the
+  merged consensus set, `group_summary.tsv` with the library sizes and
+  `insertion_qc.json` — so `tools/scatac_normalize_pseudobulk.py` reads it
+  and writes the `data_config.yaml` training reads, with nothing in
+  between. A step of the `preprocess` stage;
+  `examples/configs/preprocess_bulk_atac.yaml` is new.
+  `tools/_tracks_cli.py` is new and holds what the two track tools share:
+  `load_chrom_sizes`, `bgzip_and_tabix`, `merge_peaks` (moved from
+  `scatac_pseudobulk.py`, which calls them under their old names) and
+  `call_peaks_macs3`.
 - **`tools/compare_runs.py`: two runs side by side.** Reads the
   configurations of a run and one or more baselines and says which
   components differ (`cerberus.components.diff`, `label`), then puts every

@@ -1,0 +1,37 @@
+# Stage preprocess, the bulk route: ATAC alignments (BAM) -> one Tn5 insertion track and one
+# peak set per group -> tracks on a common scale. Use this instead of preprocess_scatac.yaml
+# when the data is bulk ATAC (one or more BAMs per sample, not a fragment file).
+#
+# `tracks` writes the layout the next step reads: <group>.bw (raw insertion counts),
+# <group>.narrowPeak.bed.gz, bulk_merge.narrowPeak.bed.gz, group_summary.tsv (the library
+# size of each group) and insertion_qc.json. Give --bam once per BAM; the BAMs of one name
+# are pooled, so replicates and sequencing runs make one track. Peaks come from MACS3 on the
+# insertion sites (`call-peaks: true`), or from the files that came with the data
+# (`peaks: [LNCaP=lncap_peaks.narrowPeak, ...]`).
+#
+# `normalize` is the same step as in preprocess_scatac.yaml: it fits one scale per track on
+# the training folds of the split the model trains on, and writes data_config.yaml. run.handoff
+# names that file, so this stage and training run in one invocation.
+
+preprocess:
+  tracks:
+    tool: bulk_insertions
+    args: ["${run.dir}/tracks"]
+    bam:
+      - LNCaP=/data/bulk_atac/lncap_rep1.bam
+      - LNCaP=/data/bulk_atac/lncap_rep2.bam
+      - PC3=/data/bulk_atac/pc3.bam
+    chrom-sizes: /data/genomes/hg38.chrom.sizes
+    blacklist: /data/genomes/hg38-blacklist.v2.bed
+    mapq: 30
+    call-peaks: true
+  normalize:
+    tool: scatac_normalize_pseudobulk
+    args: ["${run.dir}/tracks", "${run.dir}/tracks_normalized"]
+    input-scale: raw
+    fit-peaks: train
+    species: ${genome_config.species}
+    fold-type: ${genome_config.fold_type}
+    num-folds: ${genome_config.fold_args.k}
+    test-fold: ${genome_config.fold_args.test_fold}
+    val-fold: ${genome_config.fold_args.val_fold}
