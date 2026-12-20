@@ -5,6 +5,18 @@
 Cerberus is a PyTorch-based framework for genomic sequence-to-function (S2F) model training. It implements efficient data loading infrastructure for handling genomic intervals, DNA sequences (FASTA), and functional signal tracks (BigWig/BigBed).
 
 
+## Start here
+
+An experiment is one configuration run by one entry, `tools/run_experiment.py`:
+
+```bash
+python tools/run_experiment.py protocol.yaml model.yaml recipe.yaml --set run.dir=runs/x
+```
+
+*   [**Experiment Components**](experiment_components.md): the architecture of an
+    experiment — the stages, the part each component plays, what it can be swapped for, and
+    what is built. Read this before changing anything.
+
 ## User Guides
 
 *   [**Overview**](overview.md): Introduction to the Cerberus architecture and key concepts.

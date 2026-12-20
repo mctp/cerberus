@@ -44,6 +44,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tools/_readout_cli.py` gains the two halves of a readout for such a tool
   (`add_quantity_arguments`, `add_basis_arguments`), and
   `tools/_heldout_cli.py` the loader of one fold's model (`fold_model`).
+- **The documented path is the configuration entry.** `README.md`,
+  `docs/README.md` and `docs/usage.md` now lead with
+  `tools/run_experiment.py` and the example configuration files, and
+  `docs/experiment_components.md` moved up in the navigation, next to the
+  overview. The model-specific `tools/train_*.py` scripts stay and keep
+  their own section, as what came first and what still works for quick
+  training on custom data; the section says what a configuration gives
+  that they do not.
 - **An interrupted training run continues from where it stopped.**
   `run.train.resume: true` (or `train_single(resume=True)`) continues each
   fold from its last checkpoint, which Lightning has always written

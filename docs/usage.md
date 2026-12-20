@@ -1,6 +1,34 @@
 # Usage
 
-This guide provides a basic workflow for setting up and training with Cerberus.
+An experiment in cerberus is **one configuration run by one entry**. That is the path this
+guide takes, and the one to use:
+
+```bash
+python tools/run_experiment.py \
+    examples/configs/protocol_atac_multitask.yaml \
+    examples/configs/model_pomeranian_bias.yaml \
+    examples/configs/objective_composed.yaml \
+    examples/configs/recipe_adam.yaml \
+    examples/configs/evaluate_metrics.yaml \
+    examples/configs/interpret_tfmodisco.yaml \
+    examples/configs/run_gpu.yaml \
+    --set run.dir=runs/pomeranian_kl10
+```
+
+The files merge key by key, `--set key=value` overrides single values, `--dry-run` prints
+the configuration and checks every step without running anything, and `run.stages` picks
+which of preprocess, train, evaluate and interpret to run. Swapping a component is swapping a
+file or a value: another trunk, another objective, another readout for the attribution step.
+[Experiment Components](experiment_components.md) is the architecture: the stages, the parts
+of each stage, the options each part can be swapped for, and which of them exist. The example
+files under `examples/configs/` are one per part.
+
+The rest of this page is the library underneath that entry — the configuration objects, the
+datamodule and the Lightning module — which is what to read when writing a component or
+calling cerberus from a notebook. The model-specific `tools/train_*.py` scripts are the older
+path: they still work and are documented below, but an experiment that is written as a
+configuration is the one the plan, the records (`<stage>.yaml`), the component comparison
+(`cerberus.components`) and the evaluation steps all read.
 
 ## 1. Setup Configuration
 
@@ -311,16 +339,15 @@ The `notebooks/` directory contains lower-level walkthroughs:
 *   `notebooks/cerberus_basics.py`: A step-by-step walkthrough of the library components (Configuration, Samplers, Datasets, Transforms).
 *   `notebooks/baseline_cnn_train.py`: A complete training example using the `GlobalProfileCNN` model to predict BigWig tracks from DNA sequence.
 
-## Generic Training Tools
+## The model-specific training scripts
 
-To run an experiment from one configuration (a trunk, a Tn5 bias option, an objective and a
-recipe that share an output type, with the preprocessing, evaluation and interpretation steps
-around them), use `tools/run_experiment.py`: files are merged in order, `--set key=value`
-overrides single values, and `run.stages` picks the stages to run. It is described in
-[Experiment Components](experiment_components.md#the-configuration), with example files under
-`examples/configs/`.
-
-For quick training on custom data, use the model-specific scripts in the `tools/` directory. All scripts accept any BigWig signal and BED/narrowPeak file and share the same CLI structure.
+The entry at the top of this page runs an experiment from one configuration, and it is the
+path to use. The model-specific scripts in `tools/` came first: one per model, each with its
+own flags, and they still work for quick training on custom data. All accept any BigWig
+signal and BED/narrowPeak file and share the same CLI structure. What a configuration gives
+that they do not: the record of what was asked (`<stage>.yaml`), the component comparison
+(`cerberus.components`, `tools/compare_runs.py`), the preprocess, evaluate and interpret
+stages around training, and the checks the entry runs before anything starts.
 
 ### Choosing the fold partition
 

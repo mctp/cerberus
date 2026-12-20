@@ -31,6 +31,27 @@ pip install .
 pip install -e .
 ```
 
+## Running an experiment
+
+An experiment is one configuration run by one entry: the files merge key by key, `--set`
+overrides single values, and the stages (preprocess, train, evaluate, interpret) run in
+order.
+
+```bash
+python tools/run_experiment.py \
+    examples/configs/protocol_atac_multitask.yaml \
+    examples/configs/model_pomeranian_bias.yaml \
+    examples/configs/objective_composed.yaml \
+    examples/configs/recipe_adam.yaml \
+    examples/configs/run_gpu.yaml \
+    --set run.dir=runs/pomeranian_kl10
+```
+
+`--dry-run` prints the configuration and checks the flags of every step without running
+anything. [`docs/experiment_components.md`](docs/experiment_components.md) is the
+architecture of an experiment: the stages, the part each component plays, what it can be
+swapped for, and what is built; `examples/configs/` holds one file per part.
+
 ## Development
 
 **Install Development Dependencies**
