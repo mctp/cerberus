@@ -6,6 +6,13 @@
 # against observed log counts on every row of every named basis (a task, a task against the
 # rest, a pair of tasks), and the correlation across tasks at each region. A lineage, PCA or
 # custom basis is named by the file it was saved to with ContrastBasis.save.
+#
+# `panel` is the edit panel: on the held-out peaks most specific to each task, it shuffles
+# 20-bp windows and substitutes single bases, and reports whether the window that occlusion
+# finds lowers that task more than the others (selectivity) and whether the gradient and
+# expected integrated gradients find the same window (readability). It is the costly step of
+# this stage: `n-loci` loci per task, each with `n-references * (ig-steps + 1)` gradient
+# evaluations per readout. `no-expected-ig: true` keeps the occlusion and gradient rows only.
 
 evaluate:
   metrics:
@@ -19,3 +26,10 @@ evaluate:
     seed: ${seed}
     basis: [absolute, one_vs_rest, pairwise]
     output: ${run.dir}/evaluate/test_contrast_metrics.json
+  panel:
+    tool: score_edit_panel
+    run-dir: ${run.dir}
+    seed: ${seed}
+    n-loci: 100                  # per task, by observed one-vs-rest contrast
+    basis: [absolute, one_vs_rest]
+    output: ${run.dir}/evaluate/edit_panel.json

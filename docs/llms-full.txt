@@ -1984,13 +1984,13 @@ flowchart TB
         direction LR
         E1["<b>Predicted tracks</b><br/>✓ one BigWig per task<br/>◐ profile models only"]:::partial
         E2["<b>Held-out metrics</b><br/>✓ validation fold, every epoch<br/>✓ test fold: after training, or a step<br/>✓ contrast metrics: every row of a basis<br/>◐ per-peak table: single-task models<br/>◐ count-only models: not run"]:::partial
-        E3["<b>Sequence edits</b><br/>✓ variant effects<br/>✓ motif insertion<br/>◐ edit panel: Python only"]:::partial
+        E3["<b>Sequence edits</b><br/>✓ variant effects<br/>✓ motif insertion<br/>✓ edit panel as a step: occlusion · gradient · expected IG<br/>◐ loci specific to one task; no other region set"]:::partial
     end
 
     subgraph INT["4 · INTERPRET: steps of the interpret block"]
         direction LR
         I1["<b>Readout</b><br/>✓ Quantity × ContrastBasis<br/>by name in a step<br/>✓ lineage · PCA · custom basis: a saved file<br/>✓ nine target modes, tasks by position<br/>○ non-linear contrasts"]:::partial
-        I2["<b>Attribution</b><br/>✓ IG · ISM · first-order ISM<br/>◐ DeepLIFT-SHAP: BPNet only<br/>◐ saliency · expected IG: Python only"]:::partial
+        I2["<b>Attribution</b><br/>✓ IG · ISM · first-order ISM<br/>✓ checks as a step: completeness · steps · references · sign<br/>◐ DeepLIFT-SHAP: BPNet only<br/>◐ saliency · expected IG in a map: Python only"]:::partial
         I3["<b>Motifs and tracks</b><br/>✓ TF-MoDISco and its report<br/>✓ attribution BigWig<br/>◐ TPCAV: single-task BPNet"]:::partial
         I1 --> I2 --> I3
     end
@@ -2185,8 +2185,10 @@ the same way. A shell script has no parser to ask, and the dry run names such a 
 | Shared flags | Meaning | Taken by | Defined in |
 |---|---|---|---|
 | `run-dir` | the run directory | every tool that reads a trained run. `export_bigwig`, `export_predictions`, `export_metrics`, `score_variants` and `plot_training_results` also take it as their first argument; in `export_tfmodisco_inputs`, `score_motif_insertions` and `run_tpcav`, `checkpoint-dir` is its earlier name | `_step_cli.add_run_dir_argument` |
-| `fold`, `split`, `seed`, `batch-size`, `num-workers`, `device` | the trained fold, which of its held-out folds is scored (`test` or `val`), the seed of the region sampler, and how the regions are loaded | `export_metrics`, `export_contrast_metrics` | `_heldout_cli.add_heldout_arguments`; the regions are drawn by `_heldout_cli.split_loader`, the model of a fold is loaded by `_heldout_cli.fold_model` |
-| `quantity`, `branch`, `window-start`, `window-end`, `basis`, `basis-row` | the readout: the value read per task, and the row of a contrast basis that combines the tasks. A tool that scores every row takes `basis` as one basis or several, and no `basis-row` | `export_tfmodisco_inputs` (one row); `export_contrast_metrics` (every row) | `_readout_cli.add_quantity_arguments` and `add_basis_arguments`, together `add_readout_arguments`; the readout is built by `_readout_cli.named_readout` |
+| `fold`, `split`, `seed`, `batch-size`, `num-workers`, `device` | the trained fold, which of its held-out folds is scored (`test` or `val`), the seed of the region sampler, and how the regions are loaded | `export_metrics`, `export_contrast_metrics`, `score_edit_panel`, `check_attributions` | `_heldout_cli.add_heldout_arguments`; the regions are drawn by `_heldout_cli.split_loader`, the model of a fold is loaded by `_heldout_cli.fold_model` |
+| `quantity`, `branch`, `window-start`, `window-end`, `basis`, `basis-row` | the readout: the value read per task, and the row of a contrast basis that combines the tasks. A tool that scores every row takes `basis` as one basis or several, and no `basis-row` | `export_tfmodisco_inputs` and `check_attributions` (one row); `export_contrast_metrics` and `score_edit_panel` (every row) | `_readout_cli.add_quantity_arguments` and `add_basis_arguments`, together `add_readout_arguments`; the readout is built by `_readout_cli.named_readout`, its halves by `named_quantity` and `named_row` |
+| `n-loci`, `loci` | the single sequences a tool reads from the held-out fold: the first peaks of the split in the order of its sampler, the peaks most specific to each task, or a table of loci | `score_edit_panel`, `check_attributions` | `_loci_cli.add_loci_arguments`; the loci are drawn by `_loci_cli.first_loci`, `specific_loci` and `listed_loci` |
+| `n-references`, `ig-steps`, `ig-engine` | the setting of expected integrated gradients: shuffled references per locus, integration steps per reference, and what integrates them | `score_edit_panel`, `check_attributions` | each tool; the estimator is `cerberus.interpret.expected_integrated_gradients` |
 | `use-folds` | fold roles for a prediction with the ensemble (`test`, `val`, `train`, joined by `+`). Not the same as `fold`, which names one trained model | `export_bigwig`, `export_predictions`, `score_variants` | each tool |
 
 ## Output contracts
@@ -2257,10 +2259,10 @@ only" is a library function without a tool, so it cannot be a step yet.
 | Held-out prediction metrics | ✓ the metric collection, on the validation fold every epoch<br>✓ the loss terms and the metric collection on the test fold, for a model that trains from configuration (`CerberusModule.test_step`): at the end of training, on the selected checkpoint, and as a step on a finished run, on `model.pt` of each fold<br>◐ with several devices the test pass at the end of training runs on every rank, and Lightning may repeat regions to fill the last batch; the step scores each region once, on one device<br>◐ in the step, a loss with trainable weights (`UncertaintyWeightedLoss`) is scored with its initial weights; the metric collection does not depend on them<br>◐ count-only models (`AlphaGenomeFinetune`, `DeepPBMC`): the step was not run on them<br>◐ observed and predicted log counts per test peak: single-task models only<br>✓ contrast metrics as a step: predicted against observed log counts on every row of every named `ContrastBasis` (a task, a task against the rest, a pair, the rows of a saved lineage or PCA basis), as Pearson and Spearman correlation across regions; and per region the correlation across tasks<br>◐ contrast metrics read log counts only: counts in a window of the profile have no observed value in the log-count contract yet<br>○ strata of regions | `model_config.metrics_cls`; `run.train.run_test: true`; step `export_metrics`: `run-dir`, `split` (`test` or `val`), `fold`, `seed` (as a reference to the seed of the run), `output`; step `export_contrast_metrics`: the same flags, and `basis` (one or several), `branch`, `pseudocount`; step `export_predictions` |
 | Variant effects | ✓ reference and alternate allele scores from a VCF or a table | step `score_variants`: `run-dir`, `vcf` or `variants`, `use-folds` |
 | Motif insertion | ✓ response to motifs inserted into the original or a dinucleotide-shuffled sequence | step `score_motif_insertions`: `run-dir`, `intervals-path`, `meme-path`, `background-mode` |
-| Edit panel | ◐ Python only (`cerberus.evaluate_locus`): occlusion selectivity, window choice, SNV fidelity, retrieval ratio, block bootstrap and paired differences<br>○ a tool that runs it on a run directory | |
+| Edit panel | ✓ as a step: occlusion selectivity, window choice by each method, SNV fidelity, retrieval ratio, and the mean of every metric with a block-bootstrap interval<br>✓ the loci are chosen from the observed tracks (the peaks most specific to each task), so two runs are scored on the same ones and `paired_difference` compares them locus by locus<br>✓ a table of loci instead (`loci`); loci outside the held-out fold are left out<br>◐ the readout is one row of `absolute` or `one_vs_rest`: a pairwise or saved basis is not a panel mode yet<br>◐ `interpret_locus` scores one locus at a time, so the step is serial over loci | step `score_edit_panel`: `run-dir`, `split`, `fold`, `seed`, `n-loci`, `loci`, `quantity`, `branch`, `basis`, `edit-width`, `edit-region`, `edit-repeats`, `edit-snvs`, `no-expected-ig`, `n-references`, `ig-steps`, `ig-engine`, `output`.<br>Python: `cerberus.interpret_locus`, `evaluate_locus`, `paired_difference` |
 | Readout | ✓ in a step, by name: `Quantity` (four outputs, two branches) × `ContrastBasis`. `absolute`, `one_vs_rest` and `pairwise` are built from the task names; a `lineage`, `pca` or custom basis is named by the file it was saved to; a row is named by task (`B_cell`, `B_cell_vs_rest`, `B_cell_minus_T_cell`)<br>✓ accessibility branch of a bias wrapper: read by default when the model has one, so a step is valid with and without a bias branch<br>✓ in a step, nine target modes that fix the quantity and the kind of basis together; task by its index among the sorted target names. A step names its readout one way or the other<br>✓ Python: the same two classes<br>◐ a lineage, PCA or custom basis is built and saved in Python (`ContrastBasis.save`); no tool builds one<br>○ non-linear "target minus the largest other task" | step `export_tfmodisco_inputs`: `run-dir`, `quantity`, `branch`, `basis`, `basis-row`, `window-start`, `window-end`.<br>Or: `target-mode`, `target-channel`, `target-cond-a`, `target-cond-b`, `bin-index`, `chrombpnet-accessibility-only` (or `no-chrombpnet-accessibility-only`).<br>Python: `cerberus.Quantity`, `cerberus.ContrastBasis` (`from_name`) |
-| Attribution | ✓ in a step: integrated gradients, in-silico mutagenesis, first-order (Taylor) ISM<br>◐ DeepLIFT-SHAP in a step: BPNet with ReLU only<br>◐ saliency, input × gradient, expected integrated gradients: Python only<br>○ occlusion as a named estimator<br>○ one estimator set for the step and the library | step `export_tfmodisco_inputs`: `attribution-method`, `ig-steps`, `ism-start`, `ism-end`, `split`, `n-examples`, `seed`.<br>Python: `cerberus.interpret` |
-| Attribution checks | ◐ Python only: step and reference convergence, contribution offset, window additivity, map agreement | |
+| Attribution | ✓ in a step: integrated gradients, in-silico mutagenesis, first-order (Taylor) ISM<br>✓ expected integrated gradients in a step that checks it (`check_attributions`) and in the edit panel<br>◐ DeepLIFT-SHAP in a step: BPNet with ReLU only<br>◐ saliency, input × gradient, expected integrated gradients as the map a step writes for TF-MoDISco: Python only<br>○ occlusion as a named estimator<br>○ one estimator set for the step and the library | step `export_tfmodisco_inputs`: `attribution-method`, `ig-steps`, `ism-start`, `ism-end`, `split`, `n-examples`, `seed`.<br>Python: `cerberus.interpret` |
+| Attribution checks | ✓ as a step, on the regions the attribution step reads: completeness, step convergence, reference convergence, and the pooled contribution offset (`check_locus`)<br>✓ the step reports the checks; no threshold is applied and nothing downstream is stopped<br>◐ expected integrated gradients only: the checks of an ISM or DeepLIFT-SHAP step are not defined<br>◐ window additivity and map agreement between two runs: Python only | step `check_attributions`: `run-dir`, `split`, `fold`, `seed`, `n-loci`, `quantity`, `branch`, `basis`, `basis-row`, `n-references`, `ig-steps`, `ig-steps-fine`, `ig-engine`, `output`.<br>Python: `cerberus.interpret.check_locus`, `step_convergence`, `reference_convergence`, `contribution_offset`, `map_agreement` |
 | Motif discovery | ✓ TF-MoDISco, with the optional report against a motif database | step `run_tfmodisco`: `max-seqlets`, `modisco-window`, `run-report`, `meme-db`, `no-run-motifs` |
 | Attribution tracks | ✓ attribution scores as a BigWig | step `export_attribution_bigwig` |
 | Concept attribution | ◐ TPCAV: single-task BPNet only | step `run_tpcav` |
@@ -2275,7 +2277,7 @@ In the order in which each one limits a run from one configuration.
 |---|---|---|
 | Preprocess and train in one invocation | training reads `data_config` as it is when the invocation starts, so a new dataset is two invocations: `preprocess`, then `train` with the `data_config.yaml` that the normalization wrote. Nothing is copied by hand, but the second command names that file | a decision first, because it changes when the configuration is read: the entry would read its files again after the `preprocess` stage |
 | A file cannot replace a mapping | files merge key by key, so a target that the protocol file names and `data_config.yaml` does not is trained as one more task, on a track that was not normalized | the protocol file leaves `data_config.targets` to `data_config.yaml`; a check needs the same decision as the row above |
-| The edit panel and the attribution checks have no tool | occlusion selectivity, retrieval, and the convergence and additivity checks are Python only, so they cannot be steps; a lineage or PCA basis is built in Python too | a tool for each, on a run directory, that names its readout as the attribution tool does (`quantity`, `basis`, `basis-row`; `ContrastBasis.from_name`) |
+| A lineage, PCA or custom basis is built in Python | `score_edit_panel` and `export_contrast_metrics` read a saved basis by its file, but no tool writes one, so a run that compares lineages starts outside the configuration | a tool that writes a basis from the task names and a table of rows (`ContrastBasis.from_rows`, `save`) |
 | Count-only models in the later stages | `AlphaGenomeFinetune` and `DeepPBMC` train from configuration; `export_bigwig` fails for them, and the other evaluate and interpret tools were not run on them | run them; a tool that reads profile logits takes its readout from `Quantity` instead |
 | A run that ends with NaN weights is not detected | training exits normally (a zero `count_pseudocount` with an empty window does it), and the entry goes on to evaluate and interpret that model | `train_single` raises when the monitored value of the selected checkpoint is not finite |
 | Seeding inside `train_single` | the entry seeds Python, NumPy and torch once per invocation, so fold 1 of a `run.multi` run differs from fold 1 trained alone with the same seed | `train_single` seeds everything from its `seed` argument (this changes every `tools/train_*.py` too) |
@@ -3193,6 +3195,57 @@ evaluate:
 - **Limit.** Log counts only. Counts in a window of the profile are not scored: the
   log-count contract does not define their pseudocount yet.
 
+### Edit Panel (`tools/score_edit_panel.py`)
+Asks whether a task-specific prediction rests on sequence that an attribution finds. On
+held-out loci that are specific to one task each, 20-bp windows are shuffled and single
+bases are substituted, and each fold's model is scored on the edits
+(`cerberus.interpret.interpret_locus`).
+
+```bash
+python tools/score_edit_panel.py --run-dir runs/pomeranian_kl10 --seed 42 --n-loci 100
+```
+
+As a step of the `evaluate` stage:
+
+```yaml
+evaluate:
+  panel:
+    tool: score_edit_panel
+    run-dir: ${run.dir}
+    seed: ${seed}
+    n-loci: 100
+    basis: [absolute, one_vs_rest]
+    output: ${run.dir}/evaluate/edit_panel.json
+```
+
+- **What is computed.** Per locus and readout, one row per method: `occlusion` (the window
+  chosen by shuffling, no gradient), `input_gradient`, `expected_ig`, `path_gradient`, and
+  `random` (a window drawn from the same seed, the floor). A row carries the log drop of the
+  target task and of the rest (`target_log_drop`, `mean_rest_log_drop`, `mean_ovr_drop`,
+  `worst_rest_margin`, `preferential_drop_10pct`), the drop over the random floor
+  (`random_adjusted_drop`), where the window ranks among the other windows of the locus
+  (`heldout_window_percentile`), and on the input-gradient row the SNV-fidelity metrics
+  (`snv_taylor_*`, `window_taylor_*`, `top5_taylor_fraction`). `gradient_over_expected_ig`
+  is the retrieval ratio: how much of what path integration finds the local gradient finds.
+- **Which loci.** For each task, the `--n-loci` held-out peaks most specific to it by the
+  *observed* one-vs-rest log-count contrast. The choice uses no model, so two runs trained on
+  the same data are scored on the same loci and can be compared locus by locus
+  (`cerberus.interpret.paired_difference`). `--loci` reads a table (`chrom`, `start`, `end`,
+  `task`) instead; its loci outside the held-out fold are left out.
+- **Which readout.** `--quantity` and `--branch` as elsewhere; `--basis absolute` reads the
+  task of the locus as it is, `--basis one_vs_rest` against the mean of the other tasks
+  (the readout modes of `cerberus.interpret`). Both by default.
+- **Seeds.** `--seed` plus the index of a locus seeds its edits, its references and its
+  control window, so the panel does not depend on the model.
+- **Output.** `{"run_dir", "split", "seed", "modes", "edits", "expected_ig", "versions",
+  "folds": {"<k>": {"quantity", "n_loci", "loci_per_task", "summary", "rows",
+  "gradient_over_expected_ig"}}}`. `summary` is the mean of every metric per readout and
+  method with a 95% interval from resampling the 1-Mb genomic blocks of the loci. The
+  default path is `<run>/edit_panel.json`.
+- **Cost.** Expected IG takes `2 * n-references * (ig-steps + 1)` gradient evaluations per
+  locus; `--no-expected-ig` keeps the occlusion, gradient and random rows. A model whose
+  input is shorter than 1,000 bp needs a smaller `--edit-region`.
+
 ### Score Variants (`tools/score_variants.py`)
 Scores the predicted effect of genomic variants (from VCF or TSV) by comparing model predictions on reference vs alternative sequences. See [Variant Effect Prediction](variants.md) for full documentation.
 
@@ -3315,6 +3368,47 @@ Flags for multi-condition / ChromBPNet workflows by target mode:
 - `--target-mode delta_log_counts` or `--target-mode delta_profile_window_sum` with `--target-cond-a` / `--target-cond-b` compute the per-region differential target (condition B minus condition A) for multi-task models trained with `DifferentialCountLoss`.
 - `--chrombpnet-accessibility-only` (default: auto-detect) routes attribution through the `chrombpnet_wo_bias` branch on ChromBPNet / MultitaskChromBPNet checkpoints so motif discovery excludes the frozen Tn5-bias contribution.
 - `--intervals-as-simple-sampler` (with `--intervals-path`) swaps the training sampler for a plain IntervalSampler over the supplied BED — useful for interpretation on a pre-materialised positive-split BED without reconstructing peak/background samplers.
+
+### Check the attribution (`tools/check_attributions.py`)
+
+An estimator's settings are not right for a model until they are checked. This tool
+computes expected integrated gradients of one readout on the first `--n-loci` held-out peaks
+and reports whether the map can be read (`cerberus.interpret.check_locus`).
+
+```bash
+python tools/check_attributions.py --run-dir runs/pomeranian_kl10 --seed 42 \
+    --basis one_vs_rest --basis-row B_cell_vs_rest
+```
+
+As a step of the `interpret` stage, before the attribution it checks:
+
+```yaml
+interpret:
+  checks:
+    tool: check_attributions
+    run-dir: ${run.dir}
+    seed: ${seed}
+    quantity: ${interpret.attributions.quantity}
+    basis: ${interpret.attributions.basis}
+    basis-row: ${interpret.attributions.basis-row}
+    output: ${run.dir}/interpret/attribution_checks.json
+```
+
+- **What is checked.** `scaled_residual` and `relative_residual`: completeness, the map's sum
+  against the readout at the sequence minus its mean over the references. `step_map_r`: the
+  map against the map of the same references at `--ig-steps-fine` steps. `reference_map_r`:
+  against the map of an independent reference set. `contribution_offset`, pooled over the
+  loci: a map-wide sign offset would make TF-MoDISco call mostly one sign. The tool reports;
+  it applies no threshold.
+- **Which readout and loci.** The readout is named as in the attribution step (`--quantity`,
+  `--branch`, `--basis`, `--basis-row`). With the same `--seed` and `--split` the loci are
+  the regions that step attributes, in its order.
+- **Output.** `{"run_dir", "split", "seed", "expected_ig", "versions", "folds": {"<k>":
+  {"readout", "engine", "n_loci", "summary", "contribution_offset", "rows"}}}`, where
+  `summary` is the mean, median and range of each check over the loci. The default path is
+  `<run>/attribution_checks.json`.
+- **Cost.** `n-references * (2 * ig-steps + ig-steps-fine + 3)` gradient evaluations per
+  locus: three integrations.
 
 ### Run TF-MoDISco motifs and report
 
@@ -16319,7 +16413,8 @@ class CheriBlock(nn.Module):
   reductions of :class:`AttributionTarget`), the reference set shared by every model
   (:func:`shuffled_references`), the checks a map must pass (completeness
   residual, :func:`step_convergence`, :func:`reference_convergence`,
-  :func:`contribution_offset`), the edit-panel metrics
+  :func:`contribution_offset`; :func:`check_locus` runs them at one locus), the
+  edit-panel metrics
   (:func:`interpret_locus`) and genomic-block bootstrap intervals
   (:func:`block_bootstrap_mean`, :func:`paired_difference`,
   :func:`retrieval_ratio`).
@@ -16342,6 +16437,7 @@ from cerberus.interpret.backend import (
     jacobian,
 )
 from cerberus.interpret.checks import (
+    check_locus,
     contribution_offset,
     map_agreement,
     reference_convergence,
@@ -16441,6 +16537,7 @@ __all__ = [
     "step_convergence",
     "reference_convergence",
     "contribution_offset",
+    "check_locus",
     # Edit panel
     "EditBank",
     "LocusResponses",
@@ -17723,6 +17820,9 @@ model. These checks belong to the protocol, not to the estimator:
   reference set);
 - sign balance: :func:`contribution_offset` (a map-wide offset that skews
   TF-MoDISco toward one sign).
+
+:func:`check_locus` runs the first three at one locus for one setting of
+Expected IG; ``tools/check_attributions.py`` runs it on a trained run.
 """
 
 from __future__ import annotations
@@ -17730,7 +17830,13 @@ from __future__ import annotations
 import numpy as np
 
 from cerberus.interpret.backend import GradientBackend
-from cerberus.interpret.estimators import IGEngine, Quadrature, expected_integrated_gradients
+from cerberus.interpret.estimators import (
+    ExpectedIG,
+    IGEngine,
+    Quadrature,
+    expected_integrated_gradients,
+)
+from cerberus.interpret.references import shuffled_references
 from cerberus.interpret.stats import correlation
 
 
@@ -17806,6 +17912,74 @@ def reference_convergence(
         difference_b=b.difference,
         scaled_residual_a=a.scaled_residual,
         scaled_residual_b=b.scaled_residual,
+    )
+
+
+def check_locus(
+    backend: GradientBackend,
+    x: np.ndarray,
+    weights: np.ndarray,
+    seed: int,
+    *,
+    n_references: int = 25,
+    steps: tuple[int, int] = (25, 100),
+    quadrature: Quadrature = "trapezoid",
+    engine: IGEngine = "auto",
+) -> tuple[dict[str, float], ExpectedIG]:
+    """Completeness, step convergence and reference convergence of Expected IG at one locus.
+
+    The setting that is checked is ``n_references`` shuffled references and ``steps[0]``
+    integration steps. Its map is compared with the map of the same references at
+    ``steps[1]`` steps, and with the map of an independent reference set at ``steps[0]``
+    steps: three integrations, ``n_references * (2 * steps[0] + steps[1] + 3)`` gradient
+    evaluations.
+
+    Args:
+        backend: A :class:`~cerberus.interpret.ReadoutBackend` or any gradient backend.
+        x: One-hot DNA ``(4, L)``.
+        weights: ``(T,)`` readout weights, a row of a
+            :class:`~cerberus.contrast.ContrastBasis`.
+        seed: Seed of the references. The first set is
+            ``shuffled_references(x, n_references, seed)``, the set
+            :func:`~cerberus.interpret.interpret_locus` draws from the same seed; the second
+            is drawn from a seed derived from ``(seed, 1)``.
+        n_references: References per set.
+        steps: The step count that is checked, and the larger one it is compared with.
+        quadrature: ``"trapezoid"`` or ``"gausslegendre"``.
+        engine: See :func:`~cerberus.interpret.expected_integrated_gradients`.
+
+    Returns:
+        The checks of the locus, and the :class:`~cerberus.interpret.ExpectedIG` at the
+        checked setting (its ``hypothetical_ig`` is what :func:`contribution_offset` pools
+        over loci). The checks are ``step_map_r`` and ``reference_map_r``
+        (:func:`map_agreement` of the observed-base projections), ``scaled_residual`` and
+        ``relative_residual`` (completeness at the checked setting),
+        ``scaled_residual_fine`` (at ``steps[1]``), ``scaled_residual_other`` (the second
+        reference set), and ``difference`` and ``difference_other`` (the readout at ``x``
+        minus its mean over each reference set).
+    """
+    low, high = steps
+    if not 0 < low < high:
+        raise ValueError(f"steps must be increasing positive integers, got {steps}")
+    x = np.asarray(x, dtype=np.float32)
+    other_seed = int(np.random.SeedSequence([seed, 1]).generate_state(1)[0])
+    references = shuffled_references(x, n_references, seed=seed)
+    other_references = shuffled_references(x, n_references, seed=other_seed)
+    checked = expected_integrated_gradients(backend, x, references, weights, low, quadrature, engine)
+    fine = expected_integrated_gradients(backend, x, references, weights, high, quadrature, engine)
+    other = expected_integrated_gradients(backend, x, other_references, weights, low, quadrature, engine)
+    return (
+        dict(
+            step_map_r=map_agreement(checked.hypothetical_ig, fine.hypothetical_ig, x),
+            reference_map_r=map_agreement(checked.hypothetical_ig, other.hypothetical_ig, x),
+            scaled_residual=checked.scaled_residual,
+            relative_residual=checked.relative_residual,
+            scaled_residual_fine=fine.scaled_residual,
+            scaled_residual_other=other.scaled_residual,
+            difference=checked.difference,
+            difference_other=other.difference,
+        ),
+        checked,
     )
 
 
@@ -18272,6 +18446,7 @@ def interpret_locus(
     steps: int = 100,
     engine: IGEngine = "auto",
     metadata: Mapping[str, Any] | None = None,
+    bank: EditBank | None = None,
 ) -> list[dict[str, Any]]:
     """Edit-panel rows for one locus: every readout mode and method.
 
@@ -18298,11 +18473,16 @@ def interpret_locus(
         engine: Expected IG engine (see
             :func:`~cerberus.interpret.expected_integrated_gradients`).
         metadata: Copied into every row (e.g. ``locus``, ``block``, ``model``).
+        bank: The edits of the locus, from :func:`make_edit_bank` on ``x``. Default:
+            ``make_edit_bank(x, seed)``, the bank of the benchmark. Pass one to score
+            another window width or central region, e.g. for a model whose input is
+            shorter than 1,000 bp.
     """
     if expected_ig and not has_gradient(backend):
         raise ValueError(f"{type(backend).__name__} has no gradient(); pass expected_ig=False")
     x = np.asarray(x, dtype=np.float32)
-    bank = make_edit_bank(x, seed)
+    if bank is None:
+        bank = make_edit_bank(x, seed)
     responses = score_locus(backend, x, bank)
     control = random_window(seed, bank.n_windows)
     references = shuffled_references(x, n_references, seed=seed) if expected_ig else None

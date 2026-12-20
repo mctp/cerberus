@@ -259,6 +259,7 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 - **`map_agreement()`** — Pearson correlation between two attribution maps.
 - **`step_convergence()`** — Expected IG at two step counts with the same references.
 - **`reference_convergence()`** — Expected IG from two independent reference sets at the same steps.
+- **`check_locus()`** — Completeness, step convergence and reference convergence of Expected IG at one locus.
 - **`contribution_offset()`** — Map-wide offset of observed-base contributions.
 
 ### `cerberus.interpret.edit_panel`

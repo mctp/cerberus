@@ -319,6 +319,57 @@ evaluate:
 - **Limit.** Log counts only. Counts in a window of the profile are not scored: the
   log-count contract does not define their pseudocount yet.
 
+### Edit Panel (`tools/score_edit_panel.py`)
+Asks whether a task-specific prediction rests on sequence that an attribution finds. On
+held-out loci that are specific to one task each, 20-bp windows are shuffled and single
+bases are substituted, and each fold's model is scored on the edits
+(`cerberus.interpret.interpret_locus`).
+
+```bash
+python tools/score_edit_panel.py --run-dir runs/pomeranian_kl10 --seed 42 --n-loci 100
+```
+
+As a step of the `evaluate` stage:
+
+```yaml
+evaluate:
+  panel:
+    tool: score_edit_panel
+    run-dir: ${run.dir}
+    seed: ${seed}
+    n-loci: 100
+    basis: [absolute, one_vs_rest]
+    output: ${run.dir}/evaluate/edit_panel.json
+```
+
+- **What is computed.** Per locus and readout, one row per method: `occlusion` (the window
+  chosen by shuffling, no gradient), `input_gradient`, `expected_ig`, `path_gradient`, and
+  `random` (a window drawn from the same seed, the floor). A row carries the log drop of the
+  target task and of the rest (`target_log_drop`, `mean_rest_log_drop`, `mean_ovr_drop`,
+  `worst_rest_margin`, `preferential_drop_10pct`), the drop over the random floor
+  (`random_adjusted_drop`), where the window ranks among the other windows of the locus
+  (`heldout_window_percentile`), and on the input-gradient row the SNV-fidelity metrics
+  (`snv_taylor_*`, `window_taylor_*`, `top5_taylor_fraction`). `gradient_over_expected_ig`
+  is the retrieval ratio: how much of what path integration finds the local gradient finds.
+- **Which loci.** For each task, the `--n-loci` held-out peaks most specific to it by the
+  *observed* one-vs-rest log-count contrast. The choice uses no model, so two runs trained on
+  the same data are scored on the same loci and can be compared locus by locus
+  (`cerberus.interpret.paired_difference`). `--loci` reads a table (`chrom`, `start`, `end`,
+  `task`) instead; its loci outside the held-out fold are left out.
+- **Which readout.** `--quantity` and `--branch` as elsewhere; `--basis absolute` reads the
+  task of the locus as it is, `--basis one_vs_rest` against the mean of the other tasks
+  (the readout modes of `cerberus.interpret`). Both by default.
+- **Seeds.** `--seed` plus the index of a locus seeds its edits, its references and its
+  control window, so the panel does not depend on the model.
+- **Output.** `{"run_dir", "split", "seed", "modes", "edits", "expected_ig", "versions",
+  "folds": {"<k>": {"quantity", "n_loci", "loci_per_task", "summary", "rows",
+  "gradient_over_expected_ig"}}}`. `summary` is the mean of every metric per readout and
+  method with a 95% interval from resampling the 1-Mb genomic blocks of the loci. The
+  default path is `<run>/edit_panel.json`.
+- **Cost.** Expected IG takes `2 * n-references * (ig-steps + 1)` gradient evaluations per
+  locus; `--no-expected-ig` keeps the occlusion, gradient and random rows. A model whose
+  input is shorter than 1,000 bp needs a smaller `--edit-region`.
+
 ### Score Variants (`tools/score_variants.py`)
 Scores the predicted effect of genomic variants (from VCF or TSV) by comparing model predictions on reference vs alternative sequences. See [Variant Effect Prediction](variants.md) for full documentation.
 
@@ -441,6 +492,47 @@ Flags for multi-condition / ChromBPNet workflows by target mode:
 - `--target-mode delta_log_counts` or `--target-mode delta_profile_window_sum` with `--target-cond-a` / `--target-cond-b` compute the per-region differential target (condition B minus condition A) for multi-task models trained with `DifferentialCountLoss`.
 - `--chrombpnet-accessibility-only` (default: auto-detect) routes attribution through the `chrombpnet_wo_bias` branch on ChromBPNet / MultitaskChromBPNet checkpoints so motif discovery excludes the frozen Tn5-bias contribution.
 - `--intervals-as-simple-sampler` (with `--intervals-path`) swaps the training sampler for a plain IntervalSampler over the supplied BED — useful for interpretation on a pre-materialised positive-split BED without reconstructing peak/background samplers.
+
+### Check the attribution (`tools/check_attributions.py`)
+
+An estimator's settings are not right for a model until they are checked. This tool
+computes expected integrated gradients of one readout on the first `--n-loci` held-out peaks
+and reports whether the map can be read (`cerberus.interpret.check_locus`).
+
+```bash
+python tools/check_attributions.py --run-dir runs/pomeranian_kl10 --seed 42 \
+    --basis one_vs_rest --basis-row B_cell_vs_rest
+```
+
+As a step of the `interpret` stage, before the attribution it checks:
+
+```yaml
+interpret:
+  checks:
+    tool: check_attributions
+    run-dir: ${run.dir}
+    seed: ${seed}
+    quantity: ${interpret.attributions.quantity}
+    basis: ${interpret.attributions.basis}
+    basis-row: ${interpret.attributions.basis-row}
+    output: ${run.dir}/interpret/attribution_checks.json
+```
+
+- **What is checked.** `scaled_residual` and `relative_residual`: completeness, the map's sum
+  against the readout at the sequence minus its mean over the references. `step_map_r`: the
+  map against the map of the same references at `--ig-steps-fine` steps. `reference_map_r`:
+  against the map of an independent reference set. `contribution_offset`, pooled over the
+  loci: a map-wide sign offset would make TF-MoDISco call mostly one sign. The tool reports;
+  it applies no threshold.
+- **Which readout and loci.** The readout is named as in the attribution step (`--quantity`,
+  `--branch`, `--basis`, `--basis-row`). With the same `--seed` and `--split` the loci are
+  the regions that step attributes, in its order.
+- **Output.** `{"run_dir", "split", "seed", "expected_ig", "versions", "folds": {"<k>":
+  {"readout", "engine", "n_loci", "summary", "contribution_offset", "rows"}}}`, where
+  `summary` is the mean, median and range of each check over the loci. The default path is
+  `<run>/attribution_checks.json`.
+- **Cost.** `n-references * (2 * ig-steps + ig-steps-fine + 3)` gradient evaluations per
+  locus: three integrations.
 
 ### Run TF-MoDISco motifs and report
 

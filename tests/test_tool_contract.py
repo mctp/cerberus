@@ -38,12 +38,15 @@ STEP_TOOLS = sorted(
 )
 # The tools that read a trained run take its directory as --run-dir.
 RUN_TOOLS = [
+    "check_attributions",
     "export_bigwig",
+    "export_contrast_metrics",
     "export_metrics",
     "export_predictions",
     "export_tfmodisco_inputs",
     "plot_training_results",
     "run_tpcav",
+    "score_edit_panel",
     "score_motif_insertions",
     "score_variants",
 ]

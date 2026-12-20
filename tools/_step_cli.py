@@ -144,11 +144,14 @@ def add_run_dir_argument(
 
 
 def _finite(value: Any) -> Any:
-    """``value`` with every float that JSON cannot hold (NaN, infinity) as ``None``."""
+    """``value`` as JSON can hold it: a scalar of an array library as a plain number, and
+    every float that is not finite (NaN, infinity) as ``None``."""
     if isinstance(value, dict):
         return {str(key): _finite(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
         return [_finite(item) for item in value]
+    if not isinstance(value, (str, bytes)) and hasattr(value, "item"):
+        value = value.item()  # a NumPy scalar or a tensor with one element
     if isinstance(value, float) and not math.isfinite(value):
         return None
     return value

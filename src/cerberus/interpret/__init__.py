@@ -14,7 +14,8 @@
   reductions of :class:`AttributionTarget`), the reference set shared by every model
   (:func:`shuffled_references`), the checks a map must pass (completeness
   residual, :func:`step_convergence`, :func:`reference_convergence`,
-  :func:`contribution_offset`), the edit-panel metrics
+  :func:`contribution_offset`; :func:`check_locus` runs them at one locus), the
+  edit-panel metrics
   (:func:`interpret_locus`) and genomic-block bootstrap intervals
   (:func:`block_bootstrap_mean`, :func:`paired_difference`,
   :func:`retrieval_ratio`).
@@ -37,6 +38,7 @@ from cerberus.interpret.backend import (
     jacobian,
 )
 from cerberus.interpret.checks import (
+    check_locus,
     contribution_offset,
     map_agreement,
     reference_convergence,
@@ -136,6 +138,7 @@ __all__ = [
     "step_convergence",
     "reference_convergence",
     "contribution_offset",
+    "check_locus",
     # Edit panel
     "EditBank",
     "LocusResponses",

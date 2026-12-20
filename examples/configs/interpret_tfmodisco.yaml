@@ -6,6 +6,10 @@
 # With a Tn5 bias branch in the model, the accessibility branch is read; `branch: total`
 # reads the model's output. A lineage, PCA or custom basis is built once in Python, saved
 # with ContrastBasis.save, and named by its file: `basis: /path/to/lineage.json`.
+#
+# `checks` reads the same readout and asks whether a map of it can be read at all: whether
+# expected integrated gradients is complete, holds at more integration steps, and does not
+# depend on which references were drawn. Run it before reading motifs off the maps.
 
 interpret:
   attributions:
@@ -20,6 +24,14 @@ interpret:
     basis: one_vs_rest                         # or absolute, pairwise, or the file of a saved basis
     basis-row: B_cell_vs_rest                  # a row by task name: B_cell, B_cell_vs_rest, B_cell_minus_T_cell
     output-dir: ${run.dir}/interpret/B_cell
+  checks:
+    tool: check_attributions
+    run-dir: ${run.dir}
+    seed: ${seed}                              # the same peaks as the step above
+    quantity: ${interpret.attributions.quantity}
+    basis: ${interpret.attributions.basis}
+    basis-row: ${interpret.attributions.basis-row}
+    output: ${run.dir}/interpret/B_cell/attribution_checks.json
   motifs:
     tool: run_tfmodisco
     ohe-path: ${interpret.attributions.output-dir}/ohe.npz

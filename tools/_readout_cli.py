@@ -4,7 +4,8 @@ A readout is a :class:`~cerberus.quantity.Quantity` (the value read per task) an
 :class:`~cerberus.contrast.ContrastBasis` (how the tasks are combined). Every tool that
 attributes, edits or scores a readout names it with the same flags, ``--quantity``,
 ``--branch``, ``--basis`` and ``--basis-row`` (:func:`add_readout_arguments`), and builds it
-with the same function (:func:`named_readout`), so a step of a configuration writes one
+with the same functions (:func:`named_quantity`, :func:`named_row`, and
+:func:`named_readout` for the two as one module), so a step of a configuration writes one
 readout for all of them. A tool that scores every row of its bases takes the two halves
 apart (:func:`add_quantity_arguments`, :func:`add_basis_arguments`).
 """
@@ -88,7 +89,11 @@ def add_quantity_arguments(
 
 
 def add_basis_arguments(
-    parser: argparse.ArgumentParser, *, rows: bool = True, several: bool = False
+    parser: argparse.ArgumentParser,
+    *,
+    rows: bool = True,
+    several: bool = False,
+    kinds: Sequence[str] | None = None,
 ) -> None:
     """The flags that name how the tasks are combined: ``--basis`` and ``--basis-row``.
 
@@ -97,20 +102,25 @@ def add_basis_arguments(
         rows: Add ``--basis-row``. False for a tool that reads every row of its basis.
         several: ``--basis`` takes one basis or more. For a tool that reads every row of
             every basis it is given, and chooses its default when none is.
+        kinds: The bases a tool with ``several`` can read, when it cannot read every one.
+            Default: the three built from the task names, and any saved basis.
     """
-    kinds = (
-        "absolute, one_vs_rest, pairwise, or the path of a basis saved with "
-        "ContrastBasis.save (lineage, PCA, custom rows)"
-    )
     if several:
         parser.add_argument(
             "--basis",
             type=str,
             nargs="+",
+            choices=None if kinds is None else tuple(kinds),
             default=None,
             help=(
                 "How the tasks are combined (cerberus.contrast.ContrastBasis), one basis "
-                f"or several: {kinds}."
+                "or several"
+                + (
+                    ": absolute, one_vs_rest, pairwise, or the path of a basis saved "
+                    "with ContrastBasis.save (lineage, PCA, custom rows)."
+                    if kinds is None
+                    else f". Default: {' '.join(kinds)}."
+                )
             ),
         )
     else:
@@ -175,6 +185,35 @@ def named_quantity(
     return Quantity(args.quantity, branch=branch, window=window)
 
 
+def named_row(
+    args: argparse.Namespace, tasks: Sequence[str]
+) -> tuple[ContrastBasis, str]:
+    """The basis that ``--basis`` names, and the row of it that ``--basis-row`` names.
+
+    Args:
+        args: The parsed command line.
+        tasks: Task names in the order of the model's output channels.
+
+    Raises:
+        ValueError: If the basis has several rows and none is named, or the named row is
+            not one of them.
+    """
+    basis = ContrastBasis.from_name(args.basis or "absolute", tasks)
+    row = args.basis_row
+    if row is None:
+        if len(basis.names) != 1:
+            raise ValueError(
+                f"--basis-row is needed: the {basis.kind} basis has the rows {basis.names}"
+            )
+        row = basis.names[0]
+    elif row not in basis.names:
+        raise ValueError(
+            f"--basis-row {row!r} is not a row of the {basis.kind} basis; its rows are "
+            f"{basis.names}"
+        )
+    return basis, row
+
+
 def named_readout(
     args: argparse.Namespace,
     model: torch.nn.Module,
@@ -196,19 +235,7 @@ def named_readout(
         ``score_config.readout`` record of the run (:mod:`cerberus.components`).
     """
     quantity = named_quantity(args, model, n_bins)
-    basis = ContrastBasis.from_name(args.basis or "absolute", tasks)
-    row = args.basis_row
-    if row is None:
-        if len(basis.names) != 1:
-            raise ValueError(
-                f"--basis-row is needed: the {basis.kind} basis has the rows {basis.names}"
-            )
-        row = basis.names[0]
-    elif row not in basis.names:
-        raise ValueError(
-            f"--basis-row {row!r} is not a row of the {basis.kind} basis; its rows are "
-            f"{basis.names}"
-        )
+    basis, row = named_row(args, tasks)
     target = WeightedReadout(quantity.readout(model), basis.row(row))
     attributed = (
         model

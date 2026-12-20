@@ -661,3 +661,71 @@ def test_contribution_offset_is_not_removed_by_base_centering():
     pooled = ci.contribution_offset(np.stack([scores, scores]), np.stack([x, x]))
     assert pooled["offset_sd"] == pytest.approx(offset["offset_sd"])
     assert np.isnan(ci.contribution_offset(np.zeros((4, 10)), _one_hot(0, 10))["offset_sd"])
+
+
+def test_check_locus_runs_the_three_checks_at_one_setting():
+    """The checked setting is ``n_references`` references at ``steps[0]``: its map is
+    compared with more steps and with an independent reference set."""
+    model = _Conv()
+    x = _one_hot(23, 200)
+    weights = ci.readout_weights(0, 3, "mean_ovr")
+    checks, checked = ci.check_locus(
+        _backend(model), x, weights, seed=7, n_references=4, steps=(2, 16)
+    )
+    # The returned map is the checked setting, from the references of seed 7.
+    expected = ci.expected_integrated_gradients(
+        _backend(model), x, ci.shuffled_references(x, 4, seed=7), weights, 2
+    )
+    np.testing.assert_allclose(checked.hypothetical_ig, expected.hypothetical_ig)
+    assert checks["difference"] == pytest.approx(expected.difference)
+    assert checks["scaled_residual"] == pytest.approx(expected.scaled_residual)
+    # An independent set gives a different readout difference, so a different map.
+    assert checks["difference_other"] != checks["difference"]
+    assert -1 <= checks["reference_map_r"] <= 1
+    assert checks["scaled_residual_fine"] < checks["scaled_residual"]
+    with pytest.raises(ValueError, match="increasing"):
+        ci.check_locus(_backend(model), x, weights, seed=7, steps=(16, 16))
+
+
+def test_check_locus_separates_the_steps_from_the_references():
+    """An additive model integrates exactly at any step count, so step convergence is 1
+    whatever the references; its hypothetical scores still carry the reference field, so
+    reference convergence rises with the number of references. The two checks are
+    independent, which is why both are run."""
+    x = _one_hot(24, 200)
+    weight = torch.randn(2, 4, 200, generator=torch.Generator().manual_seed(3))
+    backend = _backend(_Linear(weight))
+    weights = ci.readout_weights(0, 2)
+    few, _ = ci.check_locus(backend, x, weights, seed=3, n_references=3, steps=(2, 8))
+    many, _ = ci.check_locus(backend, x, weights, seed=3, n_references=60, steps=(2, 8))
+    assert few["step_map_r"] == pytest.approx(1.0)
+    assert many["step_map_r"] == pytest.approx(1.0)
+    assert few["scaled_residual"] < 1e-5 and few["scaled_residual_other"] < 1e-5
+    assert few["reference_map_r"] < 0.9 < many["reference_map_r"]
+    repeated, _ = ci.check_locus(backend, x, weights, seed=3, n_references=3, steps=(2, 8))
+    assert repeated == few
+
+
+def test_interpret_locus_takes_a_bank():
+    """The default bank is the benchmark's; another one scores a shorter input."""
+    x = _one_hot(25)
+    weight = _motif_weights(x, [[10], [30]], strength=0.1)
+    backend = _backend(_Linear(weight))
+    given = ci.interpret_locus(
+        backend, x, target=0, seed=5, steps=4, n_references=3, bank=ci.make_edit_bank(x, 5)
+    )
+    default = ci.interpret_locus(backend, x, target=0, seed=5, steps=4, n_references=3)
+    assert [sorted(row) for row in given] == [sorted(row) for row in default]
+    for a, b in zip(given, default, strict=True):
+        for key, value in a.items():
+            if isinstance(value, float):
+                assert value == pytest.approx(b[key], nan_ok=True), key
+            else:
+                assert value == b[key], key
+    short = _one_hot(26, 200)
+    bank = ci.make_edit_bank(short, 5, central_width=100, n_snv_positions=4)
+    rows = ci.interpret_locus(
+        _backend(_Conv()), short, target=0, seed=5, steps=2, n_references=2, bank=bank
+    )
+    assert {row["window"] for row in rows} <= set(range(bank.n_windows))
+    assert bank.n_windows == 5

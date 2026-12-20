@@ -9,6 +9,9 @@ model. These checks belong to the protocol, not to the estimator:
   reference set);
 - sign balance: :func:`contribution_offset` (a map-wide offset that skews
   TF-MoDISco toward one sign).
+
+:func:`check_locus` runs the first three at one locus for one setting of
+Expected IG; ``tools/check_attributions.py`` runs it on a trained run.
 """
 
 from __future__ import annotations
@@ -16,7 +19,13 @@ from __future__ import annotations
 import numpy as np
 
 from cerberus.interpret.backend import GradientBackend
-from cerberus.interpret.estimators import IGEngine, Quadrature, expected_integrated_gradients
+from cerberus.interpret.estimators import (
+    ExpectedIG,
+    IGEngine,
+    Quadrature,
+    expected_integrated_gradients,
+)
+from cerberus.interpret.references import shuffled_references
 from cerberus.interpret.stats import correlation
 
 
@@ -92,6 +101,74 @@ def reference_convergence(
         difference_b=b.difference,
         scaled_residual_a=a.scaled_residual,
         scaled_residual_b=b.scaled_residual,
+    )
+
+
+def check_locus(
+    backend: GradientBackend,
+    x: np.ndarray,
+    weights: np.ndarray,
+    seed: int,
+    *,
+    n_references: int = 25,
+    steps: tuple[int, int] = (25, 100),
+    quadrature: Quadrature = "trapezoid",
+    engine: IGEngine = "auto",
+) -> tuple[dict[str, float], ExpectedIG]:
+    """Completeness, step convergence and reference convergence of Expected IG at one locus.
+
+    The setting that is checked is ``n_references`` shuffled references and ``steps[0]``
+    integration steps. Its map is compared with the map of the same references at
+    ``steps[1]`` steps, and with the map of an independent reference set at ``steps[0]``
+    steps: three integrations, ``n_references * (2 * steps[0] + steps[1] + 3)`` gradient
+    evaluations.
+
+    Args:
+        backend: A :class:`~cerberus.interpret.ReadoutBackend` or any gradient backend.
+        x: One-hot DNA ``(4, L)``.
+        weights: ``(T,)`` readout weights, a row of a
+            :class:`~cerberus.contrast.ContrastBasis`.
+        seed: Seed of the references. The first set is
+            ``shuffled_references(x, n_references, seed)``, the set
+            :func:`~cerberus.interpret.interpret_locus` draws from the same seed; the second
+            is drawn from a seed derived from ``(seed, 1)``.
+        n_references: References per set.
+        steps: The step count that is checked, and the larger one it is compared with.
+        quadrature: ``"trapezoid"`` or ``"gausslegendre"``.
+        engine: See :func:`~cerberus.interpret.expected_integrated_gradients`.
+
+    Returns:
+        The checks of the locus, and the :class:`~cerberus.interpret.ExpectedIG` at the
+        checked setting (its ``hypothetical_ig`` is what :func:`contribution_offset` pools
+        over loci). The checks are ``step_map_r`` and ``reference_map_r``
+        (:func:`map_agreement` of the observed-base projections), ``scaled_residual`` and
+        ``relative_residual`` (completeness at the checked setting),
+        ``scaled_residual_fine`` (at ``steps[1]``), ``scaled_residual_other`` (the second
+        reference set), and ``difference`` and ``difference_other`` (the readout at ``x``
+        minus its mean over each reference set).
+    """
+    low, high = steps
+    if not 0 < low < high:
+        raise ValueError(f"steps must be increasing positive integers, got {steps}")
+    x = np.asarray(x, dtype=np.float32)
+    other_seed = int(np.random.SeedSequence([seed, 1]).generate_state(1)[0])
+    references = shuffled_references(x, n_references, seed=seed)
+    other_references = shuffled_references(x, n_references, seed=other_seed)
+    checked = expected_integrated_gradients(backend, x, references, weights, low, quadrature, engine)
+    fine = expected_integrated_gradients(backend, x, references, weights, high, quadrature, engine)
+    other = expected_integrated_gradients(backend, x, other_references, weights, low, quadrature, engine)
+    return (
+        dict(
+            step_map_r=map_agreement(checked.hypothetical_ig, fine.hypothetical_ig, x),
+            reference_map_r=map_agreement(checked.hypothetical_ig, other.hypothetical_ig, x),
+            scaled_residual=checked.scaled_residual,
+            relative_residual=checked.relative_residual,
+            scaled_residual_fine=fine.scaled_residual,
+            scaled_residual_other=other.scaled_residual,
+            difference=checked.difference,
+            difference_other=other.difference,
+        ),
+        checked,
     )
 
 

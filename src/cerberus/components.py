@@ -237,12 +237,25 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("run.train.accelerator", (RECORD,)),
     ("run.train.enable_progress_bar", (RECORD,)),
     ("run.train*", ("recipe",)),
-    # A step is a tool and its flags, so the score-time components of an interpret step are
-    # matched by the flag names of the attribution tools. target-mode names the quantity and
-    # the kind of basis together (TARGET_REDUCTION_READOUT); quantity, branch, basis and
-    # basis-row name the two parts apart.
+    # A step is a tool and its flags, so the score-time components of a step are matched by
+    # the flag names of the tools that read a model. target-mode names the quantity and the
+    # kind of basis together (TARGET_REDUCTION_READOUT); quantity, branch, basis and
+    # basis-row name the two parts apart. The same flags name the same components in an
+    # evaluate step, which is why they are matched in both stages: the edit panel
+    # (score_edit_panel) reads a readout and runs an estimator as the attribution step does.
+    ("evaluate.*.quantity", ("readout.quantity",)),
+    ("evaluate.*.branch", ("readout.quantity",)),
+    ("evaluate.*.window-*", ("readout.quantity",)),
+    ("evaluate.*.basis", ("readout.basis",)),
+    ("evaluate.*.basis-row", ("readout.basis",)),
+    ("evaluate.*.n-references", ("attribution",)),
+    ("evaluate.*.ig-*", ("attribution",)),
+    ("evaluate.*no-expected-ig", ("attribution",)),
     ("interpret.*.attribution-method", ("attribution",)),
+    ("interpret.*.n-references", ("attribution",)),
     ("interpret.*.ig-steps", ("attribution",)),
+    ("interpret.*.ig-steps-fine", ("attribution",)),
+    ("interpret.*.ig-engine", ("attribution",)),
     ("interpret.*.ism-*", ("attribution",)),
     ("interpret.*.dls-*", ("attribution",)),
     ("interpret.*off-simplex-gradient-correction", ("attribution",)),

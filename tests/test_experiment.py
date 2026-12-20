@@ -55,6 +55,7 @@ if str(_TOOLS_DIR) not in sys.path:
 from tools import export_metrics  # noqa: E402
 from tools import run_experiment as tool  # noqa: E402
 from tools._heldout_cli import fold_model, split_loader  # noqa: E402
+from tools._loci_cli import specific_loci  # noqa: E402
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples" / "configs"
 TASKS = ["a", "b", "c"]
@@ -1285,6 +1286,18 @@ def test_end_to_end_train_evaluate_interpret(
                     "basis": ["absolute", "one_vs_rest", "pairwise"],
                     "output": "${run.dir}/evaluate/test_contrast_metrics.json",
                 },
+                "panel": {
+                    "tool": "score_edit_panel",
+                    "run-dir": "${run.dir}",
+                    "seed": "${seed}",
+                    "device": "cpu",
+                    "n-loci": 2,
+                    "edit-region": 120,
+                    "edit-snvs": 4,
+                    "n-references": 2,
+                    "ig-steps": 4,
+                    "output": "${run.dir}/evaluate/edit_panel.json",
+                },
             },
             "interpret": {
                 "attributions": {
@@ -1292,6 +1305,7 @@ def test_end_to_end_train_evaluate_interpret(
                     "checkpoint-dir": "${run.dir}",
                     "fold": "${genome_config.fold_args.test_fold}",
                     "split": "test",
+                    "seed": "${seed}",
                     "n-examples": 4,
                     "batch-size": 4,
                     "num-workers": 0,
@@ -1307,6 +1321,7 @@ def test_end_to_end_train_evaluate_interpret(
                     "checkpoint-dir": "${run.dir}",
                     "fold": "${genome_config.fold_args.test_fold}",
                     "split": "test",
+                    "seed": "${seed}",
                     "n-examples": 4,
                     "batch-size": 4,
                     "num-workers": 0,
@@ -1316,6 +1331,21 @@ def test_end_to_end_train_evaluate_interpret(
                     "basis": "absolute",
                     "basis-row": "a",
                     "output-dir": "${run.dir}/interpret/a_by_name",
+                },
+                # The checks of the map that step writes, at the same readout.
+                "checks": {
+                    "tool": "check_attributions",
+                    "run-dir": "${run.dir}",
+                    "seed": "${seed}",
+                    "device": "cpu",
+                    "n-loci": 3,
+                    "n-references": 2,
+                    "ig-steps": 2,
+                    "ig-steps-fine": 6,
+                    "quantity": "log_counts",
+                    "basis": "absolute",
+                    "basis-row": "a",
+                    "output": "${run.dir}/interpret/attribution_checks.json",
                 },
             },
         },
@@ -1449,6 +1479,61 @@ def test_end_to_end_train_evaluate_interpret(
         [0],
     )
     assert "readout" not in positional
+
+    # The edit panel of the same model: loci specific to one task each, every readout mode
+    # and method, with intervals over the genomic blocks of the loci.
+    panel = json.loads((out / "evaluate" / "edit_panel.json").read_text())
+    assert panel["edits"] == {"width": 20, "region": 120, "repeats": 8, "snvs": 4}
+    assert panel["modes"] == ["absolute", "mean_ovr"]
+    fold = panel["folds"]["0"]
+    assert fold["loci_per_task"] == {task: 2 for task in TASKS}
+    assert {row["method"] for row in fold["rows"]} == {
+        "occlusion",
+        "input_gradient",
+        "random",
+        "expected_ig",
+        "path_gradient",
+    }
+    assert set(fold["summary"]) == {"absolute", "mean_ovr"}
+    for method, metrics in fold["summary"]["mean_ovr"].items():
+        assert metrics["readout_drop"]["n_blocks"] >= 1, method
+        assert metrics["readout_drop"]["low"] <= metrics["readout_drop"]["mean"]
+    # The loci are chosen from the observed tracks, so a model trained another way, or a
+    # model that is worse, is scored on the same ones.
+    here = specific_loci(
+        split_loader(trained_config, "test", seed=0), TASKS, 2, pseudocount=1.0
+    )
+    assert [locus.name for locus in here] == [row["locus"] for row in fold["rows"][::10]]
+    assert [locus.task for locus in here] == [row["task"] for row in fold["rows"][::10]]
+
+    # The checks of the attribution: the same readout, named the same way.
+    checks = json.loads((out / "interpret" / "attribution_checks.json").read_text())
+    assert checks["expected_ig"] == {"n_references": 2, "steps": 2, "steps_fine": 6}
+    checked = checks["folds"]["0"]
+    assert checked["readout"] == named["readout"]
+    assert checked["n_loci"] == len(checked["rows"]) == 3
+    assert set(checked["summary"]) == {
+        "step_map_r",
+        "reference_map_r",
+        "scaled_residual",
+        "relative_residual",
+        "scaled_residual_fine",
+        "scaled_residual_other",
+        "difference",
+        "difference_other",
+    }
+    assert -1 <= checked["summary"]["step_map_r"]["mean"] <= 1
+    assert checked["summary"]["scaled_residual"]["max"] < 1.0
+    assert set(checked["contribution_offset"]) == {"mean", "sd", "offset_sd"}
+    # These are the regions the attribution step wrote a map for, in its order: the checks
+    # read the split with the same seed, so they check the maps that step writes.
+    attributed = [
+        f"{row['chrom']}:{row['start']}-{row['end']}"
+        for row in csv.DictReader(
+            (by_name / "intervals.tsv").read_text().splitlines(), delimiter="\t"
+        )
+    ]
+    assert [row["locus"] for row in checked["rows"]] == attributed[:3]
 
     # Each stage leaves a record that repeats the run from that stage on.
     recorded = {

@@ -440,6 +440,7 @@ def interpret_locus(
     steps: int = 100,
     engine: IGEngine = "auto",
     metadata: Mapping[str, Any] | None = None,
+    bank: EditBank | None = None,
 ) -> list[dict[str, Any]]:
     """Edit-panel rows for one locus: every readout mode and method.
 
@@ -466,11 +467,16 @@ def interpret_locus(
         engine: Expected IG engine (see
             :func:`~cerberus.interpret.expected_integrated_gradients`).
         metadata: Copied into every row (e.g. ``locus``, ``block``, ``model``).
+        bank: The edits of the locus, from :func:`make_edit_bank` on ``x``. Default:
+            ``make_edit_bank(x, seed)``, the bank of the benchmark. Pass one to score
+            another window width or central region, e.g. for a model whose input is
+            shorter than 1,000 bp.
     """
     if expected_ig and not has_gradient(backend):
         raise ValueError(f"{type(backend).__name__} has no gradient(); pass expected_ig=False")
     x = np.asarray(x, dtype=np.float32)
-    bank = make_edit_bank(x, seed)
+    if bank is None:
+        bank = make_edit_bank(x, seed)
     responses = score_locus(backend, x, bank)
     control = random_window(seed, bank.n_windows)
     references = shuffled_references(x, n_references, seed=seed) if expected_ig else None

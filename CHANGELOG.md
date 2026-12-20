@@ -44,6 +44,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tools/_readout_cli.py` gains the two halves of a readout for such a tool
   (`add_quantity_arguments`, `add_basis_arguments`), and
   `tools/_heldout_cli.py` the loader of one fold's model (`fold_model`).
+- **`tools/score_edit_panel.py`: the edit panel as a step.** On held-out loci
+  that are specific to one task each, 20-bp windows are shuffled and single
+  bases are substituted, and each fold's model is scored on the edits
+  (`cerberus.interpret.interpret_locus`): whether the window that occlusion
+  finds lowers that task more than the others (selectivity), and whether the
+  input gradient and expected integrated gradients find the same window
+  (readability), with the mean of every metric and a 95% interval from
+  resampling 1-Mb genomic blocks. The loci are chosen from the *observed*
+  tracks (the peaks with the strongest one-vs-rest log-count contrast), so two
+  runs trained on the same data are scored on the same loci and
+  `paired_difference` compares them locus by locus; `--loci` reads a table of
+  loci instead. One JSON file, a step of the `evaluate` stage.
+- **`tools/check_attributions.py`: the checks of an attribution as a step.**
+  Expected integrated gradients of the readout an attribution step names
+  (`--quantity`, `--branch`, `--basis`, `--basis-row`) is computed on the
+  regions that step reads and checked: completeness, agreement with the same
+  references at more integration steps, agreement with an independent
+  reference set, and the sign offset of the maps pooled over the loci. The
+  tool reports; it applies no threshold. One JSON file, a step of the
+  `interpret` stage. `cerberus.interpret.check_locus` runs the three checks of
+  one locus for one setting, and `interpret_locus` now takes the edit bank to
+  score (`bank=`; the default is unchanged), so a model whose input is shorter
+  than 1,000 bp can be scored too. `tools/_loci_cli.py` is new: the loci a
+  tool reads from a trained run (`first_loci`, `specific_loci`, `listed_loci`),
+  shared by both tools.
 - **Held-out metrics: `CerberusModule.test_step` and
   `tools/export_metrics.py`.** `CerberusModule` scores a test fold as it
   scores the validation fold (the loss, its terms and the metric collection,
