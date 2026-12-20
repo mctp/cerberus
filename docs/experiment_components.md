@@ -52,7 +52,7 @@ flowchart TB
         direction LR
         P1["<b>Signal tracks</b><br/>✓ scATAC pseudobulk:<br/>Tn5 insertions or fragment coverage<br/>✓ bulk ATAC: Tn5 insertions from BAMs<br/>◐ bulk read coverage: a shell step"]:::partial
         P2["<b>Peak set</b><br/>◐ MACS3 per group<br/>and merged consensus"]:::partial
-        P3["<b>Track normalization</b><br/>✓ constitutive anchors,<br/>fitted on the training folds<br/>✓ data_config.yaml: tracks and<br/>target_scale, for training<br/>◐ one fit per split (run.multi)"]:::partial
+        P3["<b>Track normalization</b><br/>✓ constitutive anchors,<br/>fitted on the training folds<br/>✓ data_config.yaml: tracks and<br/>target_scale, handed to training<br/>◐ one fit per split (run.multi)"]:::partial
         P1 --> P2 --> P3
     end
 
@@ -98,7 +98,7 @@ flowchart TB
     RECORD["<b>RECORD AND COMPARE</b><br/>✓ &lt;stage&gt;.yaml: what was asked<br/>✓ hparams.yaml: what was built<br/>✓ components.describe · diff · label<br/>✓ comparison table: paired differences with block intervals<br/>◐ the noise floor of a seed is not in it"]:::partial
 
     CFG ==> PRE
-    PRE ==>|"data_config.yaml:<br/>tracks, target_scale<br/>(a file of the next invocation)"| TRAIN
+    PRE ==>|"data_config.yaml:<br/>tracks, target_scale<br/>(run.handoff, or a file<br/>of the next invocation)"| TRAIN
     CFG ==> TRAIN ==> RUN
     RUN ==> EVAL ==> RECORD
     RUN ==> INT ==> RECORD
@@ -115,8 +115,9 @@ flowchart TB
 
 A box is green only when every option listed for it is implemented. A box is a summary; the
 [tables](#swappable-parts) are complete. The configuration feeds every stage, and the arrows are
-the files one stage leaves for the next. Preprocessing leaves `data_config.yaml`, which the next
-invocation takes as one of its configuration files.
+the files one stage leaves for the next. Preprocessing leaves `data_config.yaml`, which the
+same invocation lays over the configuration (`run.handoff`) or the next one takes as one of its
+configuration files.
 
 ## The configuration
 
@@ -129,7 +130,7 @@ invocation takes as one of its configuration files.
 | `train_config` | recipe | train | `TrainConfig` |
 | `seed` | the seed of the training run, default 42. A step takes it by reference: `seed: ${seed}` | train | integer |
 | `preprocess`, `evaluate`, `interpret` | the steps of the stage, by name, run in the order written | the stage | a step is `tool`, `args` and one key per flag |
-| `run` | `dir`: run directory<br>`stages`: stages to run (default: every configured stage)<br>`multi`: train every fold in turn<br>`train`: `num_workers`, `in_memory`, `val_batch_size`, `precision` (`full`, `mps`, `bf16`), `accelerator`, `devices` and any Lightning `Trainer` argument. It cannot set what the experiment fixes elsewhere: the five blocks, any key of `train_config` (`max_epochs`, `gradient_clip_val`), the seed, the run directory and the folds | the entry | `cerberus.experiment.RunConfig` |
+| `run` | `dir`: run directory<br>`stages`: stages to run (default: every configured stage)<br>`multi`: train every fold in turn<br>`train`: `num_workers`, `in_memory`, `val_batch_size`, `precision` (`full`, `mps`, `bf16`), `accelerator`, `devices` and any Lightning `Trainer` argument. It cannot set what the experiment fixes elsewhere: the five blocks, any key of `train_config` (`max_epochs`, `gradient_clip_val`), the seed, the run directory and the folds<br>`handoff`: per stage, the configuration files that stage writes, laid over when it has finished | the entry | `cerberus.experiment.RunConfig` |
 
 The first six rows define what is trained. In `run`, `dir` and `stages` do not define the
 experiment. `multi` does, because it decides which folds are held out, and so can the settings in
@@ -214,7 +215,8 @@ python tools/run_experiment.py ... --dry-run
   that is not one of the choices, a missing flag and a refused combination of flags;
   references; the selected stages; and, when `train` is selected, the five blocks against
   their schemas, the fold indices (for one fold, the test and the validation fold must
-  differ), the precision preset, and that the fold is not already trained. `--dry-run` prints
+  differ), the precision preset, and that the fold is not already trained — these last ones
+  as soon as the hand-off file has been laid over when a stage hands one to training. `--dry-run` prints
   the checked configuration on standard output, with references as written, and then, as
   comments, the stages and the command of every step with its references resolved. That
   output is a configuration file: passed back, also with another `run.dir`, it is the same
@@ -232,24 +234,50 @@ python tools/run_experiment.py ... --dry-run
   stages from it, set `run.stages`. It records the last invocation of that stage. An
   `hparams.yaml` can be passed back too, but it holds the five blocks only: give the seed
   (`--set seed=...`, else 42) and the `run` block with it.
-- **Preprocessing is an invocation of its own, and hands its result over as a file.** Training
-  reads `data_config` as it is when the invocation starts, so the tracks are made first:
+- **A stage hands what it writes to the stages after it.** A step's output can be a
+  configuration file: the normalization writes `data_config.yaml`, the normalized tracks and
+  their fitted `target_scale`, into its output directory. `run.handoff` names such a file by
+  the stage that writes it, and the entry lays it over the configuration when that stage has
+  finished, as if it had been passed after the files of the command line. So one invocation
+  goes from fragments to a trained model:
+
+    ```yaml
+    run:
+      handoff:
+        preprocess: [/path/to/pseudobulk_normalized/data_config.yaml]
+    ```
 
     ```bash
     python tools/run_experiment.py protocol.yaml examples/configs/preprocess_scatac.yaml \
-        --set run.stages=preprocess
-    python tools/run_experiment.py protocol.yaml /path/to/pseudobulk_normalized/data_config.yaml \
         recipe.yaml model.yaml --set run.dir=runs/x
     ```
 
-    The normalization step writes `data_config.yaml` into its output directory: the normalized
-    tracks and their `target_scale`, as the `data_config` keys of a configuration. Passed after
-    the protocol file, it sets both, and nothing is copied by hand. Files merge key by key, so
-    leave `data_config.targets` out of the protocol file (or give it the names of the groups):
-    a target named there and not in `data_config.yaml` would stay. A `preprocess` block that is
-    passed runs on every invocation unless `run.stages` leaves it out, and the entry warns when
-    it runs together with `train`. Keep the block in a file of its own, and pass that file only
-    to make the tracks.
+    - **What it may change.** Every file it names must exist when its stage has finished,
+      and be no older than that stage, so a file an earlier invocation left behind is not
+      read as this one's. `run` and `seed` stay as they were, and so do the stages, so the
+      rest of the run happens where it was asked to. The `--set` overrides are applied again
+      on top, so the command line still has the last word.
+    - **Targets.** Files merge key by key, so the tasks of the two must agree: a target only
+      the configuration names would be trained on a track the stage never wrote, and a target
+      only the hand-off names would be one more task than the configuration asks for. The
+      entry refuses either. Leave `data_config.targets` out of the protocol file, or give it
+      the names of the groups the preprocess stage writes.
+    - **When training is checked.** A hand-off can change the five blocks, so when one reaches
+      training the blocks, the fold indices and the already-trained check wait until that file
+      has been laid over. What the hand-off cannot change is checked before the first stage as
+      always: the `run` block and its precision preset, the steps and their flags, the
+      references and the stages.
+    - **The stage that does not run.** A hand-off file of a stage this invocation leaves out
+      was written earlier, so it is laid over before the first stage, under the same rules
+      except the one about its age. The same configuration then trains again, with
+      `--set run.stages=train`, on the tracks the preprocess stage made.
+    - **The record.** A hand-off that has been laid over is dropped from the `run.handoff` of
+      every `<stage>.yaml` written after it, and its values are in the record instead. So a
+      recorded run repeats from its own file and never reads the hand-off file again.
+    - **Two invocations instead.** Without `run.handoff`, training reads `data_config` as it is
+      when the invocation starts: make the tracks first (`--set run.stages=preprocess`), then
+      pass `/path/to/pseudobulk_normalized/data_config.yaml` after the protocol file. The entry
+      warns when `preprocess` and `train` run in one invocation with no hand-off between them.
 - **A protocol of two training runs is two configurations**: a bias model and then the model
   that uses it, or a Base stage and then a Fine stage. The second names the first run's
   `fold_k/model.pt` in `model_config.pretrained`.
@@ -326,7 +354,7 @@ four rows are steps of the `preprocess` stage; the rest are keys of the training
 | Signal tracks from scATAC fragments | ✓ Tn5 insertion sites<br>✓ fragment coverage<br>◐ `paired-insertion`: offered, fails in the SnapATAC2 backend<br>✓ Tn5 shift: default, none, custom<br>✓ blacklist<br>✓ raw, CPM, RPKM, BPM | step `scatac_pseudobulk`: `counting-strategy`, `shift-left`, `shift-right`, `no-shift`, `blacklist`, `normalization`, `groupby`, `groups` |
 | Peak set | ◐ MACS3 per-group peaks and merged consensus (needs `macs3`; no test) | step `scatac_pseudobulk`: `call-peaks`, `peak-qvalue`, `no-merge` |
 | Track normalization | ✓ constitutive-anchor weights fitted on the training folds or on all peaks<br>✓ anchor set per group or shared<br>✓ reference max, median, mean<br>✓ the normalized tracks and the fitted `target_scale` are written as `data_config.yaml`, a configuration file for the next invocation<br>◐ tracks that were CPM already (`input-scale: cpm`): `target_scale` is not known, and the file names the tracks only<br>◐ fitted for one split: with `run.multi`, the training folds of the other folds differ from the ones the fit used | step `scatac_normalize_pseudobulk`: `fit-peaks`, `anchor-set`, `reference-strategy`, and the fold flags as references to `genome_config` |
-| Signal tracks from bulk ATAC | ✓ Tn5 insertion sites from BAMs, in the layout of `scatac_pseudobulk` (one BigWig of raw counts per group, its peaks, the consensus set, `group_summary.tsv` with the library sizes and `insertion_qc.json`), so the normalization step reads it as it reads a pseudobulk directory<br>✓ several BAMs per group are pooled; blacklist; `mapq`; the shift of each strand<br>✓ peaks with MACS3 on the insertion sites, or the peaks that came with the data<br>◐ read coverage from BAM (`bamCoverage`, no Tn5 shift): a shell step, which the entry cannot check before it runs<br>◐ one process per run: a panel of large BAMs is read one BAM at a time | step `bulk_insertions`: `bam` (`NAME=FILE`, once per BAM), `chrom-sizes` or `species`, `chroms`, `blacklist`, `mapq`, `shift-forward`, `shift-reverse`, `call-peaks`, `peaks`, `peak-qvalue`, `macs-genome-size`, `no-merge`, `overwrite`.<br>Or: step `preprocess_bam_bed_for_cerberus`; its repeated flags go in `args: [--bam, r1.bam, --bed, peaks.bed]` |
+| Signal tracks from bulk ATAC | ✓ Tn5 insertion sites from BAMs, in the layout of `scatac_pseudobulk` (one BigWig of raw counts per group, its peaks, the consensus set, `group_summary.tsv` with the library sizes and `insertion_qc.json`), so the normalization step reads it as it reads a pseudobulk directory<br>✓ several BAMs per group are pooled; blacklist; `mapq`; the shift of each strand<br>✓ the chromosomes to read are named (`chrom-sizes`, `species`, `chroms`), and only the positions that have an insertion are held, so a genome of contigs is neither read by surprise nor dense in memory<br>✓ a rerun keeps the groups that finished and redoes a group whose track is there without its peaks or its summary row<br>✓ peaks with MACS3 on the insertion sites, or the peaks that came with the data<br>◐ read coverage from BAM (`bamCoverage`, no Tn5 shift): a shell step, which the entry cannot check before it runs<br>◐ one process per run: a panel of large BAMs is read one BAM at a time | step `bulk_insertions`: `bam` (`NAME=FILE`, once per BAM), `chrom-sizes` or `species`, `chroms`, `blacklist`, `mapq`, `shift-forward`, `shift-reverse`, `call-peaks`, `peaks`, `peak-qvalue`, `macs-genome-size`, `no-merge`, `overwrite`.<br>Or: step `preprocess_bam_bed_for_cerberus`; its repeated flags go in `args: [--bam, r1.bam, --bed, peaks.bed]` |
 | Genome | ✓ human and mouse through the `species` short form<br>✓ any genome in the full form | `genome_config.species` with `fasta_path`, or `allowed_chroms` + `chrom_sizes` |
 | Excluded regions | ✓ any number of BED lists | `genome_config.exclude_intervals` |
 | Fold partition | ✓ `chrom_partition`: whole chromosomes in `k` folds<br>✓ `bed_partition`: regions labelled in a BED, including the packaged 8-fold Borzoi split (its path: `cerberus.fold_bed_path("human")`) | `genome_config.fold_type`, `genome_config.fold_args.k`, `genome_config.fold_args.path` |
@@ -353,7 +381,7 @@ four rows are steps of the `preprocess` stage; the rest are keys of the training
 | Recipe, optimizer and schedule | ✓ any `timm` optimizer name<br>✓ `muon_adamw`<br>✓ constant rate (`default`), `warmup_cosine`, any `timm` scheduler<br>✓ EMA of the weights<br>✓ gradient clipping<br>✓ early stopping | `train_config.optimizer`, `learning_rate`, `weight_decay`, `adam_eps`, `optimizer_args`, `scheduler_type`, `scheduler_args`, `ema_decay`, `gradient_clip_val`, `patience`, `max_epochs`, `batch_size`; precision and gradient accumulation in `run.train` |
 | Recipe, checkpoint selection | ✓ any logged loss term or metric<br>○ a composite rule as a named metric<br>○ metrics per stratum of regions | `train_config.checkpoint_monitor`, `train_config.checkpoint_mode` |
 | Recipe, augmentation | ✓ jitter<br>✓ reverse complement, random or paired | `data_config.max_jitter`, `data_config.reverse_complement`, `data_config.reverse_complement_mode` |
-| Recipe, stages | ✓ a stage is a run that starts from the previous run's `model.pt`, with its own regions and schedule<br>✓ resuming an interrupted run: the same command with `run.train.resume: true` continues from the last checkpoint of each fold (the epoch, the optimizer and the schedulers), and trains from scratch where there is none<br>◐ a fold that finished is refused by the entry (its `model.pt` is there), so a run of several folds continues with the fold that was interrupted | a second run with `model_config.pretrained` set to the first run's `fold_k/model.pt`; `run.train.resume` (`cerberus.resume_checkpoint`) |
+| Recipe, stages | ✓ a stage is a run that starts from the previous run's `model.pt`, with its own regions and schedule<br>✓ resuming an interrupted run: the same command with `run.train.resume: true` continues from the last checkpoint of each fold (the epoch, the optimizer and the schedulers), and trains from scratch where there is none<br>✓ a run of several folds continues with the fold that was interrupted: `resume` also lifts the entry's refusal of a fold that has a `model.pt`, and such a fold is read from its last checkpoint and has nothing left to train | a second run with `model_config.pretrained` set to the first run's `fold_k/model.pt`; `run.train.resume` (`cerberus.resume_checkpoint`) |
 | Seed | ✓ one seed for Python, NumPy, torch and the samplers<br>◐ with `run.multi` it is set once, before the first fold, so a fold trained in turn does not repeat the same fold trained alone | top-level `seed` |
 
 ### Evaluation and interpretation
@@ -383,8 +411,9 @@ In the order in which each one limits a run from one configuration.
 
 | Gap | Effect today | Smallest change that closes it |
 |---|---|---|
-| Preprocess and train in one invocation | training reads `data_config` as it is when the invocation starts, so a new dataset is two invocations: `preprocess`, then `train` with the `data_config.yaml` that the normalization wrote. Nothing is copied by hand, but the second command names that file | a decision first, because it changes when the configuration is read: the entry would read its files again after the `preprocess` stage |
-| A file cannot replace a mapping | files merge key by key, so a target that the protocol file names and `data_config.yaml` does not is trained as one more task, on a track that was not normalized | the protocol file leaves `data_config.targets` to `data_config.yaml`; a check needs the same decision as the row above |
+| A file cannot replace a mapping | files merge key by key, so a target that one file names and a later one does not stays. Between stages the entry refuses it (`run.handoff` compares the two sets of targets), but a file passed on the command line can still add a task on a track the preprocess stage did not write | a file states which mappings it replaces whole, or the entry compares `data_config.targets` with the tracks a run reads |
+| A hand-off under a launcher that starts every rank at once | with `torchrun` or `srun`, only the first rank runs the steps of a stage, so the other ranks reach the hand-off before the file is written and stop there, naming the launcher. Lightning's own subprocess launch is unaffected: it starts the other ranks after the first one has preprocessed | the ranks that do not run the steps wait for the stage of the first rank |
+| The path of a hand-off file is written twice | `run.handoff` names the file, and the step names the directory it writes; a reference cannot reach into the `args` list of a step, so the two are kept in step by hand | a step states its outputs, or a reference form for a list element |
 | A lineage, PCA or custom basis is built in Python | `score_edit_panel` and `export_contrast_metrics` read a saved basis by its file, but no tool writes one, so a run that compares lineages starts outside the configuration | a tool that writes a basis from the task names and a table of rows (`ContrastBasis.from_rows`, `save`) |
 | Count-only models in the later stages | `AlphaGenomeFinetune` and `DeepPBMC` train from configuration; `export_bigwig` fails for them, and the other evaluate and interpret tools were not run on them | run them; a tool that reads profile logits takes its readout from `Quantity` instead |
 | A run that ends with NaN weights is not detected | training exits normally (a zero `count_pseudocount` with an empty window does it), and the entry goes on to evaluate and interpret that model | `train_single` raises when the monitored value of the selected checkpoint is not finite |
@@ -410,8 +439,18 @@ the tool contract (`tests/test_tool_contract.py`). On a small synthetic genome t
   to those of the test pass) and attribution scores (named by target mode and by quantity and
   basis, with equal scores), runs the interpret stage alone on the finished run, trains a
   second fold next to the first, and repeats a run exactly from its seed;
+- scores the contrast metrics (one row against a value computed from the model and the
+  regions), the edit panel (on the loci the observed tracks choose), expected integrated
+  gradients (each map sums to the readout difference it allocates), the attribution checks
+  (on the regions the attribution step read) and the run against itself, where every
+  difference is zero and the components are identical;
+- continues an interrupted run from its last checkpoint and trains only the epochs that are
+  left (`run.train.resume`);
 - normalizes the tracks in a `preprocess` invocation and trains on them in the next one, from
-  the `data_config.yaml` the step wrote;
+  the `data_config.yaml` the step wrote; runs all four stages in one invocation through
+  `run.handoff`, and refuses a hand-off file that was not written, one older than its stage,
+  one whose targets are not the configuration's, one that would move the run and one that
+  would add a stage; and refuses a fold that is already trained unless the run is continued;
 - trains a FiLM-conditioned Pomeranian behind a bias branch and runs the metrics and the
   attribution step on it.
 
@@ -441,13 +480,6 @@ and to their own tests.
    to a new feature.
 7. **Match the output contract.** A new model returns one of the output types above; a new loss,
    metric or quantity states which types it accepts and fails clearly on the others.
-- scores the contrast metrics (one row against a value computed from the model and the
-  regions), the edit panel (on the loci the observed tracks choose), expected integrated
-  gradients (each map sums to the readout difference it allocates), the attribution checks
-  (on the regions the attribution step read) and the run against itself, where every
-  difference is zero and the components are identical;
-- continues an interrupted run from its last checkpoint and trains only the epochs that are
-  left (`run.train.resume`);
 8. **Keep the plan true in the same change.** Update the status marks on this page, the swap
    matrix in `tests/test_experiment.py` and the example files when an option is added, finished
    or removed.

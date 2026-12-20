@@ -54,7 +54,9 @@ As a step of the preprocess stage (``docs/experiment_components.md``)::
 from __future__ import annotations
 
 import argparse
+import json
 import logging
+from array import array
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -69,12 +71,21 @@ from _tracks_cli import (
     call_peaks_macs3,
     load_chrom_sizes,
     merge_peaks,
+    read_peaks,
 )
 
 import cerberus
 from cerberus.genome import standard_chrom_sizes
 
 logger = logging.getLogger(__name__)
+
+#: The insertions of a group: per chromosome, the positions that have one and how many.
+#: A dense array of the genome would be 25 GB for hg38; the positions are far fewer.
+Insertions = dict[str, tuple[np.ndarray, np.ndarray]]
+
+#: Where a track is written before it is moved into place. A directory, so the next step,
+#: which globs ``*.bw`` for the groups of a directory, never sees a half-written track.
+PARTIAL = ".partial"
 
 #: Flags of a read that is not counted: unmapped, mate unmapped, secondary, QC fail,
 #: duplicate, supplementary.
@@ -107,26 +118,29 @@ def build_parser() -> argparse.ArgumentParser:
         help="A BAM and the group it belongs to. Give several, or the flag once per BAM; "
         "the BAMs of one name are pooled into one track. The BAM needs its index (.bai).",
     )
-    genome = parser.add_mutually_exclusive_group(required=True)
-    genome.add_argument(
+    parser.add_argument(
         "--chrom-sizes",
         type=Path,
+        default=None,
         help="Chromosome sizes of the genome the BAMs were aligned to (.fai or "
-        ".chrom.sizes).",
+        ".chrom.sizes). Default: the header of the first BAM.",
     )
-    genome.add_argument(
+    parser.add_argument(
         "--species",
         choices=("human", "mouse"),
-        help="Take the chromosomes and their sizes from the header of the first BAM, "
-        "keeping the standard chromosomes of this species.",
+        default=None,
+        help="Keep the standard chromosomes of this species (1-22, X, Y for human) and "
+        "leave out the alternative, unplaced and mitochondrial contigs. Give it, or "
+        "--chroms, or a sizes file of the chromosomes to read: every chromosome named is "
+        "read, and a genome of contigs is a lot of them.",
     )
     parser.add_argument(
         "--chroms",
         type=str,
         nargs="+",
         default=None,
-        help="Read these chromosomes only. Default: the standard chromosomes of the "
-        "sizes file or the species, in its order.",
+        help="Read these chromosomes only, in this order. Default: every chromosome of "
+        "the sizes file or the BAM header, filtered by --species when it is given.",
     )
     parser.add_argument(
         "--blacklist",
@@ -198,11 +212,22 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _check_groups(args: argparse.Namespace, written: frozenset[str]) -> None:
+    if args.chrom_sizes is None and args.species is None and args.chroms is None:
+        raise ValueError(
+            "the chromosomes to read are not named: give --chrom-sizes, --species or "
+            "--chroms. Without one, every contig of the BAM header would be read"
+        )
     bams = assignments(args.bam, "--bam")
     peaks = assignments(args.peaks, "--peaks")
     unknown = sorted(set(peaks) - set(bams))
     if unknown:
         raise ValueError(f"--peaks names {unknown}, which no --bam names")
+    several = sorted(name for name, files in peaks.items() if len(files) > 1)
+    if several:
+        raise ValueError(
+            f"--peaks takes one file per group, and names several for {several}. Merge "
+            "them first, or call the peaks of the group with --call-peaks"
+        )
     if args.call_peaks and peaks:
         raise ValueError(
             "--call-peaks calls the peaks of every group, and --peaks gives them. Give one"
@@ -262,16 +287,16 @@ def insertions(
     chrom_sizes: dict[str, int],
     args: argparse.Namespace,
     blacklist: dict[str, tuple[np.ndarray, np.ndarray]],
-) -> tuple[dict[str, np.ndarray], dict[str, Any]]:
-    """The insertion counts of one BAM, per chromosome, and what was left out.
+) -> tuple[Insertions, dict[str, Any]]:
+    """The insertions of one BAM, per chromosome, and what was left out.
 
     Returns:
-        ``{chrom: counts}`` with one entry per base of the chromosome, and the QC of the
-        file: reads kept, insertions dropped off the chromosome or in the blacklist, and the
-        fraction of fragments shorter than 100 bp (nucleosome-free, the mark of a good ATAC
-        library).
+        Per chromosome, the positions that have an insertion and how many each has, and the
+        QC of the file: reads kept, insertions dropped off the chromosome or in the
+        blacklist, and the fraction of fragments shorter than 100 bp (nucleosome-free, the
+        mark of a good ATAC library).
     """
-    counts: dict[str, np.ndarray] = {}
+    counts: Insertions = {}
     lengths = np.zeros(MAX_FRAGMENT_LENGTH + 1, dtype=np.int64)
     kept = off_chromosome = dropped = 0
     with pysam.AlignmentFile(str(bam), "rb") as alignments:
@@ -280,7 +305,9 @@ def insertions(
         if missing:
             raise ValueError(f"{bam} has no {missing}: is it the same genome?")
         for chrom, size in chrom_sizes.items():
-            positions = []
+            # An array of machine integers, not a list of Python ones: a deep library has
+            # tens of millions of insertions on a large chromosome.
+            positions = array("q")
             for read in alignments.fetch(chrom):
                 if (
                     not read.is_proper_pair
@@ -295,7 +322,7 @@ def insertions(
                     length = read.template_length
                     if 0 < length:
                         lengths[min(length, MAX_FRAGMENT_LENGTH)] += 1
-            found = np.asarray(positions, dtype=np.int64)
+            found = np.frombuffer(positions, dtype=np.int64).copy()
             kept += len(found)
             inside = (found >= 0) & (found < size)
             off_chromosome += int((~inside).sum())
@@ -303,16 +330,14 @@ def insertions(
             bad = blacklisted(found, blacklist.get(chrom))
             dropped += int(bad.sum())
             found = found[~bad]
-            track = np.zeros(size, dtype=np.float64)
-            np.add.at(track, found, 1.0)
-            counts[chrom] = track
+            counts[chrom] = np.unique(found, return_counts=True)
     fragments = int(lengths.sum())
     qc = {
         "bam": str(bam),
         "kept_reads": kept,
         "dropped_off_chromosome": off_chromosome,
         "dropped_blacklist": dropped,
-        "insertions": int(sum(track.sum() for track in counts.values())),
+        "insertions": int(sum(int(counted.sum()) for _, counted in counts.values())),
         "fragments": fragments,
         "frac_fragments_lt100bp": (
             float(lengths[:NUCLEOSOME_FREE].sum()) / fragments if fragments else None
@@ -322,38 +347,58 @@ def insertions(
     return counts, qc
 
 
-def bigwig_records(counts: dict[str, np.ndarray]):
+def pool(groups: Sequence[Insertions]) -> Insertions:
+    """The insertions of several BAMs of one group, summed position by position."""
+    pooled: Insertions = {}
+    for chrom in groups[0]:
+        positions = np.concatenate([found[chrom][0] for found in groups])
+        counted = np.concatenate([found[chrom][1] for found in groups])
+        unique, inverse = np.unique(positions, return_inverse=True)
+        summed = np.zeros(len(unique), dtype=np.int64)
+        np.add.at(summed, inverse, counted)
+        pooled[chrom] = (unique, summed)
+    return pooled
+
+
+def total(counts: Insertions) -> int:
+    """How many insertions a group has."""
+    return int(sum(int(counted.sum()) for _, counted in counts.values()))
+
+
+def bigwig_records(counts: Insertions):
     """The insertions as ``(chrom, start, end, value)``, one record per base that has one.
 
     A base without an insertion is left out, so the track holds the positions Tn5 cut and
     nothing else; a reader of the BigWig sees zero everywhere else.
     """
-    for chrom, track in counts.items():
-        positions = np.flatnonzero(track)
-        for position in positions:
-            yield chrom, int(position), int(position) + 1, float(track[position])
+    for chrom, (positions, counted) in counts.items():
+        for position, count in zip(positions.tolist(), counted.tolist(), strict=True):
+            yield chrom, position, position + 1, float(count)
 
 
-def write_bigwig(path: Path, counts: dict[str, np.ndarray]) -> None:
-    """One value per base that has an insertion, written whole or not at all."""
-    partial = path.with_suffix(".partial.bw")
+def write_bigwig(path: Path, counts: Insertions, chrom_sizes: dict[str, int]) -> None:
+    """One value per base that has an insertion, written whole or not at all.
+
+    The track is written in ``.partial/`` next to it and moved into place, so a run that is
+    killed leaves no half-written file where the next step globs ``*.bw`` for its groups.
+    """
+    partial = path.parent / PARTIAL / path.name
+    partial.parent.mkdir(parents=True, exist_ok=True)
     writer = pybigtools.open(str(partial), "w")  # type: ignore[attr-defined]
     try:
-        writer.write(
-            {chrom: len(track) for chrom, track in counts.items()},
-            bigwig_records(counts),
-        )
+        writer.write(dict(chrom_sizes), bigwig_records(counts))
     finally:
         writer.close()
     partial.replace(path)
 
 
-def write_insertion_bed(path: Path, counts: dict[str, np.ndarray]) -> None:
+def write_insertion_bed(path: Path, counts: Insertions) -> None:
     """The insertion sites as a BED, one line per insertion, for MACS3."""
     with path.open("w") as handle:
-        for chrom, track in counts.items():
-            positions = np.flatnonzero(track)
-            for position, count in zip(positions, track[positions], strict=True):
+        for chrom, (positions, counted) in counts.items():
+            for position, count in zip(
+                positions.tolist(), counted.tolist(), strict=True
+            ):
                 line = f"{chrom}\t{position}\t{position + 1}\t.\t1\t+\n"
                 handle.write(line * int(count))
 
@@ -380,12 +425,19 @@ def check_bams(bams: dict[str, list[Path]]) -> None:
 
 
 def genome_chroms(args: argparse.Namespace, bam: Path) -> dict[str, int]:
-    """The chromosomes that are read, and their lengths."""
+    """The chromosomes that are read, and their lengths.
+
+    The lengths come from ``--chrom-sizes`` or from the header of the first BAM.
+    ``--species`` then keeps the standard chromosomes of that species and ``--chroms`` the
+    ones it names, so a sizes file of a genome with alternative and unplaced contigs does
+    not read them all.
+    """
     if args.chrom_sizes is not None:
         sizes = load_chrom_sizes(args.chrom_sizes)
     else:
         with pysam.AlignmentFile(str(bam), "rb") as alignments:
             sizes = dict(zip(alignments.references, alignments.lengths, strict=True))
+    if args.species is not None:
         sizes = standard_chrom_sizes(sizes, args.species)
     if args.chroms is not None:
         missing = sorted(set(args.chroms) - set(sizes))
@@ -413,33 +465,53 @@ def main(argv: Sequence[str] | None = None) -> None:
         chrom_sizes.values()
     )
 
-    qc: dict[str, Any] = {}
-    rows: list[dict[str, Any]] = []
+    summary_path = out_dir / "group_summary.tsv"
+    qc_path = out_dir / "insertion_qc.json"
+    # A rerun adds to what the earlier runs wrote instead of replacing it: the groups it
+    # skips keep their row and their QC.
+    rows = {} if args.overwrite else read_summary(summary_path)
+    qc: dict[str, Any] = (
+        {}
+        if args.overwrite
+        else json.loads(qc_path.read_text()).get("groups", {})
+        if qc_path.is_file()
+        else {}
+    )
     peak_files: list[Path] = []
     for group, files in bams.items():
         track_path = out_dir / f"{group}.bw"
         peak_path = out_dir / f"{group}.narrowPeak.bed.gz"
-        if track_path.exists() and not args.overwrite:
+        wants_peaks = args.call_peaks or group in supplied
+        done = (
+            track_path.is_file()
+            and group in rows
+            and (peak_path.is_file() or not wants_peaks)
+        )
+        if done and not args.overwrite:
             logger.info("%s is already there; --overwrite writes it again", track_path)
-            if peak_path.exists():
+            if peak_path.is_file():
                 peak_files.append(peak_path)
             continue
-        counts: dict[str, np.ndarray] | None = None
+        if track_path.is_file() and not args.overwrite:
+            logger.warning(
+                "%s is there but %s did not finish (no %s); writing it again",
+                track_path,
+                group,
+                "peaks" if wants_peaks and not peak_path.is_file() else "summary row",
+            )
         per_bam = []
+        found = []
         for bam in files:
-            found, one = insertions(bam, chrom_sizes, args, blacklist)
+            counted, one = insertions(bam, chrom_sizes, args, blacklist)
+            found.append(counted)
             per_bam.append(one)
-            if counts is None:
-                counts = found
-            else:
-                for chrom, track in found.items():
-                    counts[chrom] += track
-        assert counts is not None  # a group has at least one BAM
-        total = int(sum(track.sum() for track in counts.values()))
-        if total == 0:
+        counts = found[0] if len(found) == 1 else pool(found)
+        del found
+        insertion_count = total(counts)
+        if insertion_count == 0:
             raise ValueError(f"{group}: no read of {files} passed the filters")
-        write_bigwig(track_path, counts)
-        logger.info("%s: %d insertions", track_path, total)
+        write_bigwig(track_path, counts, chrom_sizes)
+        logger.info("%s: %d insertions", track_path, insertion_count)
 
         if args.call_peaks:
             bed = out_dir / f"{group}.insertions.bed"
@@ -457,32 +529,27 @@ def main(argv: Sequence[str] | None = None) -> None:
             finally:
                 bed.unlink(missing_ok=True)
         elif group in supplied:
-            given = supplied[group][0]
             copied = out_dir / f"{group}.narrowPeak.bed"
-            copied.write_text(given.read_text())
+            copied.write_text(read_peaks(supplied[group][0]))
             peak_files.append(bgzip_and_tabix(copied))
 
         qc[group] = per_bam
-        rows.append(
-            {
-                "group": group,
-                # The column scatac_normalize_pseudobulk reads as the library size.
-                "atac_fragments": total,
-                "n_bams": len(files),
-                "dropped_blacklist": sum(one["dropped_blacklist"] for one in per_bam),
-                "dropped_off_chromosome": sum(
-                    one["dropped_off_chromosome"] for one in per_bam
-                ),
-                "frac_fragments_lt100bp": _pooled_nucleosome_free(per_bam),
-            }
-        )
-
-    if peak_files and not args.no_merge:
-        merge_peaks(peak_files, out_dir, out_name=BULK_MERGE_PREFIX)
-    if rows:
-        write_summary(out_dir / "group_summary.tsv", rows)
+        rows[group] = {
+            "group": group,
+            # The column scatac_normalize_pseudobulk reads as the library size.
+            "atac_fragments": insertion_count,
+            "n_bams": len(files),
+            "dropped_blacklist": sum(one["dropped_blacklist"] for one in per_bam),
+            "dropped_off_chromosome": sum(
+                one["dropped_off_chromosome"] for one in per_bam
+            ),
+            "frac_fragments_lt100bp": _pooled_nucleosome_free(per_bam),
+        }
+        # Written after every group, so an interrupted run leaves the groups it finished
+        # with their row and their QC, and a rerun skips them.
+        write_summary(summary_path, list(rows.values()))
         write_record(
-            out_dir / "insertion_qc.json",
+            qc_path,
             {
                 "output_dir": str(out_dir),
                 "mapq": args.mapq,
@@ -492,6 +559,12 @@ def main(argv: Sequence[str] | None = None) -> None:
                 "groups": qc,
             },
         )
+
+    if peak_files and not args.no_merge:
+        merge_peaks(peak_files, out_dir, out_name=BULK_MERGE_PREFIX)
+    partial = out_dir / PARTIAL
+    if partial.is_dir() and not any(partial.iterdir()):
+        partial.rmdir()
 
 
 def _pooled_nucleosome_free(per_bam: Sequence[dict[str, Any]]) -> float | None:
@@ -505,6 +578,18 @@ def _pooled_nucleosome_free(per_bam: Sequence[dict[str, Any]]) -> float | None:
         if one["frac_fragments_lt100bp"] is not None
     )
     return short / fragments
+
+
+def read_summary(path: Path) -> dict[str, dict[str, Any]]:
+    """The rows of a ``group_summary.tsv`` an earlier run wrote, by group."""
+    if not path.is_file():
+        return {}
+    lines = path.read_text().splitlines()
+    if not lines:
+        return {}
+    columns = lines[0].split("\t")
+    rows = [dict(zip(columns, line.split("\t"), strict=False)) for line in lines[1:]]
+    return {row["group"]: row for row in rows if row.get("group")}
 
 
 def write_summary(path: Path, rows: Sequence[dict[str, Any]]) -> None:

@@ -113,8 +113,16 @@ preprocess:
   fail, duplicate or supplementary (3852), and mapping quality at least `--mapq` (30). An
   insertion in a `--blacklist` region or off the end of its chromosome is dropped and
   counted in the QC.
-- **Groups.** `--bam NAME=FILE` once per BAM; the BAMs of one name are summed, so replicates
-  and sequencing runs pool into one track. The names become the tasks of the model.
+- **Groups.** `--bam NAME=FILE` once per BAM, or several after one flag; the BAMs of one
+  name are summed, so replicates and sequencing runs pool into one track. The names become
+  the tasks of the model.
+- **Which chromosomes.** `--chrom-sizes`, or the header of the first BAM, named down by
+  `--species` (the standard chromosomes of human or mouse) or `--chroms`. One of the three
+  is required: every chromosome named is read, and a genome file full of alternative and
+  unplaced contigs is a lot of them.
+- **Reruns.** A group whose track, peaks and summary row are all there is skipped; a group
+  whose run did not finish is written again. The summary and the QC are added to, not
+  replaced, so an interrupted panel can be finished in a second invocation.
 - **Peaks.** `--call-peaks` runs MACS3 on the insertion sites of each group
   (`--nomodel --shift -75 --extsize 150 --keep-dup all`); `--peaks NAME=FILE` takes the
   peaks that came with the data. Either way they are merged into
@@ -357,10 +365,20 @@ python tools/run_experiment.py protocol.yaml \
     --set run.dir=runs/x
 ```
 
+Or name it in `run.handoff`, and the same invocation that makes the tracks
+trains on them:
+
+```yaml
+run:
+  handoff:
+    preprocess: [/data/pseudobulk_normalized/data_config.yaml]
+```
+
 - The tasks are the groups, and a model gets them as its `output_channels`.
 - Configuration files merge key by key. Leave `data_config.targets` out of the
   protocol file, or give it the same task names: a target named there and not
-  here would stay, as one more task on a track that was not normalized.
+  here would stay, as one more task on a track that was not normalized. Through
+  `run.handoff` the entry refuses that instead.
 - With `--input-scale cpm` the file names the tracks only, and
   `data_config.target_scale` stays as the protocol file writes it.
 - Outputs of an earlier version of the tool have no such file. Running the same

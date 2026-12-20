@@ -28,9 +28,17 @@ from tools.bulk_insertions import (  # noqa: E402
     build_parser,
     insertions,
     main,
+    pool,
     read_blacklist,
+    total,
     write_bigwig,
 )
+
+
+def _positions(counts, chrom: str = "chr1") -> list[int]:
+    """The positions of a chromosome that have an insertion."""
+    return counts[chrom][0].tolist()
+
 
 CHROM_SIZES = {"chr1": 2000, "chr2": 1000}
 #: A proper pair: the forward read flag and the reverse read flag.
@@ -145,8 +153,8 @@ def test_the_insertion_is_the_centre_of_the_tn5_duplication(tmp_path: Path):
         tmp_path / "a.bam", [(100, False, 40, FORWARD), (300, True, 40, REVERSE)]
     )
     counts, qc = insertions(bam, CHROM_SIZES, _args(), {})
-    assert np.flatnonzero(counts["chr1"]).tolist() == [104, 345]
-    assert counts["chr2"].sum() == 0
+    assert _positions(counts) == [104, 345]
+    assert len(counts["chr2"][0]) == 0
     assert (qc["kept_reads"], qc["insertions"]) == (2, 2)
     assert qc["dropped_blacklist"] == qc["dropped_off_chromosome"] == 0
     # One forward read of a pair is one fragment of 250 bp: not nucleosome-free.
@@ -164,11 +172,11 @@ def test_a_read_that_did_not_pass_filtering_is_not_counted(tmp_path: Path):
         ],
     )
     counts, qc = insertions(bam, CHROM_SIZES, _args(), {})
-    assert np.flatnonzero(counts["chr1"]).tolist() == [104]
+    assert _positions(counts) == [104]
     assert qc["kept_reads"] == 1
     # --mapq 0 keeps the low-quality read as well.
     counts, _ = insertions(bam, CHROM_SIZES, _args("--mapq", "0"), {})
-    assert np.flatnonzero(counts["chr1"]).tolist() == [104, 204]
+    assert _positions(counts) == [104, 204]
 
 
 def test_an_insertion_in_the_blacklist_or_off_the_end_is_dropped(tmp_path: Path):
@@ -178,7 +186,7 @@ def test_an_insertion_in_the_blacklist_or_off_the_end_is_dropped(tmp_path: Path)
     )  # fmt: skip
     blacklist = {"chr1": (np.array([450]), np.array([600]))}
     counts, qc = insertions(bam, CHROM_SIZES, _args(), blacklist)
-    assert np.flatnonzero(counts["chr1"]).tolist() == [104, 1999]
+    assert _positions(counts) == [104, 1999]
     assert qc["dropped_blacklist"] == 1
     # The same read with the insertion past the end of the chromosome.
     counts, qc = insertions(bam, {"chr1": 1996}, _args(), blacklist)
@@ -188,8 +196,33 @@ def test_an_insertion_in_the_blacklist_or_off_the_end_is_dropped(tmp_path: Path)
 def test_the_same_position_twice_is_counted_twice(tmp_path: Path):
     bam = _bam(tmp_path / "a.bam", [(100, False, 40, FORWARD)] * 3)
     counts, _ = insertions(bam, CHROM_SIZES, _args(), {})
-    assert counts["chr1"][104] == 3
+    assert counts["chr1"][1].tolist() == [3]
     assert list(bigwig_records(counts)) == [("chr1", 104, 105, 3.0)]
+    assert total(counts) == 3
+
+
+def test_the_insertions_of_a_group_are_summed_position_by_position(tmp_path: Path):
+    """Several BAMs of one group: the positions are pooled, and nothing of the size of a
+    genome is held — a dense array of hg38 would be 25 GB per BAM."""
+    one, _ = insertions(
+        _bam(tmp_path / "one.bam", [(100, False, 40, FORWARD)]),
+        CHROM_SIZES,
+        _args(),
+        {},
+    )
+    two, _ = insertions(
+        _bam(tmp_path / "two.bam", [(100, False, 40, FORWARD), (200, False, 40, FORWARD)]),
+        CHROM_SIZES,
+        _args(),
+        {},
+    )  # fmt: skip
+    pooled = pool([one, two])
+    assert pooled["chr1"][0].tolist() == [104, 204]
+    assert pooled["chr1"][1].tolist() == [2, 1]
+    assert total(pooled) == 3
+    assert len(pooled["chr2"][0]) == 0
+    # The arrays hold the positions that have an insertion, not the chromosome.
+    assert all(len(positions) <= 2 for positions, _ in pooled.values())
 
 
 def test_a_bam_of_another_genome_is_refused(tmp_path: Path):
@@ -202,11 +235,13 @@ def test_a_bam_of_another_genome_is_refused(tmp_path: Path):
 
 
 def test_only_the_bases_with_an_insertion_are_written(tmp_path: Path):
-    counts = {"chr1": np.zeros(2000), "chr2": np.zeros(1000)}
-    counts["chr1"][104] = 2.0
-    counts["chr2"][7] = 1.0
-    write_bigwig(tmp_path / "a.bw", counts)
-    assert not (tmp_path / "a.partial.bw").exists()
+    counts = {
+        "chr1": (np.array([104]), np.array([2])),
+        "chr2": (np.array([7]), np.array([1])),
+    }
+    write_bigwig(tmp_path / "a.bw", counts, CHROM_SIZES)
+    # The half-written track is not where the next step looks for its groups.
+    assert sorted(path.name for path in tmp_path.glob("*.bw")) == ["a.bw"]
     reader = pybigtools.open(str(tmp_path / "a.bw"))  # type: ignore[attr-defined]
     values = np.nan_to_num(np.array(reader.values("chr1", 0, 2000)))
     assert np.flatnonzero(values).tolist() == [104] and values[104] == 2.0
@@ -289,3 +324,75 @@ def test_the_layout_is_the_one_the_next_step_reads(tmp_path: Path):
     assert normalize._resolve_consensus_peaks(out, None) == (
         out / "bulk_merge.narrowPeak.bed.gz"
     )
+
+
+def test_a_rerun_keeps_what_the_earlier_runs_wrote(tmp_path: Path):
+    """A group that is already there is skipped, and its row and its QC stay: the summary
+    is what the next step reads the library sizes from."""
+    _bam(tmp_path / "a.bam", [(100, False, 40, FORWARD)])
+    _bam(tmp_path / "b.bam", [(200, False, 40, FORWARD), (300, True, 40, REVERSE)])
+    sizes = tmp_path / "sizes.txt"
+    sizes.write_text("".join(f"{name}\t{size}\n" for name, size in CHROM_SIZES.items()))
+    out = tmp_path / "tracks"
+
+    main([str(out), "--bam", f"A={tmp_path / 'a.bam'}", "--chrom-sizes", str(sizes)])
+    written = (out / "A.bw").stat().st_mtime_ns
+    main([str(out), "--bam", f"B={tmp_path / 'b.bam'}", "--chrom-sizes", str(sizes)])
+
+    assert (out / "A.bw").stat().st_mtime_ns == written  # A was not written again
+    summary = (out / "group_summary.tsv").read_text().splitlines()
+    assert [line.split("\t")[:2] for line in summary[1:]] == [["A", "1"], ["B", "2"]]
+    assert set(json.loads((out / "insertion_qc.json").read_text())["groups"]) == {
+        "A",
+        "B",
+    }
+
+
+def test_a_group_whose_run_did_not_finish_is_written_again(tmp_path: Path):
+    """A track without a summary row, or without the peaks that were asked for, is what an
+    interrupted run leaves; a rerun redoes that group instead of skipping it."""
+    _bam(tmp_path / "a.bam", [(100, False, 40, FORWARD)])
+    sizes = tmp_path / "sizes.txt"
+    sizes.write_text("".join(f"{name}\t{size}\n" for name, size in CHROM_SIZES.items()))
+    peaks = tmp_path / "A.narrowPeak"
+    peaks.write_text("chr1\t50\t200\tpeak1\t100\t.\t5.0\t4.0\t3.0\t54\n")
+    out = tmp_path / "tracks"
+    command = [
+        str(out), "--bam", f"A={tmp_path / 'a.bam'}", "--chrom-sizes", str(sizes),
+        "--peaks", f"A={peaks}",
+    ]  # fmt: skip
+
+    main(command)
+    (out / "group_summary.tsv").unlink()  # the run stopped before it wrote the row
+    written = (out / "A.bw").stat().st_mtime_ns
+    main(command)
+    assert (out / "A.bw").stat().st_mtime_ns > written
+    assert (out / "group_summary.tsv").read_text().splitlines()[1].startswith("A\t")
+
+
+def test_the_peaks_of_a_group_are_one_file_with_the_narrowpeak_columns(tmp_path: Path):
+    """What `merge_peaks` reads is checked where it is given, not line by line after the
+    tracks were written."""
+    from tools._tracks_cli import read_peaks
+
+    parser = build_parser()
+    with pytest.raises(SystemExit, match="2"):  # two files for one group
+        parser.parse_args(
+            ["out", "--bam", "A=a.bam", "--chrom-sizes", "s",
+             "--peaks", "A=one.bed", "A=two.bed"]
+        )  # fmt: skip
+
+    narrow = tmp_path / "A.narrowPeak"
+    narrow.write_text("chr1\t50\t200\tpeak1\t100\t.\t5.0\t4.0\t3.0\t54\n")
+    assert read_peaks(narrow).startswith("chr1\t50")
+
+    import gzip
+
+    zipped = tmp_path / "A.narrowPeak.gz"
+    zipped.write_bytes(gzip.compress(narrow.read_bytes()))
+    assert read_peaks(zipped) == read_peaks(narrow)
+
+    three = tmp_path / "three.bed"
+    three.write_text("# a comment\nchr1\t50\t200\n")
+    with pytest.raises(ValueError, match="has 3 columns"):
+        read_peaks(three)

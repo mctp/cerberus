@@ -75,6 +75,31 @@ def bgzip_and_tabix(bed_path: Path) -> Path:
     return gz_path
 
 
+def read_peaks(path: Path) -> str:
+    """A peak file as text, gzipped or not, with the ten narrowPeak columns checked.
+
+    :func:`merge_peaks` reads the score, the signal, the p-value, the q-value and the summit
+    of every peak, so a BED of three columns would fail inside it, line by line, after the
+    tracks were written.
+
+    Raises:
+        ValueError: If a line has fewer than ten columns.
+    """
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "rt") as handle:  # type: ignore[operator]
+        text = handle.read()
+    for number, line in enumerate(text.splitlines(), start=1):
+        if not line.strip() or line.startswith(("#", "track", "browser")):
+            continue
+        columns = line.split("\t")
+        if len(columns) < 10:
+            raise ValueError(
+                f"{path} line {number} has {len(columns)} columns; a narrowPeak has ten "
+                "(chrom, start, end, name, score, strand, signal, pValue, qValue, summit)"
+            )
+    return text
+
+
 def merge_peaks(
     peak_files: list[Path],
     out_dir: Path,
