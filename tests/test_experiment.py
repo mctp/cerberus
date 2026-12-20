@@ -728,6 +728,12 @@ MODELS = {
         "model_pomeranian_film.yaml",
         "objective_softmax_kl.yaml",
     ],
+    # Two cross-task terms at once, which no loss class offers.
+    "bpnet_composed": [
+        "recipe_adam.yaml",
+        "model_bpnet.yaml",
+        "objective_composed.yaml",
+    ],
     "alphagenome": ["alphagenome_finetune.yaml"],
     "bias": ["recipe_adam.yaml", "model_bias.yaml"],
 }

@@ -1,9 +1,11 @@
-from typing import Any, Protocol
+from collections.abc import Mapping, Sequence
+from typing import Any, Protocol, cast
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from cerberus.contrast import ContrastBasis, standard_basis
 from cerberus.output import (
     FactorizedProfileCountOutput,
     PeakRegressionOutput,
@@ -11,7 +13,12 @@ from cerberus.output import (
     ProfileLogRates,
     reduce_peak_regression_tensors,
 )
-from cerberus.quantity import log_count_deltas, observed_log_counts
+from cerberus.quantity import (
+    log_count_contrasts,
+    log_count_deltas,
+    observed_counts,
+    observed_log_counts,
+)
 from cerberus.samplers import PEAK_INTERVAL_SOURCES
 from cerberus.utils import import_class
 
@@ -49,6 +56,21 @@ def _signed_log1p(values: torch.Tensor, multiplier: float) -> torch.Tensor:
     return torch.log1p(multiplier * values.clamp_min(0.0)) - torch.log1p(
         (multiplier * values.clamp_max(0.0)).abs()
     )
+
+
+# ``exp`` overflows to ``inf`` above ~88 in float32. A count head that overshoots that
+# ceiling for a single step turns the linear-count inversion below into ``inf``, a cosine
+# term into NaN, and every Adam moment that consumes the resulting gradient into NaN for the
+# rest of training. Genuine total counts are orders of magnitude below ``exp(30)``, so
+# capping the exponent is inert for any healthy model while removing the cliff: above the cap
+# the term simply stops contributing gradient and the log-count MSE term pulls the head back
+# into range.
+MAX_COUNT_LOG_EXPONENT = 30.0
+
+
+def linear_counts(log_counts: torch.Tensor, count_pseudocount: float) -> torch.Tensor:
+    """Invert the MSE-family log-count contract without overflowing float32."""
+    return torch.exp(log_counts.clamp(max=MAX_COUNT_LOG_EXPONENT)) - count_pseudocount
 
 
 def add_regularization(
@@ -218,7 +240,9 @@ class LogCountSoftmaxKLLoss(nn.Module):
             "temperature_scaled_softmax_kl_loss": self.temperature**2 * kl,
         }
         if outputs.regularization_loss is not None:
-            components["regularization_loss"] = outputs.regularization_loss.float().mean()
+            components["regularization_loss"] = (
+                outputs.regularization_loss.float().mean()
+            )
         return components
 
     def forward(
@@ -227,7 +251,8 @@ class LogCountSoftmaxKLLoss(nn.Module):
         components = self.loss_components(outputs, targets, **kwargs)
         return add_regularization(
             components["count_loss"]
-            + self.classification_weight * components["temperature_scaled_softmax_kl_loss"],
+            + self.classification_weight
+            * components["temperature_scaled_softmax_kl_loss"],
             components,
         )
 
@@ -1248,7 +1273,9 @@ class UncertaintyWeightedLoss(nn.Module):
         initial = dict(initial_sigma or {})
         unknown = set(initial) - set(self.components)
         if unknown:
-            raise ValueError(f"initial_sigma names unknown components: {sorted(unknown)}")
+            raise ValueError(
+                f"initial_sigma names unknown components: {sorted(unknown)}"
+            )
         if any(value <= 0 for value in initial.values()):
             raise ValueError("initial_sigma values must be positive")
         self.sigma = nn.Parameter(
@@ -1257,7 +1284,9 @@ class UncertaintyWeightedLoss(nn.Module):
         self.freeze_grad_threshold = freeze_grad_threshold
         self.freeze_component = freeze_component or self.components[0]
         if self.freeze_component not in self.components:
-            raise ValueError(f"freeze_component {self.freeze_component!r} is not weighted")
+            raise ValueError(
+                f"freeze_component {self.freeze_component!r} is not weighted"
+            )
         self._last_grad: torch.Tensor | None = None
 
     def loss_components(
@@ -1299,3 +1328,254 @@ class UncertaintyWeightedLoss(nn.Module):
         index = self.components.index(self.freeze_component)
         if grad[index].abs() < self.freeze_grad_threshold:
             self.sigma.requires_grad_(False)
+
+
+#: How a cross-task term compares the predicted and the observed vector.
+CROSS_TASK_DISTANCES = ("huber", "mse", "l1", "kl", "cosine")
+
+#: The space the vectors are compared in. ``log`` is ``log(count + pseudocount)``, the space
+#: of the absolute count term; ``linear`` is counts, where a term is invariant to a common
+#: scale (cosine) rather than to a common offset.
+CROSS_TASK_SPACES = ("log", "linear")
+
+
+class CrossTaskTerm(nn.Module):
+    """One cross-task term of an objective: a contrast basis, a space, and a distance.
+
+    A multi-task objective is the per-task term (profile and count) plus terms that compare
+    the tasks with each other. Such a term is three choices, and this class is those three:
+
+    - **basis**: how the tasks are combined (:class:`~cerberus.contrast.ContrastBasis`).
+      ``absolute`` is each task as it is, ``one_vs_rest`` each task against the mean of the
+      others, ``pairwise`` every unordered pair once; a path is a basis saved with
+      :meth:`ContrastBasis.save` (a lineage or PCA basis). The basis is built for the number
+      of tasks the model predicts, so it needs no ``num_tasks``.
+    - **space**: ``log`` compares ``log(count + pseudocount)``, so the term reads a
+      difference between tasks; ``linear`` compares counts, where ``cosine`` makes the term
+      invariant to a common scale. ``linear`` is for the ``absolute`` basis.
+    - **distance**: ``huber`` (with ``huber_delta``), ``mse``, ``l1``, ``kl`` (softmax over
+      the rows with ``temperature``, scaled by ``temperature**2``) or ``cosine``.
+
+    ``weight`` is the coefficient, and ``scale`` says what it multiplies: ``count`` is
+    relative to the count term of the base objective (``alpha * (count + weight * term)``,
+    the convention of :class:`~cerberus.models.bpnet.MultitaskBPNetOneVsRestLoss`), and
+    ``absolute`` adds ``weight * term`` as it is.
+
+    The named combinations of the existing classes are
+    ``one_vs_rest``/``log``/``huber`` (the one-vs-rest Huber term),
+    ``absolute``/``log``/``kl`` (the compositional softmax KL) and
+    ``absolute``/``linear``/``cosine`` (the CREsted-style cosine term);
+    :class:`ComposedLoss` reproduces each of those classes exactly, and combines them.
+    """
+
+    def __init__(
+        self,
+        basis: str = "one_vs_rest",
+        distance: str = "huber",
+        weight: float = 1.0,
+        *,
+        space: str = "log",
+        temperature: float = 1.0,
+        huber_delta: float = 1.0,
+        scale: str = "count",
+        name: str | None = None,
+    ) -> None:
+        super().__init__()
+        if distance not in CROSS_TASK_DISTANCES:
+            raise ValueError(
+                f"Unknown distance {distance!r}; expected one of {CROSS_TASK_DISTANCES}"
+            )
+        if space not in CROSS_TASK_SPACES:
+            raise ValueError(
+                f"Unknown space {space!r}; expected one of {CROSS_TASK_SPACES}"
+            )
+        if space == "linear" and basis != "absolute":
+            raise ValueError(
+                "space='linear' compares counts task by task; use basis='absolute' or "
+                "space='log'"
+            )
+        if scale not in ("count", "absolute"):
+            raise ValueError(f"Unknown scale {scale!r}; expected 'count' or 'absolute'")
+        if weight < 0:
+            raise ValueError("weight must be non-negative")
+        if temperature <= 0:
+            raise ValueError("temperature must be positive")
+        if huber_delta <= 0:
+            raise ValueError("huber_delta must be positive")
+        self.basis = basis
+        self.distance = distance
+        self.weight = float(weight)
+        self.space = space
+        self.temperature = float(temperature)
+        self.huber_delta = float(huber_delta)
+        self.scale = scale
+        default = (
+            f"{basis}_{distance}" if space == "log" else f"{basis}_{space}_{distance}"
+        )
+        self.name = name or default
+        self._basis: ContrastBasis | None = None
+
+    def contrast_basis(self, num_tasks: int) -> ContrastBasis:
+        """The basis for a model of ``num_tasks`` tasks, built once and kept."""
+        if self._basis is None or len(self._basis.tasks) != num_tasks:
+            if self.basis in ("absolute", "one_vs_rest"):
+                self._basis = standard_basis(self.basis, num_tasks)
+            elif self.basis == "pairwise":
+                # One row per unordered pair: the other order is the same contrast.
+                self._basis = ContrastBasis.pairwise(
+                    [str(task) for task in range(num_tasks)]
+                )
+            else:
+                saved = ContrastBasis.load(self.basis)
+                if len(saved.tasks) != num_tasks:
+                    raise ValueError(
+                        f"{self.basis} is a basis of {len(saved.tasks)} tasks; the model "
+                        f"predicts {num_tasks}"
+                    )
+                self._basis = saved
+        return self._basis
+
+    def vectors(
+        self, log_counts: torch.Tensor, targets: torch.Tensor, pseudocount: float
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """The predicted and the observed vector this term compares, ``(batch, rows)``."""
+        if self.space == "linear":
+            return (
+                linear_counts(log_counts, pseudocount),
+                observed_counts(targets.float()),
+            )
+        return log_count_contrasts(
+            log_counts,
+            targets.float(),
+            self.contrast_basis(log_counts.shape[-1]),
+            pseudocount=pseudocount,
+            includes_pseudocount=True,
+        )
+
+    def forward(
+        self, log_counts: torch.Tensor, targets: torch.Tensor, pseudocount: float
+    ) -> torch.Tensor:
+        predicted, observed = self.vectors(log_counts, targets, pseudocount)
+        if self.distance == "huber":
+            return F.huber_loss(predicted, observed, delta=self.huber_delta)
+        if self.distance == "mse":
+            return F.mse_loss(predicted, observed)
+        if self.distance == "l1":
+            return F.l1_loss(predicted, observed)
+        if self.distance == "cosine":
+            return (1.0 - F.cosine_similarity(predicted, observed, dim=-1)).mean()
+        # kl: both sides as a distribution over the rows of the basis, at one temperature.
+        divergence = (
+            F.kl_div(
+                F.log_softmax(predicted / self.temperature, dim=-1),
+                F.softmax(observed / self.temperature, dim=-1),
+                reduction="none",
+            )
+            .sum(dim=-1)
+            .mean()
+        )
+        return self.temperature**2 * divergence
+
+
+class ComposedLoss(nn.Module):
+    """A per-task objective plus any number of cross-task terms, from configuration.
+
+    The per-task objective is an existing loss class (``base_loss_cls`` with
+    ``base_loss_args``), and ``terms`` adds cross-task terms to it, each one a
+    :class:`CrossTaskTerm` written as a mapping. One class therefore covers the
+    combinations that each had a class of their own, and the combinations that had none::
+
+        model_config:
+          loss_cls: cerberus.loss.ComposedLoss
+          loss_args:
+            base_loss_cls: cerberus.models.bpnet.MultitaskBPNetLoss
+            base_loss_args: {alpha: 1.0, beta: 1.0}
+            terms:
+              - {basis: absolute, distance: kl, weight: 10.0}
+              - {basis: one_vs_rest, distance: huber, weight: 1.0}
+
+    The loss of a term appears in :meth:`loss_components` under its ``name`` (by default
+    ``<basis>_<distance>``, so ``absolute_kl`` and ``one_vs_rest_huber`` above), next to the
+    components of the base objective, so the training logs name every term.
+
+    Args:
+        base_loss_cls: Dotted path of the per-task loss. It must read its log counts as
+            ``log(count + pseudocount)`` (``uses_count_pseudocount``), which is what the
+            terms compare.
+        base_loss_args: Constructor arguments of that loss.
+        terms: The cross-task terms, each a mapping of :class:`CrossTaskTerm` arguments.
+        count_pseudocount: Forwarded to the base loss and used by the terms.
+        base_kwargs: Any other argument goes to the base loss, so an overlay file adds
+            terms to a model file without repeating that file's weights: ``alpha`` and
+            ``beta`` stay where they are (``alpha: adaptive`` included, which
+            :func:`cerberus.train.resolve_adaptive_loss_args` reads in ``loss_args``), and
+            ``base_loss_args`` wins over them.
+    """
+
+    uses_count_pseudocount: bool = True
+
+    def __init__(
+        self,
+        base_loss_cls: str = "cerberus.models.bpnet.MultitaskBPNetLoss",
+        base_loss_args: dict[str, Any] | None = None,
+        terms: Sequence[Mapping[str, Any]] = (),
+        count_pseudocount: float = 1.0,
+        **base_kwargs: Any,
+    ) -> None:
+        super().__init__()
+        base_cls = import_class(base_loss_cls)
+        if not getattr(base_cls, "uses_count_pseudocount", False):
+            raise ValueError(
+                "ComposedLoss adds terms in the log(count + pseudocount) space of the "
+                f"MSE-multinomial family; {base_loss_cls} does not use that contract"
+            )
+        self.base = base_cls(
+            **{
+                "count_pseudocount": count_pseudocount,
+                **base_kwargs,
+                **(base_loss_args or {}),
+            }
+        )
+        self.count_pseudocount = float(count_pseudocount)
+        self.terms = nn.ModuleList(CrossTaskTerm(**dict(term)) for term in terms)
+        names = [term.name for term in self.cross_task_terms]
+        if len(set(names)) != len(names):
+            raise ValueError(f"Two terms have the same name: {sorted(names)}")
+
+    @property
+    def cross_task_terms(self) -> tuple[CrossTaskTerm, ...]:
+        """The terms, as what they are (``nn.ModuleList`` holds plain modules)."""
+        return tuple(cast(CrossTaskTerm, term) for term in self.terms)
+
+    def loss_components(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> dict[str, torch.Tensor]:
+        components = self.base.loss_components(outputs, targets, **kwargs)
+        if not self.terms:
+            return components
+        if not isinstance(outputs, ProfileCountOutput):
+            raise TypeError(
+                f"ComposedLoss terms read log counts per task; got {type(outputs).__name__}"
+            )
+        log_counts = outputs.log_counts.float()
+        if log_counts.ndim != 2 or log_counts.shape[-1] < 2:
+            raise ValueError(
+                "ComposedLoss terms compare the tasks with each other; expected log "
+                f"counts shaped (batch, tasks >= 2), got {tuple(log_counts.shape)}"
+            )
+        for term in self.cross_task_terms:
+            components[f"{term.name}_loss"] = term(
+                log_counts, targets, self.count_pseudocount
+            )
+        return components
+
+    def forward(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> torch.Tensor:
+        components = self.loss_components(outputs, targets, **kwargs)
+        count_weight = float(getattr(self.base, "count_weight", 1.0))
+        loss = self.base(outputs, targets, **kwargs)
+        for term in self.cross_task_terms:
+            scale = count_weight if term.scale == "count" else 1.0
+            loss = loss + scale * term.weight * components[f"{term.name}_loss"]
+        return loss

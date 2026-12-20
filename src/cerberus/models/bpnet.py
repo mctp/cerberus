@@ -12,6 +12,7 @@ from cerberus.loss import (
     DifferentialCountLoss,
     MSEMultinomialLoss,
     add_regularization,
+    linear_counts,
 )
 
 logger = logging.getLogger(__name__)
@@ -617,20 +618,9 @@ class MultitaskBPNetLoss(MSEMultinomialLoss):
         )
 
 
-# ``exp`` overflows to ``inf`` above ~88 in float32. A count head that
-# overshoots that ceiling for a single step turns the linear-count inversion
-# below into ``inf``, the cosine term into NaN, and every Adam moment that
-# consumes the resulting gradient into NaN for the rest of training. Genuine
-# total counts are orders of magnitude below ``exp(30)``, so capping the
-# exponent is inert for any healthy model while removing the cliff: above the
-# cap the cosine term simply stops contributing gradient and the log-count MSE
-# term pulls the head back into range.
-MAX_COUNT_LOG_EXPONENT = 30.0
-
-
-def _linear_counts(log_counts: torch.Tensor, count_pseudocount: float) -> torch.Tensor:
-    """Invert the MSE-family log-count contract without overflowing float32."""
-    return torch.exp(log_counts.clamp(max=MAX_COUNT_LOG_EXPONENT)) - count_pseudocount
+# The cap and the inversion live in cerberus.loss, where the composed cross-task terms
+# use them as well; the names here are the ones this module has always used.
+_linear_counts = linear_counts
 
 
 class MultitaskBPNetCosineLoss(MultitaskBPNetLoss):

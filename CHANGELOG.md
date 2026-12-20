@@ -44,6 +44,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tools/_readout_cli.py` gains the two halves of a readout for such a tool
   (`add_quantity_arguments`, `add_basis_arguments`), and
   `tools/_heldout_cli.py` the loader of one fold's model (`fold_model`).
+- **`cerberus.loss.ComposedLoss`: the objective's cross-task terms come
+  from the configuration.** Until now each cross-task term had a loss class
+  of its own and a class added exactly one, so two terms at once, or a term
+  on a lineage or PCA basis, needed new code. A composed objective is a
+  per-task loss (`base_loss_cls`) plus any number of `terms`, each one a
+  `CrossTaskTerm`: a `ContrastBasis` (`absolute`, `one_vs_rest`,
+  `pairwise`, or a saved basis, built for the number of tasks the model
+  predicts), a space (`log` or `linear`) and a distance (`huber`, `mse`,
+  `l1`, `kl`, `cosine`), with a weight relative to the count term or
+  absolute. The named combinations are the existing classes, and
+  `tests/test_composed_loss.py` holds the composed objective to each of
+  their numbers. Any other argument goes to the base loss, so an overlay
+  file adds terms to a model file without repeating its weights and
+  `alpha: adaptive` still resolves; `examples/configs/objective_composed.yaml`
+  is new. The existing loss classes are unchanged;
+  `MAX_COUNT_LOG_EXPONENT` and the linear-count inversion move from
+  `cerberus.models.bpnet` to `cerberus.loss` as `linear_counts`, and
+  `bpnet.py` calls it under its old name.
 - **`tools/bulk_insertions.py`: bulk ATAC alignments to Tn5 insertion
   tracks.** A bulk ATAC library is a BAM, and what a model is trained on is
   where Tn5 cut, not how much read coverage piled up. The tool keeps the

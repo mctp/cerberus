@@ -490,6 +490,50 @@ model_config = ModelConfig(
 )
 ```
 
+### Cross-task terms from the configuration (`ComposedLoss`)
+
+Each of the objectives above is a class that adds exactly one cross-task term, so two terms
+at once needed a new class, and a term on a lineage or PCA basis had none.
+`cerberus.loss.ComposedLoss` writes the objective in the configuration instead: a per-task
+loss (`base_loss_cls`) plus any number of `terms`, each one three choices.
+
+| Choice | Values | What it decides |
+|---|---|---|
+| `basis` | `absolute`, `one_vs_rest`, `pairwise`, or the path of a basis saved with `ContrastBasis.save` | how the tasks are combined; the basis is built for the number of tasks the model predicts, so no `num_tasks` is needed |
+| `space` | `log` (default), `linear` | `log(count + pseudocount)`, where a term reads a difference between tasks, or counts, where `cosine` makes it invariant to a common scale (`linear` is for `absolute`) |
+| `distance` | `huber` (`huber_delta`), `mse`, `l1`, `kl` (`temperature`), `cosine` | how the predicted and the observed vector are compared |
+| `weight`, `scale` | a number; `count` (default) or `absolute` | `count` is relative to the count term, as `differential_weight` is above; `absolute` adds `weight * term` as it is, as `cosine_weight` does |
+
+The classes above are the named combinations:
+
+| Class | Term |
+|---|---|
+| `MultitaskBPNetOneVsRestLoss(differential_weight=w)` | `{basis: one_vs_rest, distance: huber, weight: w}` |
+| `MultitaskBPNetSoftmaxKLLoss(classification_weight=w, temperature=T)` | `{basis: absolute, distance: kl, weight: w, temperature: T}` |
+| `MultitaskBPNetCosineLoss(cosine_weight=w)` | `{basis: absolute, space: linear, distance: cosine, weight: w, scale: absolute}` |
+
+`tests/test_composed_loss.py` holds the composed objective to each class's number. As an
+overlay on a model file (`examples/configs/objective_composed.yaml`):
+
+```yaml
+model_config:
+  loss_cls: cerberus.loss.ComposedLoss
+  loss_args:
+    base_loss_cls: cerberus.models.bpnet.MultitaskBPNetLoss
+    terms:
+      - {basis: absolute, distance: kl, weight: 10.0}
+      - {basis: one_vs_rest, distance: huber, weight: 1.0}
+```
+
+`alpha` and `beta` of the model file are kept: any argument that is not `base_loss_cls`,
+`base_loss_args`, `terms` or `count_pseudocount` goes to the base loss, so `alpha: adaptive`
+still resolves from the training fold. Each term's loss is logged under its name
+(`absolute_kl_loss`, `one_vs_rest_huber_loss`), next to the components of the base loss.
+
+The base loss must read its log counts as `log(count + pseudocount)` (the MSE-multinomial
+family); a Poisson or negative-binomial objective is refused, because the terms would
+compare values on another scale.
+
 ### Independent one-versus-rest evaluation and attribution
 
 `cerberus.one_vs_rest_contrast(values)` subtracts the mean of the other tasks
