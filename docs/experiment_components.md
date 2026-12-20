@@ -415,7 +415,9 @@ the tool contract (`tests/test_tool_contract.py`). On a small synthetic genome t
 - trains a FiLM-conditioned Pomeranian behind a bias branch and runs the metrics and the
   attribution step on it.
 
-The other tools were not run through the entry.
+The other tools were not run through the entry: the preprocessing tools, the variant and
+motif-insertion scorers, TF-MoDISco, TPCAV and the plots. They are held to the tool contract
+and to their own tests.
 
 ## Rules for changes
 
@@ -439,6 +441,13 @@ The other tools were not run through the entry.
    to a new feature.
 7. **Match the output contract.** A new model returns one of the output types above; a new loss,
    metric or quantity states which types it accepts and fails clearly on the others.
+- scores the contrast metrics (one row against a value computed from the model and the
+  regions), the edit panel (on the loci the observed tracks choose), expected integrated
+  gradients (each map sums to the readout difference it allocates), the attribution checks
+  (on the regions the attribution step read) and the run against itself, where every
+  difference is zero and the components are identical;
+- continues an interrupted run from its last checkpoint and trains only the epochs that are
+  left (`run.train.resume`);
 8. **Keep the plan true in the same change.** Update the status marks on this page, the swap
    matrix in `tests/test_experiment.py` and the example files when an option is added, finished
    or removed.
