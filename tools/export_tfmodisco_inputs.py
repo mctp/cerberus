@@ -786,6 +786,14 @@ def _export_arrays(args: argparse.Namespace) -> tuple[Path, Path, Path]:
     elif args.attribution_method not in {"ism", "taylor_ism", *_LIBRARY_ESTIMATORS}:
         raise ValueError(f"Unsupported attribution method: {args.attribution_method}")
 
+    if args.attribution_method in _LIBRARY_ESTIMATORS and cfg.data_config.inputs:
+        # They attribute the sequence alone (and expected_ig shuffles it); a run that reads
+        # input tracks next to it would fail in the readout with a shape error.
+        raise ValueError(
+            f"--attribution-method {args.attribution_method} attributes the sequence, and "
+            f"this run reads the input tracks {sorted(cfg.data_config.inputs)} next to it. "
+            "Use ism, taylor_ism or integrated_gradients, which attribute every channel"
+        )
     backend = None
     if args.attribution_method == "expected_ig":
         assert (
