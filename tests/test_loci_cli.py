@@ -248,3 +248,18 @@ def test_a_table_the_run_cannot_be_scored_on_is_refused(tmp_path: Path):
     empty.write_text("chrom\tstart\tend\ttask\n")
     with pytest.raises(ValueError, match="holds no locus"):
         listed_loci(_Dataset(), empty, TASKS, 64, fold=0)
+
+
+def test_a_region_listed_twice_is_refused(tmp_path: Path):
+    """Rows are paired between runs by the name of the locus, so one region cannot be
+    scored for two tasks in one panel."""
+    path = _table(tmp_path, ["chr1\t1000\t1200\ta", "chr1\t1050\t1150\tb"])
+    with pytest.raises(ValueError, match="is listed twice"):
+        listed_loci(_Dataset(), path, TASKS, 64, fold=0)
+
+
+def test_a_contig_whose_name_holds_a_colon_keeps_it():
+    locus = Locus(
+        "HLA-A*01:01:01:01:2500000-2500256", np.zeros((4, 8), dtype=np.float32)
+    )
+    assert locus.block == "HLA-A*01:01:01:01:2"

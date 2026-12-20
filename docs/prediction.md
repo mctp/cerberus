@@ -354,8 +354,11 @@ evaluate:
 - **Which loci.** For each task, the `--n-loci` held-out peaks most specific to it by the
   *observed* one-vs-rest log-count contrast. The choice uses no model, so two runs trained on
   the same data are scored on the same loci and can be compared locus by locus
-  (`cerberus.interpret.paired_difference`). `--loci` reads a table (`chrom`, `start`, `end`,
-  `task`) instead; its loci outside the held-out fold are left out.
+  (`cerberus.interpret.paired_difference`). The contrast is taken in the log-count space of
+  the run's own pseudocount, so two runs whose `count_pseudocount` differs do not choose
+  exactly the same loci; the comparison then pairs the loci they share. `--loci` reads a
+  table (`chrom`, `start`, `end`, `task`) instead; its loci outside the held-out fold are
+  left out, and a region may not be listed twice.
 - **Which readout.** `--quantity` and `--branch` as elsewhere; `--basis absolute` reads the
   task of the locus as it is, `--basis one_vs_rest` against the mean of the other tasks
   (the readout modes of `cerberus.interpret`). Both by default.

@@ -751,7 +751,8 @@ def declared_output(model: type | object) -> type | None:
     except (ValueError, TypeError):  # pragma: no cover - a builtin or a C function
         return None
     if isinstance(annotation, str):
-        annotation = vars(sys.modules[cls.__module__]).get(annotation)
+        module = sys.modules.get(cls.__module__)
+        annotation = vars(module).get(annotation) if module is not None else None
     return (
         annotation
         if isinstance(annotation, type) and issubclass(annotation, ModelOutput)

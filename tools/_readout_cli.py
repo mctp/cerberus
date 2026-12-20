@@ -164,6 +164,54 @@ def add_readout_arguments(
     add_basis_arguments(parser)
 
 
+#: What integrates the gradients of expected integrated gradients.
+IG_ENGINES = ("auto", "captum", "backend")
+
+
+def add_expected_ig_arguments(
+    parser: argparse.ArgumentParser,
+    *,
+    steps: int,
+    references: int = 25,
+    group: str = "expected integrated gradients",
+) -> None:
+    """The settings of expected integrated gradients: ``--n-references``, ``--ig-steps``
+    and ``--ig-engine``.
+
+    Every tool that integrates gradients takes them under these spellings; the number of
+    steps differs between tools (the panel integrates finely, the check integrates at the
+    setting it checks), so each gives its own default.
+
+    Args:
+        parser: The parser of the tool.
+        steps: Default of ``--ig-steps``.
+        references: Default of ``--n-references``.
+        group: Argument group to put them in; ``""`` adds them to the parser itself.
+    """
+    target = parser.add_argument_group(group) if group else parser
+    target.add_argument(
+        "--n-references",
+        type=int,
+        default=references,
+        help=f"Shuffled references per sequence (default: {references}). Each one is "
+        "seeded by --seed plus the index of the sequence, so a rerun on the same split "
+        "and seed draws the same ones.",
+    )
+    target.add_argument(
+        "--ig-steps",
+        type=int,
+        default=steps,
+        help=f"Integration steps per reference (default: {steps}).",
+    )
+    target.add_argument(
+        "--ig-engine",
+        choices=IG_ENGINES,
+        default="auto",
+        help="What integrates the gradients: captum, the readout's own gradients, or "
+        "auto (Captum when it is installed). Default: auto.",
+    )
+
+
 def named_quantity(
     args: argparse.Namespace, model: torch.nn.Module, n_bins: int
 ) -> Quantity:

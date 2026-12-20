@@ -92,3 +92,32 @@ def test_train_single_passes_what_it_resumes_from_to_lightning(tmp_path: Path):
     assert fit.call_args[1]["resume"] is True
     # and that is the checkpoint of this fold, not of another run
     assert resume_checkpoint(fold, True) == str(checkpoint)
+
+
+def test_several_folds_cannot_resume_from_one_checkpoint(tmp_path: Path):
+    """A path would continue every fold from the checkpoint of one of them, which has seen
+    the held-out regions of the others."""
+    from unittest.mock import patch
+
+    from cerberus.train import train_multi
+    from tests.test_single_fold_structure import (
+        _make_data_config,
+        _make_genome_config,
+        _make_model_config,
+        _make_sampler_config,
+        _make_train_config,
+    )
+
+    configs = (
+        _make_genome_config(),
+        _make_data_config(),
+        _make_sampler_config(),
+        _make_model_config(),
+        _make_train_config(),
+    )
+    with patch("cerberus.train.train_single") as fold:
+        with pytest.raises(ValueError, match="its own last checkpoint"):
+            train_multi(*configs, root_dir=tmp_path, resume=str(tmp_path / "last.ckpt"))
+        assert not fold.called
+        train_multi(*configs, root_dir=tmp_path, resume=True)
+        assert all(call[1]["resume"] is True for call in fold.call_args_list)

@@ -23,6 +23,7 @@ from tools.compare_runs import (  # noqa: E402
     build_parser,
     compare,
     configuration,
+    how_measured,
     numbers,
     paired,
     results,
@@ -300,3 +301,15 @@ def test_an_estimate_whose_interval_is_null_is_still_one_number():
     cell = {"mean": 0.5, "low": None, "high": None, "n": 0, "n_blocks": 0}
     assert numbers({"summary": {"drop": cell}}) == {"summary.drop": 0.5}
     assert numbers({"summary": {"drop": {**cell, "mean": None}}}) == {}
+
+
+def test_two_results_measured_differently_are_reported_as_such():
+    """A step records the split, the seed and the settings it read with; two files that
+    differ there are not comparable, however well their numbers line up."""
+    a = {"run_dir": "a", "split": "test", "seed": 42, "folds": {}}
+    b = {"run_dir": "b", "split": "val", "seed": 42, "folds": {}}
+    assert how_measured(a, b) == {"split": ("test", "val")}
+    assert how_measured(a, a) == {}
+    assert how_measured(a, {**a, "expected_ig": {"steps": 25}}) == {
+        "expected_ig": (None, {"steps": 25})
+    }

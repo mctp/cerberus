@@ -643,7 +643,7 @@ class MultitaskBPNetCosineLoss(MultitaskBPNetLoss):
     similarity. Small negative counts after pseudocount inversion are
     intentionally preserved, matching CREsted's unconstrained regression
     output; only the exponent is capped at
-    :data:`MAX_COUNT_LOG_EXPONENT` so that an overshooting count head cannot
+    :data:`cerberus.loss.MAX_COUNT_LOG_EXPONENT` so that an overshooting count head cannot
     overflow float32 and poison training with NaN.
 
     Args:

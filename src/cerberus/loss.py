@@ -1597,13 +1597,24 @@ class ComposedLoss(nn.Module):
                 "ComposedLoss adds terms in the log(count + pseudocount) space of the "
                 f"MSE-multinomial family; {base_loss_cls} does not use that contract"
             )
-        self.base = base_cls(
-            **{
-                "count_pseudocount": count_pseudocount,
-                **base_kwargs,
-                **(base_loss_args or {}),
-            }
+        base_arguments = {
+            "count_pseudocount": count_pseudocount,
+            **base_kwargs,
+            **(base_loss_args or {}),
+        }
+        # "adaptive" is resolved from the training fold by cerberus.train, which reads the
+        # top level of loss_args only; inside base_loss_args it would reach the base loss
+        # as the string and fail at the first step.
+        sentinels = sorted(
+            key for key, value in (base_loss_args or {}).items() if value == "adaptive"
         )
+        if sentinels:
+            raise ValueError(
+                f"base_loss_args{sentinels} is 'adaptive', which is resolved from the "
+                "training fold in loss_args only. Write it next to base_loss_cls, where "
+                "it reaches the base loss as a number"
+            )
+        self.base = base_cls(**base_arguments)
         self.count_pseudocount = float(count_pseudocount)
         self.terms = nn.ModuleList(CrossTaskTerm(**dict(term)) for term in terms)
         names = [term.name for term in self.cross_task_terms]

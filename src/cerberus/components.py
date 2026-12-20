@@ -231,11 +231,15 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("run.dir", (RECORD,)),
     ("run.stages", (RECORD,)),
     ("run.multi", (PROTOCOL,)),
+    # The hand-off names the files a stage writes; through them it decides what is trained.
+    ("run.handoff*", (PROTOCOL,)),
     ("run.train.num_workers", (RECORD,)),
     ("run.train.in_memory", (RECORD,)),
     ("run.train.val_batch_size", (RECORD,)),
     ("run.train.accelerator", (RECORD,)),
     ("run.train.enable_progress_bar", (RECORD,)),
+    # Continuing an interrupted run reaches the same model as training it in one go.
+    ("run.train.resume", (RECORD,)),
     ("run.train*", ("recipe",)),
     # A step is a tool and its flags, so the score-time components of a step are matched by
     # the flag names of the tools that read a model. target-mode names the quantity and the

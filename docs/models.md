@@ -534,6 +534,13 @@ The base loss must read its log counts as `log(count + pseudocount)` (the MSE-mu
 family); a Poisson or negative-binomial objective is refused, because the terms would
 compare values on another scale.
 
+Two limits worth knowing. A saved basis is checked against the number of tasks the model
+predicts, not against their names: a lineage or PCA basis saved in another task order would
+train on the wrong contrasts, so save it from the sorted names of `data_config.targets`. And
+`alpha: adaptive` belongs next to `base_loss_cls`, not inside `base_loss_args`: the training
+code resolves the sentinel in the top level of `loss_args` only, and a composed objective
+refuses it inside `base_loss_args` rather than letting the string reach the base loss.
+
 ### Independent one-versus-rest evaluation and attribution
 
 `cerberus.one_vs_rest_contrast(values)` subtracts the mean of the other tasks

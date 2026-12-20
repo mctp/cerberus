@@ -51,7 +51,12 @@ from typing import Any
 import torch
 from _heldout_cli import add_heldout_arguments, fold_model, split_loader, trained_folds
 from _loci_cli import Locus, add_loci_arguments, listed_loci, specific_loci
-from _readout_cli import add_basis_arguments, add_quantity_arguments, named_quantity
+from _readout_cli import (
+    add_basis_arguments,
+    add_expected_ig_arguments,
+    add_quantity_arguments,
+    named_quantity,
+)
 from _step_cli import StepParser, add_run_dir_argument, write_record
 
 import cerberus
@@ -77,9 +82,6 @@ _MODES: dict[str, ReadoutMode] = {"absolute": "absolute", "one_vs_rest": "mean_o
 def named_modes(args: argparse.Namespace) -> list[ReadoutMode]:
     """The readout modes ``--basis`` names: a row of each basis, in the order given."""
     return [_MODES[name] for name in (args.basis or _MODES)]
-
-
-_IG_ENGINES = ("auto", "captum", "backend")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -130,30 +132,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Positions substituted by each of the three other bases (default: 32).",
     )
 
-    estimator = parser.add_argument_group("expected integrated gradients")
-    estimator.add_argument(
+    add_expected_ig_arguments(parser, steps=100)
+    parser.add_argument(
         "--no-expected-ig",
         action="store_true",
         help="Leave out the expected-IG and path-gradient rows.",
-    )
-    estimator.add_argument(
-        "--n-references",
-        type=int,
-        default=25,
-        help="Shuffled references per locus (default: 25).",
-    )
-    estimator.add_argument(
-        "--ig-steps",
-        type=int,
-        default=100,
-        help="Integration steps per reference (default: 100).",
-    )
-    estimator.add_argument(
-        "--ig-engine",
-        choices=_IG_ENGINES,
-        default="auto",
-        help="What integrates the gradients: captum, the backend's own loop, or auto "
-        "(Captum when it is installed). Default: auto.",
     )
     parser.add_check(_check_numbers)
     return parser

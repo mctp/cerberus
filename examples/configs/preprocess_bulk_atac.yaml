@@ -10,8 +10,8 @@
 # (`peaks: [LNCaP=lncap_peaks.narrowPeak, ...]`).
 #
 # `normalize` is the same step as in preprocess_scatac.yaml: it fits one scale per track on
-# the training folds of the split the model trains on, and writes data_config.yaml. run.handoff
-# names that file, so this stage and training run in one invocation.
+# the training folds of the split the model trains on, and writes data_config.yaml, which
+# the training invocation takes as one of its configuration files.
 
 preprocess:
   tracks:

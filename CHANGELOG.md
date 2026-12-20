@@ -44,6 +44,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tools/_readout_cli.py` gains the two halves of a readout for such a tool
   (`add_quantity_arguments`, `add_basis_arguments`), and
   `tools/_heldout_cli.py` the loader of one fold's model (`fold_model`).
+- **What an independent review found in the new tools and checks.** A fresh
+  agent read this stretch against the plan; the findings are fixed with the
+  tests that would have caught them. The output contract refused two valid
+  combinations (`BPAITACPoissonNLLLoss`, which reads a profile and a count,
+  and the `Coupled*` losses, which read log rates whatever their parent
+  reads). `compare_runs` raised on a metric a tool could not compute at a
+  locus, dropped the per-row contrast metrics (`bases.<basis>.rows`), split a
+  metric whose interval was `null` into keys that could not line up, and
+  compared only the keys both configurations had, so a value written in one
+  run and defaulted in the other was never a difference; it now warns when
+  two results were not measured the same way. `bulk_insertions` held a dense
+  array per chromosome (25 GB for hg38 per BAM), read every contig of a sizes
+  file because `--species` could not be given with it, and on a rerun
+  rewrote `group_summary.tsv` and `insertion_qc.json` from the groups of that
+  invocation only. `train_multi` accepted a checkpoint path, which would have
+  continued every fold from one fold's weights. A composed objective refuses
+  `adaptive` inside `base_loss_args`, where it would have reached the base
+  loss as a string. A table of loci may not list one region twice, and
+  `run.train.resume` is mapped in `cerberus.components`. The estimator flags
+  (`--n-references`, `--ig-steps`, `--ig-engine`) are defined once in
+  `tools/_readout_cli.py` and taken by the three tools that integrate
+  gradients.
 - **The documented path is the configuration entry.** `README.md`,
   `docs/README.md` and `docs/usage.md` now lead with
   `tools/run_experiment.py` and the example configuration files, and

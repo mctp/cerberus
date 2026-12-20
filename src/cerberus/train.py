@@ -476,7 +476,9 @@ def train_single(
         resume: Continue an interrupted run from its last checkpoint
             (:func:`resume_checkpoint`): ``True`` takes the newest ``last.ckpt`` of this
             fold and trains from scratch when there is none, so the same command can be
-            run again after an interruption; a path takes that checkpoint.
+            run again after an interruption; a path takes that checkpoint. With
+            ``run.multi`` the entry refuses a run whose first fold has finished, so
+            ``resume`` continues the fold that was interrupted, not the ones after it.
         seed: Random seed for data sampling. Must be deterministic across DDP
             ranks (default: 42).
         **trainer_kwargs: Additional arguments passed to pl.Trainer.
@@ -601,6 +603,9 @@ def train_multi(
             using the best checkpoint (default: False).
         seed: Random seed for data sampling. Must be deterministic across DDP
             ranks (default: 42).
+        resume: Continue each fold from its own last checkpoint (``True``). A path is
+            refused: one checkpoint cannot continue several folds, and the fold it came
+            from has seen the held-out regions of the others.
         **trainer_kwargs: Additional arguments passed to pl.Trainer.
 
     Returns:
@@ -609,6 +614,12 @@ def train_multi(
     k = genome_config.fold_args["k"]
     trainers = []
 
+    if resume is not True and resume:
+        raise ValueError(
+            "train_multi resumes each fold from its own last checkpoint; a path would "
+            "continue every fold from one checkpoint, which has seen the held-out regions "
+            "of the others. Use resume=True"
+        )
     for i in range(k):
         test_fold = i
         val_fold = (i + 1) % k

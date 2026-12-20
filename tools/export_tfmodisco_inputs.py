@@ -45,7 +45,12 @@ from typing import Any
 
 import numpy as np
 import torch
-from _readout_cli import NamedReadout, add_readout_arguments, named_readout
+from _readout_cli import (
+    NamedReadout,
+    add_expected_ig_arguments,
+    add_readout_arguments,
+    named_readout,
+)
 from _step_cli import StepParser
 from torch.utils.data import DataLoader
 
@@ -248,26 +253,9 @@ def build_parser() -> argparse.ArgumentParser:
             "input_x_gradient) need the readout named by --quantity."
         ),
     )
-    parser.add_argument(
-        "--ig-steps",
-        type=int,
-        default=64,
-        help="Integration steps, for integrated_gradients and expected_ig.",
-    )
-    parser.add_argument(
-        "--n-references",
-        type=int,
-        default=25,
-        help="Shuffled references per sequence, for expected_ig (default: 25). Each one "
-        "is seeded by --seed plus the index of the sequence.",
-    )
-    parser.add_argument(
-        "--ig-engine",
-        choices=("auto", "captum", "backend"),
-        default="auto",
-        help="What integrates the gradients of expected_ig: captum, the readout's own "
-        "gradients, or auto (Captum when it is installed). Default: auto.",
-    )
+    # --ig-steps is the step count of both integrated_gradients and expected_ig here; the
+    # default is the one this tool has always used.
+    add_expected_ig_arguments(parser, steps=64, group="")
     parser.add_argument(
         "--ig-internal-batch-size",
         type=int,

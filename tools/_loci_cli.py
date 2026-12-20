@@ -59,8 +59,12 @@ class Locus:
 
     @property
     def block(self) -> str:
-        """The 1-Mb block of the locus, ``chrom:index``."""
-        chrom, coordinates = self.name.split(":")
+        """The 1-Mb block of the locus, ``chrom:index``.
+
+        The name is split at its last colon, so a contig whose own name holds one
+        (``HLA-A*01:01:01:01``) keeps it.
+        """
+        chrom, _, coordinates = self.name.rpartition(":")
         return f"{chrom}:{int(coordinates.split('-')[0]) // BLOCK_SIZE}"
 
     def record(self) -> dict[str, Any]:
@@ -241,8 +245,8 @@ def listed_loci(
         fold: Index of the held-out fold that is scored.
 
     Raises:
-        ValueError: If a column is missing, a task is unknown, no locus of the table lies
-            in the fold, or a sequence has an undefined base.
+        ValueError: If a column is missing, a task is unknown, a region is listed twice, no
+            locus of the table lies in the fold, or a sequence has an undefined base.
     """
     with path.open(newline="") as handle:
         rows = list(csv.DictReader(handle, delimiter="\t"))
@@ -268,6 +272,11 @@ def listed_loci(
         x = _one_hot(region["inputs"])
         if x is None:
             raise ValueError(f"{path}: the sequence of {name} has an undefined base")
+        if any(locus.name == name for locus in loci):
+            raise ValueError(
+                f"{path}: {name} is listed twice. A locus is scored for one task, and the "
+                "rows of two runs are paired by its name"
+            )
         loci.append(Locus(name, x, row["task"]))
     if not loci:
         raise ValueError(f"No locus of {path} lies in the held-out fold {fold}")

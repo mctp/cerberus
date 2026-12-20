@@ -175,6 +175,27 @@ def results(run_dir: Path) -> dict[str, dict[str, Any]]:
     return found
 
 
+#: What a result file says about how it was measured, outside its folds.
+MEASUREMENT = ("split", "seed", "loci", "modes", "edits", "expected_ig", "quantity")
+
+
+def how_measured(
+    a: Mapping[str, Any], b: Mapping[str, Any]
+) -> dict[str, tuple[Any, Any]]:
+    """Where two results of the same step were not measured the same way.
+
+    A step records what it read and how (the split, the seed, the loci, the settings of the
+    estimator). Two files that differ there are not comparable, however well their numbers
+    line up.
+    """
+    return {
+        key: (a.get(key), b.get(key))
+        for key in MEASUREMENT
+        if key in a or key in b
+        if a.get(key) != b.get(key)
+    }
+
+
 def numbers(fold: Mapping[str, Any], prefix: str = "") -> dict[str, float]:
     """Every number of one fold of a result, by its dotted path.
 
@@ -276,6 +297,17 @@ def compare(run_dir: Path, against: Path, args: argparse.Namespace) -> dict[str,
         )
     compared: dict[str, Any] = {}
     for name in shared_files:
+        measured = how_measured(mine[name], theirs[name])
+        if measured:
+            logger.warning(
+                "%s was measured differently in the two runs: %s. Its numbers are put "
+                "next to each other all the same",
+                name,
+                "; ".join(
+                    f"{key}: {here!r} against {there!r}"
+                    for key, (here, there) in measured.items()
+                ),
+            )
         per_fold: dict[str, Any] = {}
         for fold in sorted(folds):
             a = mine[name]["folds"].get(str(fold))
@@ -298,6 +330,8 @@ def compare(run_dir: Path, against: Path, args: argparse.Namespace) -> dict[str,
             per_fold[str(fold)] = cell
         if per_fold:
             compared[name] = per_fold
+            if measured:
+                compared[name]["measured_differently"] = measured
     return {
         "against": str(against),
         "configurations": {"run": here_from, "against": there_from},

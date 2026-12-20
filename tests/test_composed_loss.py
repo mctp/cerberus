@@ -65,7 +65,8 @@ def test_a_one_vs_rest_huber_term_is_the_one_vs_rest_loss():
     )
     components = composed.loss_components(outputs, targets)
     assert components["one_vs_rest_huber_loss"] == pytest.approx(
-        float(reference.loss_components(outputs, targets)["differential_loss"]), rel=1e-6
+        float(reference.loss_components(outputs, targets)["differential_loss"]),
+        rel=1e-6,
     )
 
 
@@ -91,7 +92,11 @@ def test_a_linear_cosine_term_is_the_cosine_loss():
     """The cosine term is not relative to the count weight: scale='absolute'."""
     outputs, targets = _batch(2)
     composed = _composed(
-        basis="absolute", space="linear", distance="cosine", weight=0.3, scale="absolute"
+        basis="absolute",
+        space="linear",
+        distance="cosine",
+        weight=0.3,
+        scale="absolute",
     )
     reference = MultitaskBPNetCosineLoss(
         alpha=0.7, beta=1.3, cosine_weight=0.3, count_pseudocount=PSEUDOCOUNT
@@ -171,7 +176,9 @@ def test_a_term_is_three_choices():
     assert (term.name, term.scale) == ("pairwise_l1", "count")
     outputs, targets = _batch(6)
     predicted, observed = term.vectors(outputs.log_counts, targets, PSEUDOCOUNT)
-    assert predicted.shape == observed.shape == (BATCH, TASKS)  # one row per pair of three
+    assert (
+        predicted.shape == observed.shape == (BATCH, TASKS)
+    )  # one row per pair of three
     assert term.contrast_basis(TASKS).names == ("0_minus_1", "0_minus_2", "1_minus_2")
 
 
@@ -212,3 +219,15 @@ def test_a_single_task_model_has_no_cross_task_term():
     targets = torch.rand(BATCH, 1, BINS, generator=generator) * 10
     with pytest.raises(ValueError, match="tasks >= 2"):
         _composed().loss_components(outputs, targets)
+
+
+def test_the_adaptive_sentinel_belongs_next_to_base_loss_cls():
+    """``cerberus.train`` resolves ``adaptive`` in the top level of ``loss_args``; inside
+    ``base_loss_args`` it would reach the base loss as the string."""
+    with pytest.raises(ValueError, match="resolved from the training fold"):
+        ComposedLoss(base_loss_args={"alpha": "adaptive", "beta": 1.0})
+    # Where the entry resolves it, the number reaches the base loss and the terms read it.
+    composed = ComposedLoss(
+        alpha=0.7, beta=1.3, terms=[{"basis": "one_vs_rest", "distance": "huber"}]
+    )
+    assert composed.base.count_weight == 0.7

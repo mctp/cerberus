@@ -55,7 +55,12 @@ import numpy as np
 import torch
 from _heldout_cli import add_heldout_arguments, fold_model, split_loader, trained_folds
 from _loci_cli import add_loci_arguments, first_loci
-from _readout_cli import add_readout_arguments, named_quantity, named_row
+from _readout_cli import (
+    add_expected_ig_arguments,
+    add_readout_arguments,
+    named_quantity,
+    named_row,
+)
 from _step_cli import StepParser, add_run_dir_argument, write_record
 
 import cerberus
@@ -69,8 +74,6 @@ from cerberus.train import resolve_folds
 from cerberus.utils import resolve_device
 
 logger = logging.getLogger(__name__)
-
-_IG_ENGINES = ("auto", "captum", "backend")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -92,32 +95,15 @@ def build_parser() -> argparse.ArgumentParser:
     add_loci_arguments(parser, specific=False, default=20)
     add_readout_arguments(parser)
 
-    estimator = parser.add_argument_group("expected integrated gradients")
-    estimator.add_argument(
-        "--n-references",
-        type=int,
-        default=25,
-        help="Shuffled references per locus, the number that is checked (default: 25).",
-    )
-    estimator.add_argument(
-        "--ig-steps",
-        type=int,
-        default=25,
-        help="Integration steps per reference, the number that is checked (default: 25).",
-    )
-    estimator.add_argument(
+    # The setting that is checked: fewer steps than the panel integrates with, which is
+    # the point of the check.
+    add_expected_ig_arguments(parser, steps=25)
+    parser.add_argument(
         "--ig-steps-fine",
         type=int,
         default=None,
         help="The larger number of steps the map is compared with. Default: four times "
         "--ig-steps.",
-    )
-    estimator.add_argument(
-        "--ig-engine",
-        choices=_IG_ENGINES,
-        default="auto",
-        help="What integrates the gradients: captum, the backend's own loop, or auto "
-        "(Captum when it is installed). Default: auto.",
     )
     parser.add_check(_check_numbers)
     return parser
