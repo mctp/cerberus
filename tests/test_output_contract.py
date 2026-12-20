@@ -11,8 +11,11 @@ import pytest
 import torch
 
 from cerberus.loss import (
+    BPAITACPoissonNLLLoss,
     ComposedLoss,
     CosineMSELogLoss,
+    CoupledMSEMultinomialLoss,
+    CoupledPoissonMultinomialLoss,
     DalmatianLoss,
     LogCountSoftmaxKLLoss,
     MSEMultinomialLoss,
@@ -46,12 +49,17 @@ TABLE = [
     (
         ProfileCountOutput,
         [BPNet, MultitaskBPNet, Pomeranian, MultitaskChromBPNet],
-        [MSEMultinomialLoss],
+        [MSEMultinomialLoss, BPAITACPoissonNLLLoss],
         [BPNetMetricCollection, PomeranianMetricCollection, DefaultMetricCollection],
     ),
     (LogCountOutput, [AlphaGenomeFinetune], [LogCountSoftmaxKLLoss], [LogCountRegressionMetricCollection]),
     (PeakRegressionOutput, [DeepPBMC], [CosineMSELogLoss], [DeepPBMCMetricCollection]),
-    (ProfileLogRates, [GlobalProfileCNN, ConvNeXtDCNN], [ProfilePoissonNLLLoss], [DefaultMetricCollection]),
+    (
+        ProfileLogRates,
+        [GlobalProfileCNN, ConvNeXtDCNN],
+        [ProfilePoissonNLLLoss, CoupledMSEMultinomialLoss, CoupledPoissonMultinomialLoss],
+        [DefaultMetricCollection],
+    ),
     (FactorizedProfileCountOutput, [Dalmatian], [DalmatianLoss], [BPNetMetricCollection]),
 ]  # fmt: skip
 
@@ -102,6 +110,21 @@ def test_a_wrapper_reads_what_it_wraps():
     assert accepted_outputs(composed) == accepted_outputs(wrapper)
     # The class alone holds no wrapped loss, so it declares nothing.
     assert accepted_outputs(UncertaintyWeightedLoss) is None
+
+
+def test_a_coupled_loss_does_not_inherit_what_its_parent_reads():
+    """``CoupledMSEMultinomialLoss`` is an ``MSEMultinomialLoss`` that refuses the output
+    its parent reads: the declaration follows the guard, not the class hierarchy."""
+    assert accepted_outputs(CoupledMSEMultinomialLoss) == (ProfileLogRates,)
+    assert accepted_outputs(MSEMultinomialLoss) == (
+        ProfileCountOutput,
+        FactorizedProfileCountOutput,
+    )
+    with pytest.raises(ValueError, match="returns ProfileCountOutput"):
+        check_output_contract(MultitaskBPNet, CoupledMSEMultinomialLoss())
+    # And the loss that reads a profile and a count is not in the log-rates row.
+    assert accepted_outputs(BPAITACPoissonNLLLoss) == (ProfileCountOutput,)
+    assert check_output_contract(MultitaskChromBPNet, BPAITACPoissonNLLLoss())
 
 
 def test_a_part_that_declares_nothing_is_left_alone():

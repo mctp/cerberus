@@ -395,14 +395,17 @@ evaluate:
   `protocol also differs`. A run the entry trained is read from its `train.yaml` (what was
   asked); a run trained by a `tools/train_*.py` from the `hparams.yaml` Lightning wrote for
   its first trained fold (what was built), read as a file, without building the model. Two
-  runs recorded different ways are compared on the keys they share.
+  runs recorded the same way are compared on every key, so a value one of them wrote and the
+  other left to its default is reported; two recorded different ways are compared on the
+  keys both files have, and the table says so.
 - **The numbers.** Every result a step of either run wrote — a JSON file under the run
   directory whose top level has `run_dir` and `folds` — paired by its path relative to the
   run directory. A cell that holds an estimate with its interval is read as the estimate, so
   `summary.absolute.occlusion.readout_drop` is one row of the table.
 - **The paired difference.** Where both runs wrote per-locus rows (the edit panel, the
   attribution checks), the difference is taken on the loci both scored and averaged with a
-  95% interval from resampling 1-Mb genomic blocks. This is the number to read: a difference
+  95% interval from resampling 1-Mb genomic blocks. A locus whose value a tool could not
+  compute (`null` in the file) is left out of that metric. This is the number to read: a difference
   of two means over different loci is not comparable, and the interval says whether the
   per-locus difference is larger than the sample of loci. It covers the sample of loci only,
   not the training seed.

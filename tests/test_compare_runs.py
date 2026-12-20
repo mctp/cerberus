@@ -186,12 +186,23 @@ def test_the_verdict_names_the_component_that_differs():
     assert shared_components(_CONFIG, _CONFIG)["label"] == "identical"
 
 
-def test_a_key_only_one_configuration_has_is_not_a_difference():
-    """A run recorded as hparams.yaml and a run recorded as an experiment configuration are
-    compared on the keys they have in common."""
+def test_a_key_only_one_run_wrote_is_a_difference():
+    """Two runs recorded the same way: a value one of them wrote and the other left to its
+    default is a difference of design, and is reported."""
     other = {**_CONFIG, "run": {"dir": "elsewhere", "multi": True}}
     changed = shared_components(_CONFIG, other)
+    assert changed["label"] == "protocol differs; no component differs"  # run.multi
+    assert changed["shared_keys_only"] is False
+    assert changed["changed"]["protocol"] == [["run.multi", None, True]]
+
+
+def test_two_runs_recorded_different_ways_are_compared_on_what_they_share():
+    """An experiment configuration against a hparams.yaml: a key the other format does not
+    write is not a difference of design."""
+    other = {**_CONFIG, "run": {"dir": "elsewhere", "multi": True}}
+    changed = shared_components(_CONFIG, other, shared_keys=True)
     assert changed["label"] == "identical"
+    assert changed["shared_keys_only"] is True
     # model_config (four leaves, loss_args.alpha among them), train_config and seed.
     assert changed["n_keys_compared"] == 6
 
@@ -241,3 +252,51 @@ def test_runs_that_share_no_fold_are_refused(tmp_path: Path):
     args = build_parser().parse_args(["--run-dir", str(here), "--against", str(there)])
     with pytest.raises(ValueError, match="share no trained fold"):
         compare(here, there, args)
+
+
+# ---------------------------------------------------------------- values a tool could not compute
+
+
+def test_a_metric_that_is_null_in_either_run_is_left_out():
+    """``write_record`` writes a value that is not finite as ``null``; a locus whose value
+    is missing on either side is left out of that metric instead of raising."""
+    a = _rows([0.3, 0.4, 0.5])
+    b = _rows([0.1, 0.2, 0.3])
+    a[0]["readout_drop"] = None  # the tool could not compute it at that locus
+    cell = paired(a, b)["absolute.occlusion.readout_drop"]
+    assert cell["n"] == 2 and cell["mean"] == pytest.approx(0.2)
+    # Every locus null on one side: the metric is left out, not reported as zero.
+    for row in b:
+        row["readout_drop"] = None
+    assert paired(a, b) == {}
+
+
+def test_the_rows_of_a_contrast_basis_are_numbers_not_loci():
+    """``rows`` of a fold holds loci and is paired; ``bases.<basis>.rows`` holds the
+    correlation of every row of the basis, and belongs in the table."""
+    fold = {
+        "n_regions": 10,
+        "bases": {
+            "pairwise": {
+                "kind": "pairwise",
+                "rows": {"a_minus_b": {"pearson": 0.5, "spearman": 0.4}},
+                "mean": {"pearson": 0.5, "spearman": 0.4},
+            }
+        },
+        "rows": [{"locus": "chr1:1-2", "drop": 1.0}],
+    }
+    assert numbers(fold) == {
+        "n_regions": 10.0,
+        "bases.pairwise.rows.a_minus_b.pearson": 0.5,
+        "bases.pairwise.rows.a_minus_b.spearman": 0.4,
+        "bases.pairwise.mean.pearson": 0.5,
+        "bases.pairwise.mean.spearman": 0.4,
+    }
+
+
+def test_an_estimate_whose_interval_is_null_is_still_one_number():
+    """A bootstrap over loci that are all non-finite writes null bounds; the cell still
+    collapses, so the metric lines up with the same metric of the other run."""
+    cell = {"mean": 0.5, "low": None, "high": None, "n": 0, "n_blocks": 0}
+    assert numbers({"summary": {"drop": cell}}) == {"summary.drop": 0.5}
+    assert numbers({"summary": {"drop": {**cell, "mean": None}}}) == {}

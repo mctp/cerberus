@@ -53,12 +53,16 @@ from cerberus.interpret import paired_difference
 
 logger = logging.getLogger(__name__)
 
-#: Keys of a result file that hold per-locus rows rather than one number.
+#: Key of a fold that holds its per-locus rows rather than numbers.
 ROWS = "rows"
 
-#: The value of a cell that holds an estimate and its interval (``block_bootstrap_mean``,
-#: ``block_bootstrap_ratio``, the summary of the attribution checks). The siblings of the
-#: estimate describe the same number, so the table reads the estimate alone.
+#: A cell that holds an estimate with its interval, by the keys it may have: the estimate
+#: is the number the table reads, and the others describe the same number.
+ESTIMATE_KEYS = frozenset(
+    {"mean", "ratio", "low", "high", "n", "n_blocks", "median", "min", "max", "sd"}
+)
+
+#: The estimate of such a cell, in the order it is looked for.
 ESTIMATE = ("mean", "ratio")
 
 
@@ -112,23 +116,34 @@ def configuration(run_dir: Path) -> tuple[dict[str, Any], str]:
     return yaml.safe_load(built[-1].read_text()), str(built[-1])
 
 
-def shared_components(a: Mapping[str, Any], b: Mapping[str, Any]) -> dict[str, Any]:
+def shared_components(
+    a: Mapping[str, Any], b: Mapping[str, Any], *, shared_keys: bool = False
+) -> dict[str, Any]:
     """The components that differ between two configurations, and the verdict.
 
-    Keys that only one configuration has are left out when the two were recorded different
-    ways (one as an experiment configuration, one as ``hparams.yaml``): a key the other
-    format does not write is not a difference of design.
+    Args:
+        a: The configuration of the run that is reported.
+        b: The configuration of the baseline.
+        shared_keys: Compare the keys both configurations have and leave the rest out. That
+            is right for two runs recorded different ways (one as an experiment
+            configuration, one as a ``hparams.yaml``), where a key the other format does not
+            write is not a difference of design. For two runs recorded the same way a key
+            that only one of them has **is** a difference — a value written in one run and
+            left to its default in the other — and is reported.
     """
-    top = set(components.flatten(a)) & set(components.flatten(b))
-    kept_a = {key: value for key, value in components.flatten(a).items() if key in top}
-    kept_b = {key: value for key, value in components.flatten(b).items() if key in top}
-    changed = components.diff(_nest(kept_a), _nest(kept_b))
+    flat_a, flat_b = components.flatten(a), components.flatten(b)
+    kept = set(flat_a) & set(flat_b) if shared_keys else set(flat_a) | set(flat_b)
+    changed = components.diff(
+        _nest({key: value for key, value in flat_a.items() if key in kept}),
+        _nest({key: value for key, value in flat_b.items() if key in kept}),
+    )
     return {
         "label": components.label(changed),
         "changed": {
             unit: [list(row) for row in rows] for unit, rows in changed.items()
         },
-        "n_keys_compared": len(top),
+        "n_keys_compared": len(kept),
+        "shared_keys_only": shared_keys,
     }
 
 
@@ -163,22 +178,25 @@ def results(run_dir: Path) -> dict[str, dict[str, Any]]:
 def numbers(fold: Mapping[str, Any], prefix: str = "") -> dict[str, float]:
     """Every number of one fold of a result, by its dotted path.
 
-    Per-locus rows are left out, and a cell that holds an estimate with its interval is read
-    as the estimate: ``summary.absolute.occlusion.readout_drop`` is the mean of that cell,
-    not five rows of mean, low, high and counts.
+    The per-locus rows of the fold are left out (they are paired instead, see :func:`paired`),
+    and a cell that holds an estimate with its interval is read as the estimate:
+    ``summary.absolute.occlusion.readout_drop`` is the mean of that cell, not five rows of
+    mean, low, high and counts. A cell is recognized by the keys it has, so a run whose
+    interval is ``null`` (every locus non-finite) is still read as one number and still lines
+    up with the other run.
     """
     flat: dict[str, float] = {}
     for key, value in fold.items():
-        if key == ROWS:
-            continue
+        if key == ROWS and not prefix:
+            continue  # the rows of the fold; a "rows" of a basis holds numbers
         path = f"{prefix}{key}"
         if isinstance(value, Mapping):
             estimate = next((name for name in ESTIMATE if name in value), None)
-            if estimate is not None and all(
-                isinstance(v, (int, float)) and not isinstance(v, bool)
-                for v in value.values()
-            ):
-                flat[path] = float(value[estimate])
+            if estimate is not None and set(value) <= ESTIMATE_KEYS:
+                if isinstance(value[estimate], (int, float)) and not isinstance(
+                    value[estimate], bool
+                ):
+                    flat[path] = float(value[estimate])
             else:
                 flat |= numbers(value, f"{path}.")
         elif isinstance(value, bool):
@@ -215,7 +233,15 @@ def paired(
         }
         for metric in sorted(metrics):
             name = ".".join(part for part in (mode, method, metric) if part)
-            differences[name] = paired_difference(in_a, in_b, metric, method, mode)
+            # A value a tool could not compute is null in the file; a locus whose value is
+            # missing on either side is left out of that metric, as a non-finite value is.
+            finite_a = [row for row in in_a if isinstance(row.get(metric), float)]
+            finite_b = [row for row in in_b if isinstance(row.get(metric), float)]
+            if not finite_a or not finite_b:
+                continue
+            differences[name] = paired_difference(
+                finite_a, finite_b, metric, method, mode
+            )
     return differences
 
 
@@ -223,6 +249,18 @@ def compare(run_dir: Path, against: Path, args: argparse.Namespace) -> dict[str,
     """One comparison: the components, the numbers of each result, and paired differences."""
     here, here_from = configuration(run_dir)
     there, there_from = configuration(against)
+    # Two runs recorded different ways (an experiment configuration against a hparams.yaml)
+    # are compared on the keys they share; two of a kind on every key.
+    shared_keys = here_from.endswith("train.yaml") != there_from.endswith("train.yaml")
+    if shared_keys:
+        logger.warning(
+            "%s and %s recorded their design differently (%s against %s); the components "
+            "are compared on the keys both files have",
+            run_dir,
+            against,
+            Path(here_from).name,
+            Path(there_from).name,
+        )
     folds = set(trained_folds(run_dir, args.fold)) & set(
         trained_folds(against, args.fold)
     )
@@ -263,7 +301,7 @@ def compare(run_dir: Path, against: Path, args: argparse.Namespace) -> dict[str,
     return {
         "against": str(against),
         "configurations": {"run": here_from, "against": there_from},
-        "components": shared_components(here, there),
+        "components": shared_components(here, there, shared_keys=shared_keys),
         "folds": sorted(folds),
         "results": compared,
         "results_only_in_run": sorted(set(mine) - set(theirs)),
@@ -278,6 +316,12 @@ def table(comparison: Mapping[str, Any]) -> list[str]:
         "",
         f"- components: {comparison['components']['label']}",
     ]
+    if comparison["components"]["shared_keys_only"]:
+        lines.append(
+            "  - the runs recorded their design differently; only the "
+            f"{comparison['components']['n_keys_compared']} keys both files have "
+            "were compared"
+        )
     for unit, rows in comparison["components"]["changed"].items():
         for key, here, there in rows:
             lines.append(f"  - {unit}: {key}: {here!r} vs {there!r}")

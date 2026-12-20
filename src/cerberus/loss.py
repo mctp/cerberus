@@ -341,7 +341,7 @@ class BPAITACPoissonNLLLoss(nn.Module):
 
     #: Output types this loss reads (``cerberus.output.check_output_contract``). The
     #: type is compared exactly, so a subclass on another scale is refused.
-    accepts: ClassVar[tuple[type, ...]] = (ProfileLogRates,)
+    accepts: ClassVar[tuple[type, ...]] = (ProfileCountOutput,)
 
     uses_count_pseudocount: bool = False
 
@@ -652,6 +652,10 @@ class CoupledMSEMultinomialLoss(MSEMultinomialLoss):
     Does NOT accept ProfileCountOutput (to avoid ambiguity with MSEMultinomialLoss).
     """
 
+    #: A coupled loss reads the binned log rates, not the profile and count of
+    #: its parent: it refuses a ProfileCountOutput by hand as well.
+    accepts: ClassVar[tuple[type, ...]] = (ProfileLogRates,)
+
     def loss_components(
         self, outputs: object, targets: torch.Tensor, **kwargs: object
     ) -> dict[str, torch.Tensor]:
@@ -846,6 +850,10 @@ class CoupledPoissonMultinomialLoss(PoissonMultinomialLoss):
     Does NOT accept ProfileCountOutput (to avoid ambiguity with PoissonMultinomialLoss).
     """
 
+    #: A coupled loss reads the binned log rates, not the profile and count of
+    #: its parent: it refuses a ProfileCountOutput by hand as well.
+    accepts: ClassVar[tuple[type, ...]] = (ProfileLogRates,)
+
     def loss_components(
         self, predictions: object, targets: torch.Tensor, **kwargs: object
     ) -> dict[str, torch.Tensor]:
@@ -953,6 +961,10 @@ class CoupledNegativeBinomialMultinomialLoss(NegativeBinomialMultinomialLoss):
     Negative Binomial Multinomial Loss (Coupled).
     Mathematically equivalent to NegativeBinomialMultinomialLoss but derives counts from log_rates.
     """
+
+    #: A coupled loss reads the binned log rates, not the profile and count of
+    #: its parent: it refuses a ProfileCountOutput by hand as well.
+    accepts: ClassVar[tuple[type, ...]] = (ProfileLogRates,)
 
     def loss_components(
         self, predictions: object, targets: torch.Tensor, **kwargs: object
