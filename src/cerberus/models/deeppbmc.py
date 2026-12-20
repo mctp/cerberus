@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import cast
+from typing import ClassVar, cast
 
 import torch
 import torch.nn as nn
@@ -241,6 +241,9 @@ class DeepPBMCMetricCollection(MetricCollection):
     base-resolution ``(B, C, L)`` targets once before dispatching matching
     ``(B, C)`` tensors to every metric.
     """
+
+    #: Output types this collection reads (``cerberus.output.check_output_contract``).
+    accepts: ClassVar[tuple[type, ...]] = (PeakRegressionOutput,)
 
     def __init__(self, multiplier: float = 1000.0) -> None:
         if multiplier <= 0:

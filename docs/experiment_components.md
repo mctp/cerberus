@@ -293,10 +293,18 @@ the same way. A shell script has no parser to ask, and the dry run names such a 
 
 ## Output contracts
 
-A combination trains when its parts accept the same output type. For the two count-only types
-the scale of the value matters as well, and nothing checks it: a `LogCountOutput` is a
-`PeakRegressionOutput`, so the losses and metric collections of either row also run on the
-other and read its values on the wrong scale. Pair them as the rows do.
+A combination trains when its parts accept the same output type, and the entry refuses one
+that does not: `cerberus.output.check_output_contract` reads the type a model returns from
+its own `forward` annotation and the types a loss or a metric collection declares
+(`accepts`, or `accepts_from` for a wrapper), and `CerberusModule` calls it before training,
+so every entry is covered. The type is compared **exactly**, not by subclass, because that is
+the mismatch that trains without an error: a `LogCountOutput` is a `PeakRegressionOutput`,
+but one holds log counts and the other counts, so a loss of either row runs on the other and
+reads its values on the wrong scale. `cerberus.module.check_task_count` likewise refuses a
+loss or a collection built for another number of tasks than the model predicts
+(`loss_args.num_tasks`). A part that declares nothing is left alone, so a model or a loss
+from outside the package still trains. The rows below are what the code declares, and
+`tests/test_output_contract.py` holds it to them.
 
 | Output type | Models that return it | Bias wrapper | Losses | Metric collections | Readout quantities |
 |---|---|---|---|---|---|

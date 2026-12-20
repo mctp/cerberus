@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import dataclasses
+import inspect
 import logging
+import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -713,3 +715,110 @@ def compute_obs_total_log_counts(
         return torch.log(obs_total + pseudocount)
     else:
         return torch.log(obs_total.clamp_min(1.0))
+
+
+# ---------------------------------------------------------------------------
+# Output contracts: the type a model returns, and the types a loss or a metric
+# collection reads. Checked before training (``cerberus.module.CerberusModule``).
+# ---------------------------------------------------------------------------
+
+
+def declared_output(model: type | object) -> type | None:
+    """The :class:`ModelOutput` type a model returns, from its ``forward`` annotation.
+
+    Every model of ``cerberus.models`` annotates the return type of ``forward``, so the
+    contract is read from the model itself and no model has to declare it twice. A wrapper
+    that returns whatever it wraps (a bias wrapper around another model) says so with
+    ``output_type``, a class attribute naming the attribute that holds the wrapped model, or
+    with the type directly.
+
+    Returns:
+        The output type, or ``None`` when the model does not annotate one (a model from
+        outside this package, or one annotated with a plain tensor).
+    """
+    cls = model if isinstance(model, type) else type(model)
+    declared = getattr(cls, "output_type", None)
+    if isinstance(declared, type) and issubclass(declared, ModelOutput):
+        return declared
+    if isinstance(declared, str):  # the attribute that holds the wrapped model
+        wrapped = getattr(model, declared, None)
+        return declared_output(wrapped) if wrapped is not None else None
+    forward = getattr(cls, "forward", None)
+    if forward is None:
+        return None
+    try:
+        annotation = inspect.signature(forward).return_annotation
+    except (ValueError, TypeError):  # pragma: no cover - a builtin or a C function
+        return None
+    if isinstance(annotation, str):
+        annotation = vars(sys.modules[cls.__module__]).get(annotation)
+    return (
+        annotation
+        if isinstance(annotation, type) and issubclass(annotation, ModelOutput)
+        else None
+    )
+
+
+def accepted_outputs(part: object) -> tuple[type, ...] | None:
+    """The output types a loss or a metric collection reads, or ``None`` when it says
+    nothing.
+
+    A part declares ``accepts``, a tuple of :class:`ModelOutput` types. A wrapper that
+    forwards to another part (``UncertaintyWeightedLoss``, ``ComposedLoss``) declares
+    ``accepts_from``, the attribute that holds the part it wraps.
+    """
+    forwards = getattr(part, "accepts_from", None)
+    if isinstance(forwards, str):
+        wrapped = getattr(part, forwards, None)
+        return accepted_outputs(wrapped) if wrapped is not None else None
+    accepts = getattr(part, "accepts", None)
+    if accepts is None:
+        return None
+    types = tuple(accepts) if isinstance(accepts, (tuple, list)) else (accepts,)
+    return types if all(isinstance(one, type) for one in types) else None
+
+
+def check_output_contract(
+    model: object, loss: object = None, metrics: object = None
+) -> type | None:
+    """Refuse a combination whose parts do not read the same output type.
+
+    The type is compared exactly, not by subclass: :class:`LogCountOutput` *is* a
+    :class:`PeakRegressionOutput`, but its value is a log count and the other's is a count,
+    so a loss written for one reads the other on the wrong scale and trains quietly to the
+    wrong thing. That is the mismatch this check exists for.
+
+    A part that declares nothing is left alone: the check refuses a combination it knows to
+    be wrong, and never one it cannot read.
+
+    Args:
+        model: The model, or its class.
+        loss: The loss, if it is to be checked.
+        metrics: The metric collection, if it is to be checked.
+
+    Returns:
+        The output type of the model, or ``None`` when it does not declare one.
+
+    Raises:
+        ValueError: If the loss or the metric collection does not read that type.
+    """
+    produced = declared_output(model)
+    named = model.__name__ if isinstance(model, type) else type(model).__name__
+    if produced is None:
+        logger.debug("%s does not declare an output type", named)
+        return None
+    for name, part in (("loss", loss), ("metric collection", metrics)):
+        if part is None:
+            continue
+        accepts = accepted_outputs(part)
+        if accepts is None or produced in accepts:
+            continue
+        raise ValueError(
+            f"{named} returns {produced.__name__}, and the {name} "
+            f"{type(part).__name__} reads "
+            f"{' or '.join(one.__name__ for one in accepts)}. "
+            "The output types of a combination must be the same type, not a subclass of "
+            "one another: the value of a subclass can be on another scale (a log count "
+            "against a count), which trains without an error and without meaning."
+        )
+    return produced

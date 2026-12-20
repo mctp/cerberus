@@ -1,5 +1,5 @@
 import logging
-from typing import cast
+from typing import ClassVar, cast
 
 import torch
 import torch.nn as nn
@@ -28,7 +28,11 @@ from cerberus.metrics import (
     LogCountsPearsonCorrCoef,
     OneVsRestLogCountsMetrics,
 )
-from cerberus.output import PeakRegressionOutput, ProfileCountOutput
+from cerberus.output import (
+    FactorizedProfileCountOutput,
+    PeakRegressionOutput,
+    ProfileCountOutput,
+)
 from cerberus.quantity import (
     log_count_contrasts,
     observed_counts,
@@ -1077,6 +1081,12 @@ class BPNetMetricCollection(MetricCollection):
     Includes Decoupled Pearson Correlation and Decoupled MSE (operating on reconstructed counts).
     """
 
+    #: Output types this collection reads (``cerberus.output.check_output_contract``).
+    accepts: ClassVar[tuple[type, ...]] = (
+        ProfileCountOutput,
+        FactorizedProfileCountOutput,
+    )
+
     def __init__(
         self,
         log1p_targets: bool = False,
@@ -1114,6 +1124,12 @@ class DifferentialBPNetMetricCollection(MetricCollection):
     against the inline-derived target ``log((sum_b + pc) / (sum_a + pc))``.
     """
 
+    #: Output types this collection reads (``cerberus.output.check_output_contract``).
+    accepts: ClassVar[tuple[type, ...]] = (
+        ProfileCountOutput,
+        FactorizedProfileCountOutput,
+    )
+
     def __init__(
         self,
         cond_a_idx: int = 0,
@@ -1147,6 +1163,12 @@ class DifferentialBPNetMetricCollection(MetricCollection):
 
 class JointBPNetMetricCollection(MetricCollection):
     """Absolute profile/count metrics plus differential log-count metrics."""
+
+    #: Output types this collection reads (``cerberus.output.check_output_contract``).
+    accepts: ClassVar[tuple[type, ...]] = (
+        ProfileCountOutput,
+        FactorizedProfileCountOutput,
+    )
 
     def __init__(
         self,
@@ -1187,6 +1209,12 @@ class OneVsRestBPNetMetricCollection(MetricCollection):
     this collection is flattened by another MetricCollection. Computed result
     keys remain mse_ovr_log_counts, mae_ovr_log_counts and pearson_ovr_log_counts.
     """
+
+    #: Output types this collection reads (``cerberus.output.check_output_contract``).
+    accepts: ClassVar[tuple[type, ...]] = (
+        ProfileCountOutput,
+        FactorizedProfileCountOutput,
+    )
 
     def __init__(
         self,

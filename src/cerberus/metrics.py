@@ -1,4 +1,4 @@
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 
 import torch
 import torch.nn.functional as F
@@ -8,6 +8,8 @@ from torchmetrics.wrappers.abstract import WrapperMetric
 
 from cerberus.contrast import standard_basis
 from cerberus.output import (
+    FactorizedProfileCountOutput,
+    LogCountOutput,
     PeakRegressionOutput,
     ProfileCountOutput,
     ProfileLogits,
@@ -843,6 +845,13 @@ class DefaultMetricCollection(MetricCollection):
     Includes Pearson Correlation, Profile MSE, and Log Counts MSE.
     """
 
+    #: Output types this collection reads (``cerberus.output.check_output_contract``).
+    accepts: ClassVar[tuple[type, ...]] = (
+        ProfileCountOutput,
+        FactorizedProfileCountOutput,
+        ProfileLogRates,
+    )
+
     def __init__(
         self,
         log1p_targets: bool = False,
@@ -902,6 +911,9 @@ class LogCountRegressionMetricCollection(MetricCollection):
             :func:`cerberus.module.instantiate_metrics_and_loss`).
     """
 
+    #: Output types this collection reads (``cerberus.output.check_output_contract``).
+    accepts: ClassVar[tuple[type, ...]] = (LogCountOutput,)
+
     def __init__(
         self,
         num_tasks: int | None = None,
@@ -913,7 +925,9 @@ class LogCountRegressionMetricCollection(MetricCollection):
             "pearson_log_counts": _PairedLogCountsPearsonCorrCoef(),
         }
         if num_tasks is not None:
-            metrics["per_task_pearson_log_counts"] = _MacroPerTaskPearsonCorrCoef(num_tasks)
+            metrics["per_task_pearson_log_counts"] = _MacroPerTaskPearsonCorrCoef(
+                num_tasks
+            )
         super().__init__(metrics, compute_groups=False)
         self.count_pseudocount = float(count_pseudocount)
         self.log_counts_include_pseudocount = bool(log_counts_include_pseudocount)

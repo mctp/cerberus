@@ -24,6 +24,7 @@ from cerberus.config import (
 from cerberus.ema import ExponentialMovingAverage
 from cerberus.loss import CerberusLoss
 from cerberus.optim import build_optimizer, warmup_cosine_scheduler
+from cerberus.output import check_output_contract
 from cerberus.plots import save_count_scatter
 from cerberus.utils import import_class
 
@@ -108,6 +109,9 @@ class CerberusModule(pl.LightningModule):
                 else None,
             }
         )
+
+        check_output_contract(model, criterion, metrics)
+        check_task_count(model, criterion, metrics)
 
         self.model = model
         self.train_config = train_config
@@ -233,9 +237,7 @@ class CerberusModule(pl.LightningModule):
     ) -> torch.Tensor:
         return self._shared_step(batch, batch_idx, "val_")
 
-    def test_step(
-        self, batch: dict[str, torch.Tensor], batch_idx: int
-    ) -> torch.Tensor:
+    def test_step(self, batch: dict[str, torch.Tensor], batch_idx: int) -> torch.Tensor:
         """The loss terms and the metric collection on one batch of a held-out fold.
 
         The computation of :meth:`validation_step`, logged under ``test_``. ``trainer.test``
@@ -455,6 +457,43 @@ def instantiate(
         sampler_config=sampler_config,
         model_config=model_config,
     )
+
+
+def check_task_count(model: object, *parts: object) -> int | None:
+    """Refuse a loss or a metric collection built for another number of tasks.
+
+    A part that is told the number of tasks (``num_tasks``) is built before the first batch,
+    so a value that does not match the model's ``n_output_channels`` is found at the first
+    step at best, and quietly projects the wrong contrasts at worst. The model's own task
+    count is the one that counts.
+
+    Args:
+        model: The model, or anything with ``n_output_channels``.
+        parts: The loss and the metric collection, or whatever declares ``num_tasks``.
+
+    Returns:
+        The number of tasks of the model, or ``None`` when it does not name them.
+
+    Raises:
+        ValueError: If a part was built for another number.
+    """
+    tasks = getattr(model, "n_output_channels", None)
+    if not isinstance(tasks, int) or isinstance(tasks, bool):
+        return None
+    for part in parts:
+        declared = getattr(part, "num_tasks", None)
+        if (
+            isinstance(declared, int)
+            and not isinstance(declared, bool)
+            and declared != tasks
+        ):
+            raise ValueError(
+                f"{type(part).__name__} was built for {declared} tasks, and "
+                f"{type(model).__name__} predicts {tasks}. Write num_tasks as the "
+                "number of targets, or leave it out where the class reads it from the "
+                "model"
+            )
+    return tasks
 
 
 def _constructor_accepts(cls: type, name: str) -> bool:

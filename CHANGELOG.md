@@ -44,6 +44,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tools/_readout_cli.py` gains the two halves of a readout for such a tool
   (`add_quantity_arguments`, `add_basis_arguments`), and
   `tools/_heldout_cli.py` the loader of one fold's model (`fold_model`).
+- **Output contracts checked before training.** A combination whose parts
+  do not read the same output type now fails when the Lightning module is
+  built, not at the first step or, worse, never:
+  `cerberus.output.check_output_contract` reads the type a model returns
+  from its own `forward` annotation and the types a loss or a metric
+  collection declares (`accepts`; `accepts_from` for a wrapper such as
+  `UncertaintyWeightedLoss` or `ComposedLoss`), and compares them exactly
+  rather than by subclass. That is the mismatch the plan named as silent: a
+  `LogCountOutput` is a `PeakRegressionOutput`, but one holds log counts
+  and the other counts, so a loss of either row ran on the other and read
+  its values on the wrong scale. `cerberus.module.check_task_count` refuses
+  a part built for another number of tasks than the model predicts
+  (`loss_args.num_tasks`). A part that declares nothing is left alone.
+  `tests/conftest.py` now restores the `cerberus` logger around every test,
+  so a test that runs a tool's `main` no longer hides later `caplog`
+  assertions.
 - **`cerberus.loss.ComposedLoss`: the objective's cross-task terms come
   from the configuration.** Until now each cross-task term had a loss class
   of its own and a class added exactly one, so two terms at once, or a term

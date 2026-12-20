@@ -1,3 +1,4 @@
+import logging
 import os
 import shutil
 from pathlib import Path
@@ -5,6 +6,20 @@ from pathlib import Path
 import pytest
 
 from cerberus.download import download_dataset, download_reference_genome
+
+
+@pytest.fixture(autouse=True)
+def cerberus_logger_state():
+    """Leave the ``cerberus`` logger as the test found it.
+
+    ``cerberus.setup_logging`` adds a handler and sets ``propagate = False``, which is right
+    for a tool but hides every later ``caplog`` assertion in the same process. A test that
+    runs a tool's ``main`` therefore used to break tests that ran after it, in file order.
+    """
+    logger = logging.getLogger("cerberus")
+    state = (list(logger.handlers), logger.propagate, logger.level)
+    yield
+    logger.handlers, logger.propagate, logger.level = state
 
 
 def pytest_sessionfinish(session, exitstatus):

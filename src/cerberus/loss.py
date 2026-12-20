@@ -1,5 +1,5 @@
 from collections.abc import Mapping, Sequence
-from typing import Any, Protocol, cast
+from typing import Any, ClassVar, Protocol, cast
 
 import torch
 import torch.nn as nn
@@ -8,6 +8,7 @@ import torch.nn.functional as F
 from cerberus.contrast import ContrastBasis, standard_basis
 from cerberus.output import (
     FactorizedProfileCountOutput,
+    LogCountOutput,
     PeakRegressionOutput,
     ProfileCountOutput,
     ProfileLogRates,
@@ -109,6 +110,10 @@ class CosineMSELogLoss(nn.Module):
     ``target="mean"`` import convention.
     """
 
+    #: Output types this loss reads (``cerberus.output.check_output_contract``). The
+    #: type is compared exactly, so a subclass on another scale is refused.
+    accepts: ClassVar[tuple[type, ...]] = (PeakRegressionOutput,)
+
     uses_count_pseudocount: bool = False
 
     def __init__(
@@ -195,6 +200,10 @@ class LogCountSoftmaxKLLoss(nn.Module):
         count_pseudocount: Pseudocount of the log-count space, in target units.
     """
 
+    #: Output types this loss reads (``cerberus.output.check_output_contract``). The
+    #: type is compared exactly, so a subclass on another scale is refused.
+    accepts: ClassVar[tuple[type, ...]] = (LogCountOutput,)
+
     uses_count_pseudocount: bool = True
 
     def __init__(
@@ -270,6 +279,10 @@ class ProfilePoissonNLLLoss(nn.PoissonNLLLoss):
             Not used (PoissonNLLLoss handles count loss directly).
     """
 
+    #: Output types this loss reads (``cerberus.output.check_output_contract``). The
+    #: type is compared exactly, so a subclass on another scale is refused.
+    accepts: ClassVar[tuple[type, ...]] = (ProfileLogRates,)
+
     uses_count_pseudocount: bool = False
 
     def __init__(
@@ -325,6 +338,10 @@ class BPAITACPoissonNLLLoss(nn.Module):
     Pass ``log1p_targets=True`` only if the targets are already log1p-transformed
     on disk; the loss will invert via ``expm1`` before evaluating the PNLL.
     """
+
+    #: Output types this loss reads (``cerberus.output.check_output_contract``). The
+    #: type is compared exactly, so a subclass on another scale is refused.
+    accepts: ClassVar[tuple[type, ...]] = (ProfileLogRates,)
 
     uses_count_pseudocount: bool = False
 
@@ -399,6 +416,13 @@ class ProfileJSDLoss(nn.Module):
     compatibility with :class:`cerberus.models.bpnet.BPNet`; that head simply
     receives no direct loss from this objective.
     """
+
+    #: Output types this loss reads (``cerberus.output.check_output_contract``). The
+    #: type is compared exactly, so a subclass on another scale is refused.
+    accepts: ClassVar[tuple[type, ...]] = (
+        ProfileCountOutput,
+        FactorizedProfileCountOutput,
+    )
 
     uses_count_pseudocount: bool = False
 
@@ -476,6 +500,13 @@ class MSEMultinomialLoss(nn.Module):
 
     Requires ProfileCountOutput (logits, log_counts).
     """
+
+    #: Output types this loss reads (``cerberus.output.check_output_contract``). The
+    #: type is compared exactly, so a subclass on another scale is refused.
+    accepts: ClassVar[tuple[type, ...]] = (
+        ProfileCountOutput,
+        FactorizedProfileCountOutput,
+    )
 
     uses_count_pseudocount: bool = True
 
@@ -674,6 +705,14 @@ class PoissonMultinomialLoss(nn.Module):
 
     Requires ProfileCountOutput.
     """
+
+    #: Output types this loss reads (``cerberus.output.check_output_contract``). The
+    #: type is compared exactly, so a subclass on another scale is refused.
+    accepts: ClassVar[tuple[type, ...]] = (
+        ProfileCountOutput,
+        FactorizedProfileCountOutput,
+        ProfileLogRates,
+    )
 
     uses_count_pseudocount: bool = False
 
@@ -1013,6 +1052,13 @@ class DifferentialCountLoss(nn.Module):
           models by increasing model resolution.* bioRxiv 2025.01.24.634804.
     """
 
+    #: Output types this loss reads (``cerberus.output.check_output_contract``). The
+    #: type is compared exactly, so a subclass on another scale is refused.
+    accepts: ClassVar[tuple[type, ...]] = (
+        ProfileCountOutput,
+        FactorizedProfileCountOutput,
+    )
+
     uses_count_pseudocount: bool = True
 
     def __init__(
@@ -1111,6 +1157,10 @@ class DalmatianLoss(nn.Module):
         count_pseudocount: Forwarded into ``base_loss_args`` (via setdefault)
             so that ``propagate_pseudocount`` works transparently.
     """
+
+    #: Output types this loss reads (``cerberus.output.check_output_contract``). The
+    #: type is compared exactly, so a subclass on another scale is refused.
+    accepts: ClassVar[tuple[type, ...]] = (FactorizedProfileCountOutput,)
 
     uses_count_pseudocount: bool = True
 
@@ -1244,6 +1294,9 @@ class UncertaintyWeightedLoss(nn.Module):
             Defaults to the first component.
         count_pseudocount: Forwarded to the wrapped loss.
     """
+
+    #: This loss reads what the loss it wraps reads.
+    accepts_from: ClassVar[str] = "base"
 
     uses_count_pseudocount: bool = True
 
@@ -1511,6 +1564,9 @@ class ComposedLoss(nn.Module):
             :func:`cerberus.train.resolve_adaptive_loss_args` reads in ``loss_args``), and
             ``base_loss_args`` wins over them.
     """
+
+    #: This loss reads what the loss it wraps reads.
+    accepts_from: ClassVar[str] = "base"
 
     uses_count_pseudocount: bool = True
 

@@ -1,3 +1,5 @@
+from typing import ClassVar
+
 import torch.nn as nn
 import torch.nn.functional as F
 from torchmetrics import MetricCollection
@@ -9,7 +11,7 @@ from cerberus.metrics import (
     LogCountsMeanSquaredError,
     LogCountsPearsonCorrCoef,
 )
-from cerberus.output import ProfileCountOutput
+from cerberus.output import FactorizedProfileCountOutput, ProfileCountOutput
 
 _UNSET = object()
 
@@ -365,6 +367,12 @@ class PomeranianMetricCollection(MetricCollection):
     """
     MetricCollection for Pomeranian models.
     """
+
+    #: Output types this collection reads (``cerberus.output.check_output_contract``).
+    accepts: ClassVar[tuple[type, ...]] = (
+        ProfileCountOutput,
+        FactorizedProfileCountOutput,
+    )
 
     def __init__(
         self,
