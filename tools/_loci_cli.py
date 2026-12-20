@@ -185,27 +185,33 @@ def specific_loci(
     if len(tasks) < 2:
         raise ValueError("A locus is specific to one task among several: one task only")
     basis = ContrastBasis.one_vs_rest(tasks)
-    best: list[list[tuple[float, int, str, np.ndarray]]] = [[] for _ in tasks]
+    # Per task, a heap of the n best (contrast, -order, name) and the sequence of each name.
+    # The sequences of the regions that did not make it are not kept.
+    best: list[list[tuple[float, int, str]]] = [[] for _ in tasks]
+    sequences: list[dict[str, np.ndarray]] = [{} for _ in tasks]
     for order, (name, x, targets) in enumerate(peak_regions(loader)):
         linear = torch.expm1(targets) if log1p_targets else targets
         counts = observed_counts(linear.float().unsqueeze(0))[0].numpy()
         contrasts = basis.project_log(counts.astype(float) + pseudocount)
         # The contrast is largest for the task with the most reads; it counts as specific
         # only when that task is ahead of every other one.
-        order = np.argsort(counts)
-        target = int(order[-1])
-        if counts[target] <= counts[order[-2]]:
+        ranked = np.argsort(counts)
+        target = int(ranked[-1])
+        if counts[target] <= counts[ranked[-2]]:
             continue
         # A heap of the n largest; the order of the loader breaks ties, earliest first.
-        entry = (float(contrasts[target]), -order, name, x)
+        entry = (float(contrasts[target]), -order, name)
         if len(best[target]) < n:
             heapq.heappush(best[target], entry)
-        elif entry[:2] > best[target][0][:2]:
-            heapq.heapreplace(best[target], entry)
+            sequences[target][name] = x
+        elif entry > best[target][0]:
+            evicted = heapq.heapreplace(best[target], entry)
+            sequences[target].pop(evicted[2], None)
+            sequences[target][name] = x
     loci = [
-        Locus(name, x, task, contrast)
-        for task, heap in zip(tasks, best, strict=True)
-        for contrast, _, name, x in sorted(heap, key=lambda e: e[:2], reverse=True)
+        Locus(name, kept[name], task, contrast)
+        for task, heap, kept in zip(tasks, best, sequences, strict=True)
+        for contrast, _, name in sorted(heap, reverse=True)
     ]
     if not loci:
         raise ValueError("No held-out peak is specific to a task")

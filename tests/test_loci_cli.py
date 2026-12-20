@@ -153,6 +153,20 @@ def test_specific_loci_are_the_strongest_contrast_of_each_task():
     assert [locus.task for locus in loci].count("c") == 0
 
 
+def test_loci_of_the_same_contrast_are_taken_in_the_order_of_the_loader():
+    """Two regions as specific as each other: the first ones the loader yields are kept, and
+    nothing in the comparison may depend on the sequences themselves."""
+    loader = [
+        _batch(
+            ["chr1:100-108", "chr1:200-208", "chr1:300-308"],
+            [[9, 1, 1], [9, 1, 1], [9, 1, 1]],
+        )
+    ]
+    loci = specific_loci(loader, TASKS, 2, pseudocount=1.0)
+    assert [locus.name for locus in loci] == ["chr1:100-108", "chr1:200-208"]
+    assert loci[0].contrast == loci[1].contrast
+
+
 def test_a_locus_open_everywhere_is_not_specific():
     loader = [_batch(["chr1:100-108", "chr1:200-208"], [[9, 9, 9], [9, 1, 1]])]
     assert [

@@ -72,6 +72,13 @@ logger = logging.getLogger(__name__)
 
 # The readout modes of cerberus.interpret, by the basis each one is a row of.
 _MODES: dict[str, ReadoutMode] = {"absolute": "absolute", "one_vs_rest": "mean_ovr"}
+
+
+def named_modes(args: argparse.Namespace) -> list[ReadoutMode]:
+    """The readout modes ``--basis`` names: a row of each basis, in the order given."""
+    return [_MODES[name] for name in (args.basis or _MODES)]
+
+
 _IG_ENGINES = ("auto", "captum", "backend")
 
 
@@ -214,7 +221,7 @@ def score_fold(
     test_fold, val_fold = resolve_folds(config.genome_config)
     tasks = sorted(data.targets)
     quantity = named_quantity(args, model, data.output_len // data.output_bin_size)
-    modes = [_MODES[name] for name in (args.basis or _MODES)]
+    modes = named_modes(args)
     if len(tasks) < 2:
         raise ValueError(
             "The edit panel scores loci specific to one task among several"
@@ -323,7 +330,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         "split": args.split,
         "seed": args.seed,
         "loci": "specific" if args.loci is None else str(args.loci),
-        "modes": [_MODES[name] for name in (args.basis or _MODES)],
+        "modes": named_modes(args),
         "edits": {
             "width": args.edit_width,
             "region": args.edit_region,
