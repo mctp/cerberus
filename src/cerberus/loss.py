@@ -1603,12 +1603,8 @@ class ComposedLoss(nn.Module):
         """The terms, as what they are (``nn.ModuleList`` holds plain modules)."""
         return tuple(cast(CrossTaskTerm, term) for term in self.terms)
 
-    def loss_components(
-        self, outputs: object, targets: torch.Tensor, **kwargs: object
-    ) -> dict[str, torch.Tensor]:
-        components = self.base.loss_components(outputs, targets, **kwargs)
-        if not self.terms:
-            return components
+    def _log_counts(self, outputs: object) -> torch.Tensor:
+        """The log counts per task the terms compare, ``(batch, tasks)``."""
         if not isinstance(outputs, ProfileCountOutput):
             raise TypeError(
                 f"ComposedLoss terms read log counts per task; got {type(outputs).__name__}"
@@ -1619,19 +1615,39 @@ class ComposedLoss(nn.Module):
                 "ComposedLoss terms compare the tasks with each other; expected log "
                 f"counts shaped (batch, tasks >= 2), got {tuple(log_counts.shape)}"
             )
-        for term in self.cross_task_terms:
-            components[f"{term.name}_loss"] = term(
-                log_counts, targets, self.count_pseudocount
-            )
-        return components
+        return log_counts
+
+    def _terms(self, outputs: object, targets: torch.Tensor) -> dict[str, torch.Tensor]:
+        """Each term's loss, by the name it is logged under."""
+        if not self.terms:
+            return {}
+        log_counts = self._log_counts(outputs)
+        return {
+            f"{term.name}_loss": term(log_counts, targets, self.count_pseudocount)
+            for term in self.cross_task_terms
+        }
+
+    def loss_components(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> dict[str, torch.Tensor]:
+        return {
+            **self.base.loss_components(outputs, targets, **kwargs),
+            **self._terms(outputs, targets),
+        }
 
     def forward(
         self, outputs: object, targets: torch.Tensor, **kwargs: object
     ) -> torch.Tensor:
-        components = self.loss_components(outputs, targets, **kwargs)
-        count_weight = float(getattr(self.base, "count_weight", 1.0))
+        # The base weighs its own components and adds any regularization; the terms are
+        # added to that total. Its components are computed once here, as for any other loss.
         loss = self.base(outputs, targets, **kwargs)
+        if not self.terms:
+            return loss
+        log_counts = self._log_counts(outputs)
+        count_weight = float(getattr(self.base, "count_weight", 1.0))
         for term in self.cross_task_terms:
             scale = count_weight if term.scale == "count" else 1.0
-            loss = loss + scale * term.weight * components[f"{term.name}_loss"]
+            loss = loss + scale * term.weight * term(
+                log_counts, targets, self.count_pseudocount
+            )
         return loss
