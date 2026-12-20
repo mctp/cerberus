@@ -44,6 +44,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tools/_readout_cli.py` gains the two halves of a readout for such a tool
   (`add_quantity_arguments`, `add_basis_arguments`), and
   `tools/_heldout_cli.py` the loader of one fold's model (`fold_model`).
+- **An interrupted training run continues from where it stopped.**
+  `run.train.resume: true` (or `train_single(resume=True)`) continues each
+  fold from its last checkpoint, which Lightning has always written
+  (`save_last=True`): the epoch, the optimizer and the schedulers come
+  back, so the epochs that already ran are not trained again. The same
+  command can be run again after an interruption without being edited: a
+  fold with nothing to resume from trains from scratch, and a fold that
+  finished is refused by the entry as before. A path resumes from that
+  checkpoint instead (`cerberus.resume_checkpoint`).
 - **Output contracts checked before training.** A combination whose parts
   do not read the same output type now fails when the Lightning module is
   built, not at the first step or, worse, never:

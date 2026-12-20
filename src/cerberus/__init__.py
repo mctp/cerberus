@@ -102,6 +102,7 @@ from .train import (
     compute_counts_loss_weight,
     resolve_adaptive_loss_args,
     resolve_folds,
+    resume_checkpoint,
     train_multi,
     train_single,
 )
@@ -214,6 +215,7 @@ __all__ = [
     "resolve_adaptive_loss_args",
     "train_single",
     "train_multi",
+    "resume_checkpoint",
     "resolve_folds",
     "load_experiment",
     "dump_experiment",

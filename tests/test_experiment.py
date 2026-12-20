@@ -1039,6 +1039,44 @@ def _same(a: dict[str, torch.Tensor], b: dict[str, torch.Tensor]) -> bool:
 
 
 @pytest.mark.filterwarnings("ignore")
+def _logged_epochs(version: Path) -> set[int]:
+    """The epochs that trained in one Lightning version directory."""
+    return {
+        int(row["epoch"])
+        for row in csv.DictReader((version / "metrics.csv").read_text().splitlines())
+        if row["epoch"]
+        and any(value for key, value in row.items() if key.startswith("train_"))
+    }
+
+
+def test_end_to_end_resumes_an_interrupted_run(tiny: dict[str, Any], tmp_path: Path):
+    """A run that stopped after an epoch continues from its last checkpoint instead of
+    training those epochs again: ``run.train.resume: true`` on the same configuration."""
+    out = _run(tiny, tmp_path / "interrupted", "--set", "train_config.max_epochs=2")
+    fold = out / "fold_0"
+    assert (fold / "lightning_logs/version_0/checkpoints/last.ckpt").exists()
+    assert _logged_epochs(fold / "lightning_logs/version_0") == {0, 1}
+
+    # What an interrupted run leaves: the checkpoints of the epochs that ran, and no
+    # model.pt, which is written when training ends.
+    (fold / "model.pt").unlink()
+    _run(
+        tiny,
+        out,
+        "--set",
+        "train_config.max_epochs=3",
+        "--set",
+        "run.train.resume=true",
+    )
+    assert (fold / "model.pt").exists()
+    assert _logged_epochs(fold / "lightning_logs/version_1") == {2}
+
+    # Without it, the two epochs that already ran are trained again.
+    (fold / "model.pt").unlink()
+    _run(tiny, out, "--set", "train_config.max_epochs=3")
+    assert _logged_epochs(fold / "lightning_logs/version_2") == {0, 1, 2}
+
+
 def test_end_to_end_seed_and_folds(
     tiny: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ):

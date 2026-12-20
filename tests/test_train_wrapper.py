@@ -142,8 +142,9 @@ def test_train_wrapper_calls_trainer_fit():
         assert EarlyStopping in callback_types
 
         # Verify fit called with the mock module
+        # ckpt_path is what an interrupted run continues from; None trains from scratch.
         mock_trainer_instance.fit.assert_called_once_with(
-            mock_module, datamodule=datamodule
+            mock_module, datamodule=datamodule, ckpt_path=None
         )
 
         # Verify datamodule setup called with runtime params

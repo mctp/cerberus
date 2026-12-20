@@ -160,6 +160,46 @@ def _save_model_pt(trainer: pl.Trainer, root_dir: str | Path) -> None:
     logger.info(f"Saved model state dict (best checkpoint) to {pt_path}")
 
 
+def resume_checkpoint(
+    root_dir: str | Path | None, resume: bool | str | Path
+) -> str | None:
+    """The checkpoint an interrupted run continues from, or ``None`` to train from scratch.
+
+    Lightning writes ``last.ckpt`` after every epoch (``save_last=True``), with the weights,
+    the optimizer, the schedulers and the epoch. ``resume=True`` continues from the newest
+    one under ``root_dir``, and trains from scratch when there is none, so the same command
+    can be run again after an interruption without being edited. A path resumes from that
+    checkpoint and fails if it is not there.
+
+    Args:
+        root_dir: The directory of the run (``fold_k``), where Lightning writes its logs.
+        resume: ``False`` (train from scratch), ``True`` (the newest ``last.ckpt``), or the
+            path of a checkpoint.
+
+    Raises:
+        FileNotFoundError: If a path was given and there is no file at it.
+    """
+    if not resume:
+        return None
+    if resume is not True:
+        path = Path(resume)
+        if not path.is_file():
+            raise FileNotFoundError(f"No checkpoint to resume from: {path}")
+        logger.info("Resuming from %s", path)
+        return str(path)
+    if root_dir is None:
+        return None
+    found = sorted(
+        Path(root_dir).glob("lightning_logs/version_*/checkpoints/last.ckpt"),
+        key=lambda path: path.stat().st_mtime,
+    )
+    if not found:
+        logger.info("Nothing to resume from in %s; training from scratch", root_dir)
+        return None
+    logger.info("Resuming from %s", found[-1])
+    return str(found[-1])
+
+
 def _train(
     model_config: ModelConfig,
     data_config: DataConfig,
@@ -175,6 +215,7 @@ def _train(
     precision: Any = "32-true",
     root_dir: str | Path | None = None,
     val_batch_size: int | None = None,
+    resume: bool | str | Path = False,
     **trainer_kwargs,
 ) -> pl.Trainer:
     """
@@ -313,8 +354,10 @@ def _train(
         **trainer_kwargs,
     )
 
-    # 8. Train
-    trainer.fit(module, datamodule=datamodule)
+    # 8. Train, from scratch or from where an interrupted run stopped
+    trainer.fit(
+        module, datamodule=datamodule, ckpt_path=resume_checkpoint(root_dir, resume)
+    )
 
     # 9. Save clean state dict for inference (best checkpoint, no Lightning overhead)
     if root_dir is not None and trainer.is_global_zero:
@@ -400,6 +443,7 @@ def train_single(
     val_batch_size: int | None = None,
     run_test: bool = False,
     seed: int = 42,
+    resume: bool | str | Path = False,
     **trainer_kwargs,
 ) -> pl.Trainer:
     """
@@ -429,6 +473,10 @@ def train_single(
         run_test: If True, run ``trainer.test()`` on the test fold immediately
             after training using the best checkpoint. Metrics are logged to the
             same logger as training (default: False).
+        resume: Continue an interrupted run from its last checkpoint
+            (:func:`resume_checkpoint`): ``True`` takes the newest ``last.ckpt`` of this
+            fold and trains from scratch when there is none, so the same command can be
+            run again after an interruption; a path takes that checkpoint.
         seed: Random seed for data sampling. Must be deterministic across DDP
             ranks (default: 42).
         **trainer_kwargs: Additional arguments passed to pl.Trainer.
@@ -487,6 +535,7 @@ def train_single(
         precision=precision,
         root_dir=fold_dir,
         val_batch_size=val_batch_size,
+        resume=resume,
         **trainer_kwargs,
     )
 
@@ -526,6 +575,7 @@ def train_multi(
     val_batch_size: int | None = None,
     run_test: bool = False,
     seed: int = 42,
+    resume: bool | str | Path = False,
     **trainer_kwargs,
 ) -> list[pl.Trainer]:
     """
@@ -582,6 +632,7 @@ def train_multi(
             val_batch_size=val_batch_size,
             run_test=run_test,
             seed=seed,
+            resume=resume,
             **trainer_kwargs,
         )
 
