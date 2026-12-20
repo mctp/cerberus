@@ -50,7 +50,6 @@ from _step_cli import StepParser, add_run_dir_argument, write_record
 import cerberus
 from cerberus import components
 from cerberus.interpret import paired_difference
-from cerberus.model_ensemble import ModelEnsemble
 
 logger = logging.getLogger(__name__)
 
@@ -94,15 +93,23 @@ def configuration(run_dir: Path) -> tuple[dict[str, Any], str]:
     """What a run recorded of its design, and where it was read.
 
     ``<run>/train.yaml`` is the experiment configuration the entry wrote (what was asked).
-    A run trained by a ``tools/train_*.py`` has none; its ``hparams.yaml`` is read instead
-    (what was built), through :class:`~cerberus.model_ensemble.ModelEnsemble`.
+    A run trained by a ``tools/train_*.py`` has none; the ``hparams.yaml`` Lightning wrote
+    for its first trained fold is read instead (what was built). The file is read as it is,
+    without building the model: the keys of the component table are the keys of that file.
     """
     asked = run_dir / "train.yaml"
     if asked.exists():
         return yaml.safe_load(asked.read_text()), str(asked)
-    folds = trained_folds(run_dir)
-    config = ModelEnsemble(run_dir, device="cpu", fold=folds[0]).cerberus_config
-    return config.model_dump(mode="json"), f"{run_dir}/fold_{folds[0]} hparams.yaml"
+    fold = trained_folds(run_dir)[0]
+    built = sorted(
+        (run_dir / f"fold_{fold}").glob("lightning_logs/version_*/hparams.yaml")
+    )
+    if not built:
+        raise FileNotFoundError(
+            f"{run_dir} has neither train.yaml nor a hparams.yaml of fold {fold}: "
+            "it records nothing of how it was trained"
+        )
+    return yaml.safe_load(built[-1].read_text()), str(built[-1])
 
 
 def shared_components(a: Mapping[str, Any], b: Mapping[str, Any]) -> dict[str, Any]:

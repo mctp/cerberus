@@ -18,6 +18,7 @@ _TOOLS_DIR = Path(__file__).resolve().parent.parent / "tools"
 if str(_TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(_TOOLS_DIR))
 
+from cerberus import components  # noqa: E402
 from tools.compare_runs import (  # noqa: E402
     build_parser,
     compare,
@@ -104,6 +105,24 @@ def test_the_configuration_of_a_run_is_what_it_recorded(tmp_path: Path):
     assert config == _CONFIG and where.endswith("train.yaml")
 
 
+def test_a_run_trained_by_a_script_is_read_from_its_hparams(tmp_path: Path):
+    """A run without train.yaml: the hparams.yaml Lightning wrote for its first fold, read
+    as it is, with the keys the component table uses. The model is not built."""
+    run_dir = _run(tmp_path, "a", rows=[1.0], config=_CONFIG)
+    (run_dir / "train.yaml").unlink()
+    hparams = run_dir / "fold_0/lightning_logs/version_0/hparams.yaml"
+    hparams.parent.mkdir(parents=True)
+    hparams.write_text(yaml.safe_dump(_CONFIG))
+    config, where = configuration(run_dir)
+    assert config == _CONFIG and where.endswith("version_0/hparams.yaml")
+    assert components.unmapped(config) == []
+
+    # A run that recorded neither says so.
+    hparams.unlink()
+    with pytest.raises(FileNotFoundError, match="records nothing"):
+        configuration(run_dir)
+
+
 # ---------------------------------------------------------------- the numbers of a result
 
 
@@ -161,7 +180,9 @@ def test_the_verdict_names_the_component_that_differs():
     }
     changed = shared_components(_CONFIG, other)
     assert changed["label"] == "single component: objective"
-    assert changed["changed"]["objective"] == [["model_config.loss_args.alpha", 1.0, 2.0]]
+    assert changed["changed"]["objective"] == [
+        ["model_config.loss_args.alpha", 1.0, 2.0]
+    ]
     assert shared_components(_CONFIG, _CONFIG)["label"] == "identical"
 
 
@@ -198,7 +219,9 @@ def test_two_runs_are_compared_on_what_both_wrote(tmp_path: Path):
     cell = comparison["results"]["evaluate/edit_panel.json"]["0"]
     drop = cell["numbers"]["summary.absolute.occlusion.readout_drop"]
     assert drop["difference"] == pytest.approx(0.2)
-    assert cell["paired"]["absolute.occlusion.readout_drop"]["mean"] == pytest.approx(0.2)
+    assert cell["paired"]["absolute.occlusion.readout_drop"]["mean"] == pytest.approx(
+        0.2
+    )
 
     # The table carries the paired difference on the row of the number it belongs to.
     printed = "\n".join(table(comparison))
