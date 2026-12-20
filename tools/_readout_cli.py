@@ -15,8 +15,9 @@ from __future__ import annotations
 import argparse
 import logging
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, NamedTuple
 
+import numpy as np
 import torch
 
 from cerberus import ContrastBasis
@@ -214,12 +215,33 @@ def named_row(
     return basis, row
 
 
+class NamedReadout(NamedTuple):
+    """What the readout flags of a command line name.
+
+    Attributes:
+        target: Maps sequences ``(B, 4, L)`` to one scalar each ``(B,)``: the readout, with
+            the row of the basis as its weights. This is what an estimator attributes.
+        readout: The same without the weights, ``(B, 4, L)`` to ``(B, T)``. An estimator of
+            :mod:`cerberus.interpret` takes this and ``weights`` apart.
+        weights: ``(T,)``, the row of the basis.
+        attributed: The module whose layers the scalar runs through: the accessibility
+            branch of a bias-factorized model, or the whole model.
+        record: The ``score_config.readout`` record of the run (:mod:`cerberus.components`).
+    """
+
+    target: torch.nn.Module
+    readout: torch.nn.Module
+    weights: np.ndarray
+    attributed: torch.nn.Module
+    record: dict[str, Any]
+
+
 def named_readout(
     args: argparse.Namespace,
     model: torch.nn.Module,
     tasks: Sequence[str],
     n_bins: int,
-) -> tuple[torch.nn.Module, torch.nn.Module, dict[str, Any]]:
+) -> NamedReadout:
     """The readout that ``--quantity``, ``--branch``, ``--basis`` and ``--basis-row`` name.
 
     Args:
@@ -228,15 +250,11 @@ def named_readout(
         tasks: Task names in the order of the model's output channels: the sorted names
             of ``data_config.targets``.
         n_bins: Output bins of the model, to complete a window given by one of its ends.
-
-    Returns:
-        The module that maps sequences to one scalar each; the module whose layers that
-        scalar runs through (the accessibility branch, or the whole model); and the
-        ``score_config.readout`` record of the run (:mod:`cerberus.components`).
     """
     quantity = named_quantity(args, model, n_bins)
     basis, row = named_row(args, tasks)
-    target = WeightedReadout(quantity.readout(model), basis.row(row))
+    readout = quantity.readout(model)
+    weights = basis.row(row)
     attributed = (
         model
         if quantity.branch == "total"
@@ -245,4 +263,6 @@ def named_readout(
     assert attributed is not None  # Quantity.readout refused the branch otherwise
     record = {"quantity": quantity.to_dict(), "basis": {"kind": basis.kind, "row": row}}
     logger.info("Readout: %s", record)
-    return target, attributed, record
+    return NamedReadout(
+        WeightedReadout(readout, weights), readout, weights, attributed, record
+    )

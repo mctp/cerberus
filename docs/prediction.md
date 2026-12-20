@@ -493,6 +493,25 @@ Flags for multi-condition / ChromBPNet workflows by target mode:
 - `--chrombpnet-accessibility-only` (default: auto-detect) routes attribution through the `chrombpnet_wo_bias` branch on ChromBPNet / MultitaskChromBPNet checkpoints so motif discovery excludes the frozen Tn5-bias contribution.
 - `--intervals-as-simple-sampler` (with `--intervals-path`) swaps the training sampler for a plain IntervalSampler over the supplied BED — useful for interpretation on a pre-materialised positive-split BED without reconstructing peak/background samplers.
 
+#### Estimators
+
+`--attribution-method` chooses the estimator. Three of them are the estimators of
+`cerberus.interpret`, so a step writes the maps the library reads:
+
+| Method | What it computes | Settings |
+|---|---|---|
+| `integrated_gradients` | Captum IG from a zero baseline | `--ig-steps`, `--ig-internal-batch-size` |
+| `expected_ig` | `expected_integrated_gradients`: IG from `--n-references` mononucleotide-shuffled references, averaged. The step writes the complete allocation, which sums to the readout at the sequence minus its mean over the references, and records the completeness of every map in `attribution_meta.json` (`expected_ig_scaled_residual`) | `--n-references`, `--ig-steps`, `--ig-engine` |
+| `saliency` | the raw input gradient, at all four bases | |
+| `input_x_gradient` | that gradient times the sequence | |
+| `deep_lift_shap` | Captum DeepLIFT-SHAP (BPNet with ReLU only) | `--dls-n-baselines`, `--dls-baseline-strategy` |
+| `ism`, `taylor_ism` | mutation deltas, exact or first-order | `--ism-start`, `--ism-end` |
+
+`expected_ig`, `saliency` and `input_x_gradient` need the readout named by its parts
+(`--quantity` with `--branch`, `--basis`, `--basis-row`): they take the readout and its
+weights apart, which `--target-mode` does not give. The references of a sequence are seeded
+by `--seed` plus its index, so a rerun on the same split and seed draws the same ones.
+
 ### Check the attribution (`tools/check_attributions.py`)
 
 An estimator's settings are not right for a model until they are checked. This tool

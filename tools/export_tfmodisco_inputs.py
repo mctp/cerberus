@@ -45,7 +45,7 @@ from typing import Any
 
 import numpy as np
 import torch
-from _readout_cli import add_readout_arguments, named_readout
+from _readout_cli import NamedReadout, add_readout_arguments, named_readout
 from _step_cli import StepParser
 from torch.utils.data import DataLoader
 
@@ -56,10 +56,15 @@ from cerberus.dataset import CerberusDataset
 from cerberus.interpret import (
     TARGET_REDUCTIONS,
     AttributionTarget,
+    ReadoutBackend,
     compute_ism_attributions,
     compute_taylor_ism_attributions,
+    expected_integrated_gradients,
+    input_x_gradient,
     mean_center_attributions,
     resolve_ism_span,
+    saliency,
+    shuffled_references,
 )
 from cerberus.model_ensemble import ModelEnsemble
 from cerberus.utils import resolve_device
@@ -218,22 +223,50 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--attribution-method",
-        choices=["integrated_gradients", "deep_lift_shap", "ism", "taylor_ism"],
+        choices=[
+            "integrated_gradients",
+            "expected_ig",
+            "saliency",
+            "input_x_gradient",
+            "deep_lift_shap",
+            "ism",
+            "taylor_ism",
+        ],
         default="integrated_gradients",
         help=(
-            "Attribution method. 'integrated_gradients' uses Captum; "
-            "'deep_lift_shap' uses Captum DeepLiftShap; "
+            "Attribution method. 'integrated_gradients' uses Captum from a zero "
+            "baseline; 'expected_ig' integrates from --n-references shuffled "
+            "references instead and writes the complete allocation "
+            "(cerberus.interpret.expected_integrated_gradients); 'saliency' is the raw "
+            "input gradient and 'input_x_gradient' that gradient times the sequence "
+            "(both from Captum); 'deep_lift_shap' uses Captum DeepLiftShap; "
             "'ism' computes mutation deltas via 3*L forward passes per batch; "
             "'taylor_ism' is a first-order Taylor approximation of 'ism' "
             "(one forward + one backward per batch, ~100x faster at peak widths, "
-            "bit-identical to 'ism' on linear models; see Sasse et al. 2024)."
+            "bit-identical to 'ism' on linear models; see Sasse et al. 2024). "
+            "The three estimators of cerberus.interpret (expected_ig, saliency, "
+            "input_x_gradient) need the readout named by --quantity."
         ),
     )
     parser.add_argument(
         "--ig-steps",
         type=int,
         default=64,
-        help="Integrated Gradients step count.",
+        help="Integration steps, for integrated_gradients and expected_ig.",
+    )
+    parser.add_argument(
+        "--n-references",
+        type=int,
+        default=25,
+        help="Shuffled references per sequence, for expected_ig (default: 25). Each one "
+        "is seeded by --seed plus the index of the sequence.",
+    )
+    parser.add_argument(
+        "--ig-engine",
+        choices=("auto", "captum", "backend"),
+        default="auto",
+        help="What integrates the gradients of expected_ig: captum, the readout's own "
+        "gradients, or auto (Captum when it is installed). Default: auto.",
     )
     parser.add_argument(
         "--ig-internal-batch-size",
@@ -390,7 +423,31 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     parser.add_check(_check_readout_flags)
+    parser.add_check(_check_estimator_flags)
     return parser
+
+
+#: Estimators of :mod:`cerberus.interpret`, which take the readout and its weights apart.
+_LIBRARY_ESTIMATORS = ("expected_ig", "saliency", "input_x_gradient")
+
+
+def _check_estimator_flags(args: argparse.Namespace, written: frozenset[str]) -> None:
+    """The estimators of the library read the readout by name, and only ``expected_ig``
+    integrates."""
+    if args.attribution_method in _LIBRARY_ESTIMATORS and args.quantity is None:
+        raise ValueError(
+            f"--attribution-method {args.attribution_method} needs the readout named by "
+            "--quantity (with --branch, --basis and --basis-row), not --target-mode"
+        )
+    if args.attribution_method != "expected_ig":
+        for flag in ("n_references", "ig_engine"):
+            if flag in written:
+                raise ValueError(
+                    f"--{flag.replace('_', '-')} belongs to --attribution-method "
+                    "expected_ig"
+                )
+    elif args.n_references < 1:
+        raise ValueError("--n-references must be at least 1")
 
 
 def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -620,13 +677,16 @@ def _export_arrays(args: argparse.Namespace) -> tuple[Path, Path, Path]:
     # The readout, named one of two ways. ``readout_record`` is set for --quantity only.
     readout_record: dict[str, Any] | None = None
     target_channels: int | tuple[int, int] | None = None
+    named: NamedReadout | None = None
     if args.quantity is not None:
-        target_model, model, readout_record = named_readout(
+        named = named_readout(
             args,
             model,
             tasks=sorted(cfg.data_config.targets),
             n_bins=cfg.data_config.output_len // cfg.data_config.output_bin_size,
         )
+        target_model, model = named.target, named.attributed
+        readout_record = named.record
         use_chrombpnet_accessibility_only = (
             readout_record["quantity"]["branch"] == "accessibility"
         )
@@ -656,7 +716,10 @@ def _export_arrays(args: argparse.Namespace) -> tuple[Path, Path, Path]:
             )
 
         target_channels = _resolve_target_channels(args)
-        pred_count_target = args.target_mode in {"pred_count_bin", "pred_count_window_sum"}
+        pred_count_target = args.target_mode in {
+            "pred_count_bin",
+            "pred_count_window_sum",
+        }
         target_model = AttributionTarget(
             model=model,
             reduction=args.target_mode,
@@ -732,8 +795,16 @@ def _export_arrays(args: argparse.Namespace) -> tuple[Path, Path, Path]:
             args.dls_baseline_strategy,
             args.dls_n_baselines,
         )
-    elif args.attribution_method not in {"ism", "taylor_ism"}:
+    elif args.attribution_method not in {"ism", "taylor_ism", *_LIBRARY_ESTIMATORS}:
         raise ValueError(f"Unsupported attribution method: {args.attribution_method}")
+
+    backend = None
+    if args.attribution_method == "expected_ig":
+        assert (
+            named is not None
+        )  # the parser refused the other way of naming the readout
+        backend = ReadoutBackend(named.readout, device, args.batch_size)
+    eig_residuals: list[float] = []
 
     ohe_batches: list[np.ndarray] = []
     attr_batches: list[np.ndarray] = []
@@ -854,6 +925,35 @@ def _export_arrays(args: argparse.Namespace) -> tuple[Path, Path, Path]:
                 )
                 dls_delta_count += int(delta_abs.numel())
             attributions = torch.cat(attrs_per_example, dim=0)
+        elif args.attribution_method in _LIBRARY_ESTIMATORS:
+            assert named is not None
+            values = inputs[:, :4, :].detach().cpu().numpy().astype(np.float32)
+            if args.attribution_method == "saliency":
+                scores = saliency(named.readout, values, named.weights, device=device)
+            elif args.attribution_method == "input_x_gradient":
+                scores = input_x_gradient(
+                    named.readout, values, named.weights, device=device
+                )
+            else:
+                assert backend is not None
+                per_sequence = []
+                for i, value in enumerate(values):
+                    # The references of a sequence follow its index, so a rerun on the same
+                    # split and seed draws the same ones.
+                    result = expected_integrated_gradients(
+                        backend,
+                        value,
+                        shuffled_references(
+                            value, args.n_references, seed=args.seed + exported + i
+                        ),
+                        named.weights,
+                        args.ig_steps,
+                        engine=args.ig_engine,
+                    )
+                    per_sequence.append(result.expected_ig)
+                    eig_residuals.append(result.scaled_residual)
+                scores = np.stack(per_sequence)
+            attributions = torch.as_tensor(scores, device=inputs.device)
         elif args.attribution_method == "ism":
             if not logged_ism_span:
                 span_start, span_end = resolve_ism_span(
@@ -1010,6 +1110,12 @@ def _export_arrays(args: argparse.Namespace) -> tuple[Path, Path, Path]:
         "off_simplex_gradient_correction": bool(args.off_simplex_gradient_correction),
         "ig_steps": args.ig_steps,
         "ig_internal_batch_size": args.ig_internal_batch_size,
+        "n_references": args.n_references
+        if args.attribution_method == "expected_ig"
+        else None,
+        "ig_engine": args.ig_engine
+        if args.attribution_method == "expected_ig"
+        else None,
         "dls_n_baselines": args.dls_n_baselines,
         "dls_baseline_strategy": args.dls_baseline_strategy,
         "dls_warning_threshold": args.dls_warning_threshold,
@@ -1034,6 +1140,14 @@ def _export_arrays(args: argparse.Namespace) -> tuple[Path, Path, Path]:
             "target_cond_a": args.target_cond_a,
             "target_cond_b": args.target_cond_b,
             "bin_index": args.bin_index,
+        }
+    if eig_residuals:
+        # Completeness of each map, as cerberus.interpret scales it. A large value means the
+        # integration is too coarse for this model: check it with check_attributions.py.
+        attribution_meta["expected_ig_scaled_residual"] = {
+            "mean": float(np.mean(eig_residuals)),
+            "max": float(np.max(eig_residuals)),
+            "n": len(eig_residuals),
         }
     if args.attribution_method == "deep_lift_shap" and dls_delta_count > 0:
         attribution_meta["deep_lift_shap_convergence_abs_delta"] = {

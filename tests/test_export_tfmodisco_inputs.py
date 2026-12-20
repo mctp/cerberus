@@ -287,7 +287,7 @@ def test_named_readout_equals_its_target_mode(legacy: dict, flags: list[str]):
     model = _multitask_model()
     x = torch.randn(3, 4, _INPUT_LEN, requires_grad=True)
     by_mode = AttributionTarget(model=model, **legacy)(x)
-    target, attributed, record = _named(model, *flags)
+    target, _, _, attributed, record = _named(model, *flags)
     by_name = target(x)
 
     assert by_name.shape == (3,)
@@ -313,7 +313,7 @@ def test_named_readout_reads_the_accessibility_branch_by_default():
     x = torch.randn(2, 4, _INPUT_LEN)
     flags = ["--quantity", "log_counts", "--basis", "one_vs_rest", "--basis-row", "T_cell_vs_rest"]  # fmt: skip
     with torch.no_grad():
-        target, attributed, record = _named(model, *flags)
+        target, _, _, attributed, record = _named(model, *flags)
         assert attributed is model.accessibility_model
         assert record["quantity"] == {"output": "log_counts", "branch": "accessibility"}
         # The --target-mode route to the same branch: the accessibility sub-model alone.
@@ -322,7 +322,7 @@ def test_named_readout_reads_the_accessibility_branch_by_default():
         )(x)
         torch.testing.assert_close(target(x), by_mode, rtol=1e-5, atol=1e-5)
 
-        total, attributed, record = _named(model, *flags, "--branch", "total")
+        total, _, _, attributed, record = _named(model, *flags, "--branch", "total")
         assert attributed is model and record["quantity"]["branch"] == "total"
         by_mode = AttributionTarget(
             model=model, reduction="one_vs_rest_log_counts", channels=2
@@ -344,7 +344,7 @@ def test_named_readout_takes_a_saved_basis(tmp_path: Path):
     lineage.save(path)
     model = _multitask_model()
     x = torch.randn(2, 4, _INPUT_LEN)
-    target, _, record = _named(
+    target, _, _, _, record = _named(
         model, "--quantity", "log_counts", "--basis", str(path), "--basis-row", "B_vs_T"
     )
     assert record["basis"] == {"kind": "lineage", "row": "B_vs_T"}
@@ -375,5 +375,38 @@ def test_named_readout_of_one_task_needs_no_row():
         output_channels=["only"], input_len=_INPUT_LEN, output_len=_N_BINS, **_SMALL
     ).eval()
     args = _parse_args(_REQUIRED + ["--quantity", "profile_shape"])
-    _, _, record = named_readout(args, model, ["only"], _N_BINS)
+    record = named_readout(args, model, ["only"], _N_BINS).record
     assert record["basis"] == {"kind": "absolute", "row": "only"}
+
+
+# ---------------------------------------------------------------- the estimators of the library
+
+
+def test_an_estimator_of_the_library_needs_the_readout_by_name():
+    """saliency, input_x_gradient and expected_ig take the readout and its weights apart,
+    which --target-mode does not give."""
+    for method in ("expected_ig", "saliency", "input_x_gradient"):
+        with pytest.raises(SystemExit, match="2"):
+            _parse_args(_REQUIRED + ["--attribution-method", method])
+        args = _parse_args(
+            _REQUIRED
+            + ["--attribution-method", method, "--quantity", "log_counts", "--basis-row", "B_cell"]
+        )  # fmt: skip
+        assert args.attribution_method == method
+
+
+def test_the_references_belong_to_expected_ig():
+    args = _parse_args(
+        _REQUIRED
+        + ["--attribution-method", "expected_ig", "--quantity", "log_counts",
+           "--basis-row", "B_cell", "--n-references", "8", "--ig-engine", "backend"]
+    )  # fmt: skip
+    assert (args.n_references, args.ig_engine, args.ig_steps) == (8, "backend", 64)
+    with pytest.raises(SystemExit, match="2"):
+        _parse_args(_REQUIRED + ["--n-references", "8"])  # integrated_gradients
+    with pytest.raises(SystemExit, match="2"):
+        _parse_args(
+            _REQUIRED
+            + ["--attribution-method", "expected_ig", "--quantity", "log_counts",
+               "--basis-row", "B_cell", "--n-references", "0"]
+        )  # fmt: skip

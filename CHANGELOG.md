@@ -44,6 +44,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tools/_readout_cli.py` gains the two halves of a readout for such a tool
   (`add_quantity_arguments`, `add_basis_arguments`), and
   `tools/_heldout_cli.py` the loader of one fold's model (`fold_model`).
+- **The estimators of `cerberus.interpret` as attribution methods of the
+  step.** `tools/export_tfmodisco_inputs.py --attribution-method` gains
+  `expected_ig` (expected integrated gradients from `--n-references`
+  shuffled references, with `--ig-engine`; the step writes the complete
+  allocation and records the completeness of every map as
+  `expected_ig_scaled_residual`), `saliency` and `input_x_gradient`. The
+  three need the readout named by `--quantity`, since they take the readout
+  and its weights apart; the existing methods and their output are
+  unchanged. `tools/_readout_cli.named_readout` now returns a `NamedReadout`
+  (the weighted target, the readout, the weights, the attributed module and
+  the record).
 - **`tools/score_edit_panel.py`: the edit panel as a step.** On held-out loci
   that are specific to one task each, 20-bp windows are shuffled and single
   bases are substituted, and each fold's model is scored on the edits

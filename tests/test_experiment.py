@@ -34,6 +34,7 @@ import yaml
 
 from cerberus import components
 from cerberus.config import DataConfig, ModelConfig
+from cerberus.contrast import ContrastBasis
 from cerberus.experiment import (
     STAGES,
     RunConfig,
@@ -45,7 +46,9 @@ from cerberus.experiment import (
     selected_stages,
     step_arguments,
 )
+from cerberus.interpret import ReadoutBackend, shuffled_references
 from cerberus.module import instantiate_metrics_and_loss, instantiate_model
+from cerberus.quantity import Quantity
 
 # The tools import the modules next to them (``_step_cli``), as they do when they run.
 _TOOLS_DIR = Path(__file__).resolve().parent.parent / "tools"
@@ -1332,6 +1335,25 @@ def test_end_to_end_train_evaluate_interpret(
                     "basis-row": "a",
                     "output-dir": "${run.dir}/interpret/a_by_name",
                 },
+                # An estimator of the library, on the same readout.
+                "expected": {
+                    "tool": "export_tfmodisco_inputs",
+                    "run-dir": "${run.dir}",
+                    "fold": "${genome_config.fold_args.test_fold}",
+                    "split": "test",
+                    "seed": "${seed}",
+                    "n-examples": 2,
+                    "batch-size": 2,
+                    "num-workers": 0,
+                    "device": "cpu",
+                    "attribution-method": "expected_ig",
+                    "n-references": 3,
+                    "ig-steps": 8,
+                    "quantity": "log_counts",
+                    "basis": "absolute",
+                    "basis-row": "a",
+                    "output-dir": "${run.dir}/interpret/a_expected_ig",
+                },
                 # The checks of the map that step writes, at the same readout.
                 "checks": {
                     "tool": "check_attributions",
@@ -1503,8 +1525,33 @@ def test_end_to_end_train_evaluate_interpret(
     here = specific_loci(
         split_loader(trained_config, "test", seed=0), TASKS, 2, pseudocount=1.0
     )
-    assert [locus.name for locus in here] == [row["locus"] for row in fold["rows"][::10]]
+    assert [locus.name for locus in here] == [
+        row["locus"] for row in fold["rows"][::10]
+    ]
     assert [locus.task for locus in here] == [row["task"] for row in fold["rows"][::10]]
+
+    # Expected integrated gradients as a step: the complete allocation of the same readout,
+    # with the completeness of every map recorded.
+    eig = out / "interpret" / "a_expected_ig"
+    allocation = np.load(eig / "shap.npz")["arr_0"]
+    assert allocation.shape == np.load(eig / "ohe.npz")["arr_0"].shape
+    eig_meta = json.loads((eig / "attribution_meta.json").read_text())
+    assert eig_meta["readout"] == named["readout"]
+    assert (eig_meta["n_references"], eig_meta["ig_engine"]) == (3, "auto")
+    residual = eig_meta["expected_ig_scaled_residual"]
+    assert residual["n"] == 2 and residual["max"] < 0.1
+    # The allocation is complete: it sums to the readout at the sequence minus its mean over
+    # the references, which is what the residual scales.
+    backend = ReadoutBackend(
+        Quantity("log_counts").readout(trained), device="cpu", batch_size=2
+    )
+    weights = ContrastBasis.absolute(TASKS).row("a")
+    for index, allocated in enumerate(allocation):
+        x = np.load(eig / "ohe.npz")["arr_0"][index]
+        references = shuffled_references(x, 3, seed=index)
+        endpoints = backend.predict(np.concatenate([x[None], references])) @ weights
+        difference = float(endpoints[0] - endpoints[1:].mean())
+        assert abs(allocated.sum() - difference) / (1 + abs(difference)) < 0.1
 
     # The checks of the attribution: the same readout, named the same way.
     checks = json.loads((out / "interpret" / "attribution_checks.json").read_text())
