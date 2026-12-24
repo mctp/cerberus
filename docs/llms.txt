@@ -138,12 +138,14 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 - **`configure_callbacks()`** — Helper to configure default callbacks (LearningRateMonitor, ModelCheckpoint,
 - **`instantiate_model()`** — Instantiates just the user model (backbone) from configurations.
 - **`instantiate()`** — Factory function to instantiate a CerberusModule from configurations.
+- **`check_task_count()`** — Refuse a loss or a metric collection built for another number of tasks.
 - **`instantiate_metrics_and_loss()`** — Instantiates metrics and loss functions from model configuration.
 
 ### `cerberus.train`
 
 - **`compute_counts_loss_weight()`** — Compute the count loss weight (alpha) from training data statistics.
 - **`resolve_adaptive_loss_args()`** — Resolve "adaptive" sentinel values in loss_args to data-derived floats.
+- **`resume_checkpoint()`** — The checkpoint an interrupted run continues from, or ``None`` to train from scratch.
 - **`resolve_folds()`** — The test and validation fold of a single-fold run.
 - **`train_single()`** — Train a single model for a specific fold from configurations.
 - **`train_multi()`** — Train multiple models using k-fold cross-validation.
@@ -168,10 +170,14 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 - **`compute_profile_probs()`** — Compute the normalized profile probability distribution.
 - **`compute_channel_log_counts()`** — Compute per-channel total counts in log space.
 - **`compute_obs_total_log_counts()`** — Computes observed total log-counts from raw target counts.
+- **`declared_output()`** — The :class:`ModelOutput` type a model returns, from its ``forward`` annotation.
+- **`accepted_outputs()`** — The output types a loss or a metric collection reads, or ``None`` when it says
+- **`check_output_contract()`** — Refuse a combination whose parts do not read the same output type.
 
 ### `cerberus.loss`
 
 - **`class CerberusLoss(Protocol)`** — Protocol for all cerberus loss functions.
+- **`linear_counts()`** — Invert the MSE-family log-count contract without overflowing float32.
 - **`add_regularization()`** — Add a model-supplied regularization term to a data loss, if present.
 - **`class CosineMSELogLoss(nn.Module)`** — CREsted peak-regression loss, reproduced exactly in PyTorch.
 - **`class LogCountSoftmaxKLLoss(nn.Module)`** — Log-count MSE plus compositional softmax KL, for scalar log-count outputs.
@@ -187,6 +193,8 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 - **`class DifferentialCountLoss(nn.Module)`** — Differential count-head loss supervising pc-shrunk predicted log-ratios.
 - **`class DalmatianLoss(nn.Module)`** — Peak-conditioned factorized loss for the Dalmatian architecture.
 - **`class UncertaintyWeightedLoss(nn.Module)`** — Learned loss balancing in the form used by upstream Cherimoya.
+- **`class CrossTaskTerm(nn.Module)`** — One cross-task term of an objective: a contrast basis, a space, and a distance.
+- **`class ComposedLoss(nn.Module)`** — A per-task objective plus any number of cross-task terms, from configuration.
 
 ### `cerberus.metrics`
 

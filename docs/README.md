@@ -7,6 +7,9 @@ Cerberus is a PyTorch-based framework for genomic sequence-to-function (S2F) mod
 
 ## Start here
 
+Open the [workflow map](workflow_map.html) to find a component, compare the five
+model outputs and jump to the source, configuration or test for a specific choice.
+
 An experiment is one configuration run by one entry, `tools/run_experiment.py`:
 
 ```bash

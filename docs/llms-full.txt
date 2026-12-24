@@ -16,6 +16,21 @@ Site: https://mctp.github.io/cerberus
 Cerberus is a PyTorch-based framework for genomic sequence-to-function (S2F) model training. It implements efficient data loading infrastructure for handling genomic intervals, DNA sequences (FASTA), and functional signal tracks (BigWig/BigBed).
 
 
+## Start here
+
+Open the [workflow map](workflow_map.html) to find a component, compare the five
+model outputs and jump to the source, configuration or test for a specific choice.
+
+An experiment is one configuration run by one entry, `tools/run_experiment.py`:
+
+```bash
+python tools/run_experiment.py protocol.yaml model.yaml recipe.yaml --set run.dir=runs/x
+```
+
+*   [**Experiment Components**](experiment_components.md): the architecture of an
+    experiment — the stages, the part each component plays, what it can be swapped for, and
+    what is built. Read this before changing anything.
+
 ## User Guides
 
 *   [**Overview**](overview.md): Introduction to the Cerberus architecture and key concepts.
@@ -82,7 +97,35 @@ graph TD
 
 # Usage
 
-This guide provides a basic workflow for setting up and training with Cerberus.
+An experiment in cerberus is **one configuration run by one entry**. That is the path this
+guide takes, and the one to use:
+
+```bash
+python tools/run_experiment.py \
+    examples/configs/protocol_atac_multitask.yaml \
+    examples/configs/model_pomeranian_bias.yaml \
+    examples/configs/objective_composed.yaml \
+    examples/configs/recipe_adam.yaml \
+    examples/configs/evaluate_metrics.yaml \
+    examples/configs/interpret_tfmodisco.yaml \
+    examples/configs/run_gpu.yaml \
+    --set run.dir=runs/pomeranian_kl10
+```
+
+The files merge key by key, `--set key=value` overrides single values, `--dry-run` prints
+the configuration and checks every step without running anything, and `run.stages` picks
+which of preprocess, train, evaluate and interpret to run. Swapping a component is swapping a
+file or a value: another trunk, another objective, another readout for the attribution step.
+[Experiment Components](experiment_components.md) is the architecture: the stages, the parts
+of each stage, the options each part can be swapped for, and which of them exist. The example
+files under `examples/configs/` are one per part.
+
+The rest of this page is the library underneath that entry — the configuration objects, the
+datamodule and the Lightning module — which is what to read when writing a component or
+calling cerberus from a notebook. The model-specific `tools/train_*.py` scripts are the older
+path: they still work and are documented below, but an experiment that is written as a
+configuration is the one the plan, the records (`<stage>.yaml`), the component comparison
+(`cerberus.components`) and the evaluation steps all read.
 
 ## 1. Setup Configuration
 
@@ -393,16 +436,15 @@ The `notebooks/` directory contains lower-level walkthroughs:
 *   `notebooks/cerberus_basics.py`: A step-by-step walkthrough of the library components (Configuration, Samplers, Datasets, Transforms).
 *   `notebooks/baseline_cnn_train.py`: A complete training example using the `GlobalProfileCNN` model to predict BigWig tracks from DNA sequence.
 
-## Generic Training Tools
+## The model-specific training scripts
 
-To run an experiment from one configuration (a trunk, a Tn5 bias option, an objective and a
-recipe that share an output type, with the preprocessing, evaluation and interpretation steps
-around them), use `tools/run_experiment.py`: files are merged in order, `--set key=value`
-overrides single values, and `run.stages` picks the stages to run. It is described in
-[Experiment Components](experiment_components.md#the-configuration), with example files under
-`examples/configs/`.
-
-For quick training on custom data, use the model-specific scripts in the `tools/` directory. All scripts accept any BigWig signal and BED/narrowPeak file and share the same CLI structure.
+The entry at the top of this page runs an experiment from one configuration, and it is the
+path to use. The model-specific scripts in `tools/` came first: one per model, each with its
+own flags, and they still work for quick training on custom data. All accept any BigWig
+signal and BED/narrowPeak file and share the same CLI structure. What a configuration gives
+that they do not: the record of what was asked (`<stage>.yaml`), the component comparison
+(`cerberus.components`, `tools/compare_runs.py`), the preprocess, evaluate and interpret
+stages around training, and the checks the entry runs before anything starts.
 
 ### Choosing the fold partition
 
@@ -1900,6 +1942,10 @@ Arguments passed to `CerberusDataModule.__init__` for hardware optimization:
 
 # Experiment Components: Architecture Plan
 
+The [workflow map](workflow_map.html) links components to their source files. Open
+[Task structure](workflow_map.html#all/film) to compare task heads with FiLM,
+or [model outputs](workflow_map.html#all/outputs) to check what each model returns.
+
 This page is the architecture plan of cerberus. It says what an experiment is made of, in which
 stage each part acts, how the stages connect, what each part can be swapped for, and which
 options exist today. Every refactor and new feature follows it ([rules](#rules-for-changes)).
@@ -1950,9 +1996,9 @@ flowchart TB
 
     subgraph PRE["1 · PREPROCESS: steps of the preprocess block"]
         direction LR
-        P1["<b>Signal tracks</b><br/>✓ scATAC pseudobulk:<br/>Tn5 insertions or fragment coverage<br/>◐ bulk ATAC: read coverage<br/>○ bulk Tn5 insertion tracks"]:::partial
+        P1["<b>Signal tracks</b><br/>✓ scATAC pseudobulk:<br/>Tn5 insertions or fragment coverage<br/>✓ bulk ATAC: Tn5 insertions from BAMs<br/>◐ bulk read coverage: a shell step"]:::partial
         P2["<b>Peak set</b><br/>◐ MACS3 per group<br/>and merged consensus"]:::partial
-        P3["<b>Track normalization</b><br/>✓ constitutive anchors,<br/>fitted on the training folds<br/>✓ data_config.yaml: tracks and<br/>target_scale, for training<br/>◐ one fit per split (run.multi)"]:::partial
+        P3["<b>Track normalization</b><br/>✓ constitutive anchors,<br/>fitted on the training folds<br/>✓ data_config.yaml: tracks and<br/>target_scale, handed to training<br/>◐ one fit per split (run.multi)"]:::partial
         P1 --> P2 --> P3
     end
 
@@ -1971,7 +2017,7 @@ flowchart TB
             M3["<b>Tn5 bias</b><br/>✓ none · frozen · profile_only<br/>✓ trainable · Dalmatian<br/>○ other bias classes"]:::partial
             M4["<b>Pretraining</b><br/>✓ scratch · checkpoint<br/>✓ AlphaGenome weights<br/>○ safetensors · nested target"]:::partial
         end
-        OBJ["<b>Objective</b><br/>✓ profile + count · Poisson<br/>✓ softmax KL · cosine<br/>✓ one-vs-rest · pairwise<br/>○ PCA or lineage weights<br/>○ two cross-task terms"]:::partial
+        OBJ["<b>Objective</b><br/>✓ profile + count · Poisson<br/>✓ cross-task terms from the configuration:<br/>basis × space × distance, any number<br/>◐ a term reads log counts per task"]:::partial
         REC["<b>Recipe</b><br/>✓ optimizer · schedule · EMA<br/>✓ checkpoint rule · augmentation<br/>✓ stage = run from a checkpoint<br/>○ composite rule · strata"]:::partial
         SEED["<b>Seed</b><br/>✓ Python · NumPy · torch<br/>✓ samplers<br/>◐ set once for all folds of run.multi"]:::partial
         PROTO --> MODEL --> OBJ --> REC
@@ -1990,15 +2036,15 @@ flowchart TB
     subgraph INT["4 · INTERPRET: steps of the interpret block"]
         direction LR
         I1["<b>Readout</b><br/>✓ Quantity × ContrastBasis<br/>by name in a step<br/>✓ lineage · PCA · custom basis: a saved file<br/>✓ nine target modes, tasks by position<br/>○ non-linear contrasts"]:::partial
-        I2["<b>Attribution</b><br/>✓ IG · ISM · first-order ISM<br/>✓ checks as a step: completeness · steps · references · sign<br/>◐ DeepLIFT-SHAP: BPNet only<br/>◐ saliency · expected IG in a map: Python only"]:::partial
+        I2["<b>Attribution</b><br/>✓ IG · expected IG · saliency · input × gradient · ISM · first-order ISM<br/>✓ checks as a step: completeness · steps · references · sign<br/>◐ DeepLIFT-SHAP: BPNet only<br/>○ occlusion as a named estimator"]:::partial
         I3["<b>Motifs and tracks</b><br/>✓ TF-MoDISco and its report<br/>✓ attribution BigWig<br/>◐ TPCAV: single-task BPNet"]:::partial
         I1 --> I2 --> I3
     end
 
-    RECORD["<b>RECORD AND COMPARE</b><br/>✓ &lt;stage&gt;.yaml: what was asked<br/>✓ hparams.yaml: what was built<br/>✓ components.describe · diff · label<br/>○ comparison table with noise floors"]:::partial
+    RECORD["<b>RECORD AND COMPARE</b><br/>✓ &lt;stage&gt;.yaml: what was asked<br/>✓ hparams.yaml: what was built<br/>✓ components.describe · diff · label<br/>✓ comparison table: paired differences with block intervals<br/>◐ the noise floor of a seed is not in it"]:::partial
 
     CFG ==> PRE
-    PRE ==>|"data_config.yaml:<br/>tracks, target_scale<br/>(a file of the next invocation)"| TRAIN
+    PRE ==>|"data_config.yaml:<br/>tracks, target_scale<br/>(run.handoff, or a file<br/>of the next invocation)"| TRAIN
     CFG ==> TRAIN ==> RUN
     RUN ==> EVAL ==> RECORD
     RUN ==> INT ==> RECORD
@@ -2015,8 +2061,9 @@ flowchart TB
 
 A box is green only when every option listed for it is implemented. A box is a summary; the
 [tables](#swappable-parts) are complete. The configuration feeds every stage, and the arrows are
-the files one stage leaves for the next. Preprocessing leaves `data_config.yaml`, which the next
-invocation takes as one of its configuration files.
+the files one stage leaves for the next. Preprocessing leaves `data_config.yaml`, which the
+same invocation lays over the configuration (`run.handoff`) or the next one takes as one of its
+configuration files.
 
 ## The configuration
 
@@ -2029,7 +2076,7 @@ invocation takes as one of its configuration files.
 | `train_config` | recipe | train | `TrainConfig` |
 | `seed` | the seed of the training run, default 42. A step takes it by reference: `seed: ${seed}` | train | integer |
 | `preprocess`, `evaluate`, `interpret` | the steps of the stage, by name, run in the order written | the stage | a step is `tool`, `args` and one key per flag |
-| `run` | `dir`: run directory<br>`stages`: stages to run (default: every configured stage)<br>`multi`: train every fold in turn<br>`train`: `num_workers`, `in_memory`, `val_batch_size`, `precision` (`full`, `mps`, `bf16`), `accelerator`, `devices` and any Lightning `Trainer` argument. It cannot set what the experiment fixes elsewhere: the five blocks, any key of `train_config` (`max_epochs`, `gradient_clip_val`), the seed, the run directory and the folds | the entry | `cerberus.experiment.RunConfig` |
+| `run` | `dir`: run directory<br>`stages`: stages to run (default: every configured stage)<br>`multi`: train every fold in turn<br>`train`: `num_workers`, `in_memory`, `val_batch_size`, `precision` (`full`, `mps`, `bf16`), `accelerator`, `devices` and any Lightning `Trainer` argument. It cannot set what the experiment fixes elsewhere: the five blocks, any key of `train_config` (`max_epochs`, `gradient_clip_val`), the seed, the run directory and the folds<br>`handoff`: per stage, the configuration files that stage writes, laid over when it has finished | the entry | `cerberus.experiment.RunConfig` |
 
 The first six rows define what is trained. In `run`, `dir` and `stages` do not define the
 experiment. `multi` does, because it decides which folds are held out, and so can the settings in
@@ -2114,7 +2161,8 @@ python tools/run_experiment.py ... --dry-run
   that is not one of the choices, a missing flag and a refused combination of flags;
   references; the selected stages; and, when `train` is selected, the five blocks against
   their schemas, the fold indices (for one fold, the test and the validation fold must
-  differ), the precision preset, and that the fold is not already trained. `--dry-run` prints
+  differ), the precision preset, and that the fold is not already trained — these last ones
+  as soon as the hand-off file has been laid over when a stage hands one to training. `--dry-run` prints
   the checked configuration on standard output, with references as written, and then, as
   comments, the stages and the command of every step with its references resolved. That
   output is a configuration file: passed back, also with another `run.dir`, it is the same
@@ -2132,24 +2180,50 @@ python tools/run_experiment.py ... --dry-run
   stages from it, set `run.stages`. It records the last invocation of that stage. An
   `hparams.yaml` can be passed back too, but it holds the five blocks only: give the seed
   (`--set seed=...`, else 42) and the `run` block with it.
-- **Preprocessing is an invocation of its own, and hands its result over as a file.** Training
-  reads `data_config` as it is when the invocation starts, so the tracks are made first:
+- **A stage hands what it writes to the stages after it.** A step's output can be a
+  configuration file: the normalization writes `data_config.yaml`, the normalized tracks and
+  their fitted `target_scale`, into its output directory. `run.handoff` names such a file by
+  the stage that writes it, and the entry lays it over the configuration when that stage has
+  finished, as if it had been passed after the files of the command line. So one invocation
+  goes from fragments to a trained model:
+
+    ```yaml
+    run:
+      handoff:
+        preprocess: [/path/to/pseudobulk_normalized/data_config.yaml]
+    ```
 
     ```bash
     python tools/run_experiment.py protocol.yaml examples/configs/preprocess_scatac.yaml \
-        --set run.stages=preprocess
-    python tools/run_experiment.py protocol.yaml /path/to/pseudobulk_normalized/data_config.yaml \
         recipe.yaml model.yaml --set run.dir=runs/x
     ```
 
-    The normalization step writes `data_config.yaml` into its output directory: the normalized
-    tracks and their `target_scale`, as the `data_config` keys of a configuration. Passed after
-    the protocol file, it sets both, and nothing is copied by hand. Files merge key by key, so
-    leave `data_config.targets` out of the protocol file (or give it the names of the groups):
-    a target named there and not in `data_config.yaml` would stay. A `preprocess` block that is
-    passed runs on every invocation unless `run.stages` leaves it out, and the entry warns when
-    it runs together with `train`. Keep the block in a file of its own, and pass that file only
-    to make the tracks.
+    - **What it may change.** Every file it names must exist when its stage has finished,
+      and be no older than that stage, so a file an earlier invocation left behind is not
+      read as this one's. `run` and `seed` stay as they were, and so do the stages, so the
+      rest of the run happens where it was asked to. The `--set` overrides are applied again
+      on top, so the command line still has the last word.
+    - **Targets.** Files merge key by key, so the tasks of the two must agree: a target only
+      the configuration names would be trained on a track the stage never wrote, and a target
+      only the hand-off names would be one more task than the configuration asks for. The
+      entry refuses either. Leave `data_config.targets` out of the protocol file, or give it
+      the names of the groups the preprocess stage writes.
+    - **When training is checked.** A hand-off can change the five blocks, so when one reaches
+      training the blocks, the fold indices and the already-trained check wait until that file
+      has been laid over. What the hand-off cannot change is checked before the first stage as
+      always: the `run` block and its precision preset, the steps and their flags, the
+      references and the stages.
+    - **The stage that does not run.** A hand-off file of a stage this invocation leaves out
+      was written earlier, so it is laid over before the first stage, under the same rules
+      except the one about its age. The same configuration then trains again, with
+      `--set run.stages=train`, on the tracks the preprocess stage made.
+    - **The record.** A hand-off that has been laid over is dropped from the `run.handoff` of
+      every `<stage>.yaml` written after it, and its values are in the record instead. So a
+      recorded run repeats from its own file and never reads the hand-off file again.
+    - **Two invocations instead.** Without `run.handoff`, training reads `data_config` as it is
+      when the invocation starts: make the tracks first (`--set run.stages=preprocess`), then
+      pass `/path/to/pseudobulk_normalized/data_config.yaml` after the protocol file. The entry
+      warns when `preprocess` and `train` run in one invocation with no hand-off between them.
 - **A protocol of two training runs is two configurations**: a bias model and then the model
   that uses it, or a Base stage and then a Fine stage. The second names the first run's
   `fold_k/model.pt` in `model_config.pretrained`.
@@ -2188,15 +2262,23 @@ the same way. A shell script has no parser to ask, and the dry run names such a 
 | `fold`, `split`, `seed`, `batch-size`, `num-workers`, `device` | the trained fold, which of its held-out folds is scored (`test` or `val`), the seed of the region sampler, and how the regions are loaded | `export_metrics`, `export_contrast_metrics`, `score_edit_panel`, `check_attributions` | `_heldout_cli.add_heldout_arguments`; the regions are drawn by `_heldout_cli.split_loader`, the model of a fold is loaded by `_heldout_cli.fold_model` |
 | `quantity`, `branch`, `window-start`, `window-end`, `basis`, `basis-row` | the readout: the value read per task, and the row of a contrast basis that combines the tasks. A tool that scores every row takes `basis` as one basis or several, and no `basis-row` | `export_tfmodisco_inputs` and `check_attributions` (one row); `export_contrast_metrics` and `score_edit_panel` (every row) | `_readout_cli.add_quantity_arguments` and `add_basis_arguments`, together `add_readout_arguments`; the readout is built by `_readout_cli.named_readout`, its halves by `named_quantity` and `named_row` |
 | `n-loci`, `loci` | the single sequences a tool reads from the held-out fold: the first peaks of the split in the order of its sampler, the peaks most specific to each task, or a table of loci | `score_edit_panel`, `check_attributions` | `_loci_cli.add_loci_arguments`; the loci are drawn by `_loci_cli.first_loci`, `specific_loci` and `listed_loci` |
-| `n-references`, `ig-steps`, `ig-engine` | the setting of expected integrated gradients: shuffled references per locus, integration steps per reference, and what integrates them | `score_edit_panel`, `check_attributions` | each tool; the estimator is `cerberus.interpret.expected_integrated_gradients` |
+| `n-references`, `ig-steps`, `ig-engine` | the setting of expected integrated gradients: shuffled references per sequence, integration steps per reference, and what integrates them. The default number of steps is the tool's (the panel integrates finely, the check integrates at the setting it checks, the attribution step keeps the one it had) | `score_edit_panel`, `check_attributions`, `export_tfmodisco_inputs` | `_readout_cli.add_expected_ig_arguments`; the estimator is `cerberus.interpret.expected_integrated_gradients` |
 | `use-folds` | fold roles for a prediction with the ensemble (`test`, `val`, `train`, joined by `+`). Not the same as `fold`, which names one trained model | `export_bigwig`, `export_predictions`, `score_variants` | each tool |
 
 ## Output contracts
 
-A combination trains when its parts accept the same output type. For the two count-only types
-the scale of the value matters as well, and nothing checks it: a `LogCountOutput` is a
-`PeakRegressionOutput`, so the losses and metric collections of either row also run on the
-other and read its values on the wrong scale. Pair them as the rows do.
+A combination trains when its parts accept the same output type, and the entry refuses one
+that does not: `cerberus.output.check_output_contract` reads the type a model returns from
+its own `forward` annotation and the types a loss or a metric collection declares
+(`accepts`, or `accepts_from` for a wrapper), and `CerberusModule` calls it before training,
+so every entry is covered. The type is compared **exactly**, not by subclass, because that is
+the mismatch that trains without an error: a `LogCountOutput` is a `PeakRegressionOutput`,
+but one holds log counts and the other counts, so a loss of either row runs on the other and
+reads its values on the wrong scale. `cerberus.module.check_task_count` likewise refuses a
+loss or a collection built for another number of tasks than the model predicts
+(`loss_args.num_tasks`). A part that declares nothing is left alone, so a model or a loss
+from outside the package still trains. The rows below are what the code declares, and
+`tests/test_output_contract.py` holds it to them.
 
 | Output type | Models that return it | Bias wrapper | Losses | Metric collections | Readout quantities |
 |---|---|---|---|---|---|
@@ -2218,7 +2300,7 @@ four rows are steps of the `preprocess` stage; the rest are keys of the training
 | Signal tracks from scATAC fragments | ✓ Tn5 insertion sites<br>✓ fragment coverage<br>◐ `paired-insertion`: offered, fails in the SnapATAC2 backend<br>✓ Tn5 shift: default, none, custom<br>✓ blacklist<br>✓ raw, CPM, RPKM, BPM | step `scatac_pseudobulk`: `counting-strategy`, `shift-left`, `shift-right`, `no-shift`, `blacklist`, `normalization`, `groupby`, `groups` |
 | Peak set | ◐ MACS3 per-group peaks and merged consensus (needs `macs3`; no test) | step `scatac_pseudobulk`: `call-peaks`, `peak-qvalue`, `no-merge` |
 | Track normalization | ✓ constitutive-anchor weights fitted on the training folds or on all peaks<br>✓ anchor set per group or shared<br>✓ reference max, median, mean<br>✓ the normalized tracks and the fitted `target_scale` are written as `data_config.yaml`, a configuration file for the next invocation<br>◐ tracks that were CPM already (`input-scale: cpm`): `target_scale` is not known, and the file names the tracks only<br>◐ fitted for one split: with `run.multi`, the training folds of the other folds differ from the ones the fit used | step `scatac_normalize_pseudobulk`: `fit-peaks`, `anchor-set`, `reference-strategy`, and the fold flags as references to `genome_config` |
-| Signal tracks from bulk ATAC | ◐ read coverage from BAM (`bamCoverage`, no Tn5 shift)<br>○ BAM to Tn5 insertion tracks | step `preprocess_bam_bed_for_cerberus`; its repeated flags go in `args: [--bam, r1.bam, --bam, r2.bam, --bed, peaks.bed]` |
+| Signal tracks from bulk ATAC | ✓ Tn5 insertion sites from BAMs, in the layout of `scatac_pseudobulk` (one BigWig of raw counts per group, its peaks, the consensus set, `group_summary.tsv` with the library sizes and `insertion_qc.json`), so the normalization step reads it as it reads a pseudobulk directory<br>✓ several BAMs per group are pooled; blacklist; `mapq`; the shift of each strand<br>✓ the chromosomes to read are named (`chrom-sizes`, `species`, `chroms`), and only the positions that have an insertion are held, so a genome of contigs is neither read by surprise nor dense in memory<br>✓ a rerun keeps the groups that finished and redoes a group whose track is there without its peaks or its summary row<br>✓ peaks with MACS3 on the insertion sites, or the peaks that came with the data<br>◐ read coverage from BAM (`bamCoverage`, no Tn5 shift): a shell step, which the entry cannot check before it runs<br>◐ one process per run: a panel of large BAMs is read one BAM at a time | step `bulk_insertions`: `bam` (`NAME=FILE`, once per BAM), `chrom-sizes` or `species`, `chroms`, `blacklist`, `mapq`, `shift-forward`, `shift-reverse`, `call-peaks`, `peaks`, `peak-qvalue`, `macs-genome-size`, `no-merge`, `overwrite`.<br>Or: step `preprocess_bam_bed_for_cerberus`; its repeated flags go in `args: [--bam, r1.bam, --bed, peaks.bed]` |
 | Genome | ✓ human and mouse through the `species` short form<br>✓ any genome in the full form | `genome_config.species` with `fasta_path`, or `allowed_chroms` + `chrom_sizes` |
 | Excluded regions | ✓ any number of BED lists | `genome_config.exclude_intervals` |
 | Fold partition | ✓ `chrom_partition`: whole chromosomes in `k` folds<br>✓ `bed_partition`: regions labelled in a BED, including the packaged 8-fold Borzoi split (its path: `cerberus.fold_bed_path("human")`) | `genome_config.fold_type`, `genome_config.fold_args.k`, `genome_config.fold_args.path` |
@@ -2240,12 +2322,12 @@ four rows are steps of the `preprocess` stage; the rest are keys of the training
 | Tn5 bias | ✓ none<br>✓ frozen pretrained bias branch, profile and counts<br>✓ `profile_only`: bias enters the profile, not the count<br>✓ trainable bias branch<br>✓ `Dalmatian`: bias trained on background with separated gradients (Pomeranian signal only)<br>○ a bias class other than BPNet<br>○ "no bias" as an option of the same wrapper | None: the trunk class itself.<br>Bias: `model_cls: cerberus.models.chrombpnet.MultitaskChromBPNet` (or `ChromBPNet`), `model_args.bias_args`, `model_args.bias_count_mode`, a `pretrained` entry with `target: bias_model`, a `freeze` entry with `pattern: bias_model`.<br>The bias model is a run of its own, trained first: `examples/configs/model_bias.yaml` (`BPNet` on `sampler_type: negative_peak`). Every key of `bias_args` must equal the bias run's `model_args`: another residual architecture loads without an error and computes something else.<br>`Dalmatian`: `model_cls: cerberus.models.dalmatian.Dalmatian`, `loss_cls: cerberus.loss.DalmatianLoss` with `base_loss_cls`, `base_loss_args` and `bias_weight`, `sampler_args.background_ratio` above 0, and an input length that fits its two branches (the model says which) |
 | Pretraining | ✓ from scratch<br>✓ a checkpoint loaded into the whole model or a named sub-module<br>✓ released AlphaGenome weights<br>✓ any module frozen by name<br>○ nested target (`accessibility_model.stem`)<br>○ `.safetensors` checkpoints and a key-prefix include list | `model_config.pretrained` (`weights_path`, `source`, `target`; all three keys are required), `model_config.freeze`, `model_args.weights` for `AlphaGenomeFinetune` |
 | Objective, base term | ✓ multinomial profile + log-count MSE (`BPNetLoss`, `MultitaskBPNetLoss`, `MSEMultinomialLoss`)<br>✓ Poisson (`PoissonMultinomialLoss`, `BPAITACPoissonNLLLoss`)<br>◐ negative binomial: integer targets only<br>✓ profile only (`ProfileJSDLoss`)<br>✓ log-count regression (`LogCountSoftmaxKLLoss`, `CosineMSELogLoss`) | `model_config.loss_cls`, `model_config.loss_args`, `model_config.count_pseudocount` (in scaled units; defaults to 0, and the profile + count losses take `log(count + pseudocount)`, so write it: with 0, one window without reads makes the loss NaN) |
-| Objective, cross-task term | ✓ softmax KL across tasks<br>✓ cosine and dynamic cosine<br>✓ one-vs-rest Huber (`loss_args.num_tasks` is required: the number of targets)<br>✓ pairwise delta, one task pair<br>○ two cross-task terms in one objective (each class adds exactly one)<br>○ PCA-weighted or lineage-weighted count loss<br>○ binned cross-cell KL, count penalty<br>○ a term on a `ContrastBasis` chosen in the configuration | `loss_cls`: `MultitaskBPNetSoftmaxKLLoss`, `MultitaskBPNetCosineLoss`, `MultitaskBPNetDynamicCosineLoss`, `MultitaskBPNetOneVsRestLoss`, `MultitaskBPNetJointDifferentialLoss`; weights in `loss_args` |
+| Objective, cross-task term | ✓ any number of terms in one objective, written in the configuration: a term is a `ContrastBasis` (`absolute`, `one_vs_rest`, `pairwise`, or a saved lineage or PCA basis), a space (`log`, `linear`) and a distance (`huber`, `mse`, `l1`, `kl`, `cosine`), with a weight relative to the count term or absolute<br>✓ `ComposedLoss` returns the number of the class that adds the same term exactly, for the three terms that are a basis, a space and a distance: softmax KL across tasks (`absolute`/`kl`), the cosine term (`absolute`/`linear`/`cosine`, with an absolute weight) and one-vs-rest Huber (`one_vs_rest`/`huber`)<br>◐ the other two classes are not terms of this shape and keep their own class: the dynamic cosine weighs the count loss by the cosine term rather than adding it, and the joint differential term is the log ratio of a counted pair (`DifferentialCountLoss`), not a difference of log counts<br>◐ a term reads log counts per task: a profile-space or binned cross-cell term is not one of the choices<br>○ count penalty on the off-target tasks | `loss_cls: cerberus.loss.ComposedLoss` with `base_loss_cls`, `base_loss_args` and `terms` (`examples/configs/objective_composed.yaml`).<br>Or one class per term: `MultitaskBPNetSoftmaxKLLoss`, `MultitaskBPNetCosineLoss`, `MultitaskBPNetDynamicCosineLoss`, `MultitaskBPNetOneVsRestLoss`, `MultitaskBPNetJointDifferentialLoss`; weights in `loss_args` |
 | Objective, term weights | ✓ fixed weights<br>✓ count weight from the training fold (`alpha: adaptive`)<br>✓ learned uncertainty weights | `loss_args`; `loss_cls: cerberus.loss.UncertaintyWeightedLoss` with `base_loss_cls` |
 | Recipe, optimizer and schedule | ✓ any `timm` optimizer name<br>✓ `muon_adamw`<br>✓ constant rate (`default`), `warmup_cosine`, any `timm` scheduler<br>✓ EMA of the weights<br>✓ gradient clipping<br>✓ early stopping | `train_config.optimizer`, `learning_rate`, `weight_decay`, `adam_eps`, `optimizer_args`, `scheduler_type`, `scheduler_args`, `ema_decay`, `gradient_clip_val`, `patience`, `max_epochs`, `batch_size`; precision and gradient accumulation in `run.train` |
 | Recipe, checkpoint selection | ✓ any logged loss term or metric<br>○ a composite rule as a named metric<br>○ metrics per stratum of regions | `train_config.checkpoint_monitor`, `train_config.checkpoint_mode` |
 | Recipe, augmentation | ✓ jitter<br>✓ reverse complement, random or paired | `data_config.max_jitter`, `data_config.reverse_complement`, `data_config.reverse_complement_mode` |
-| Recipe, stages | ✓ a stage is a run that starts from the previous run's `model.pt`, with its own regions and schedule<br>○ resuming an interrupted run | a second run with `model_config.pretrained` set to the first run's `fold_k/model.pt` |
+| Recipe, stages | ✓ a stage is a run that starts from the previous run's `model.pt`, with its own regions and schedule<br>✓ resuming an interrupted run: the same command with `run.train.resume: true` continues from the last checkpoint of each fold (the epoch, the optimizer and the schedulers), and trains from scratch where there is none<br>✓ a run of several folds continues with the fold that was interrupted: `resume` also lifts the entry's refusal of a fold that has a `model.pt`, and such a fold is read from its last checkpoint and has nothing left to train | a second run with `model_config.pretrained` set to the first run's `fold_k/model.pt`; `run.train.resume` (`cerberus.resume_checkpoint`) |
 | Seed | ✓ one seed for Python, NumPy, torch and the samplers<br>◐ with `run.multi` it is set once, before the first fold, so a fold trained in turn does not repeat the same fold trained alone | top-level `seed` |
 
 ### Evaluation and interpretation
@@ -2261,13 +2343,13 @@ only" is a library function without a tool, so it cannot be a step yet.
 | Motif insertion | ✓ response to motifs inserted into the original or a dinucleotide-shuffled sequence | step `score_motif_insertions`: `run-dir`, `intervals-path`, `meme-path`, `background-mode` |
 | Edit panel | ✓ as a step: occlusion selectivity, window choice by each method, SNV fidelity, retrieval ratio, and the mean of every metric with a block-bootstrap interval<br>✓ the loci are chosen from the observed tracks (the peaks most specific to each task), so two runs are scored on the same ones and `paired_difference` compares them locus by locus<br>✓ a table of loci instead (`loci`); loci outside the held-out fold are left out<br>◐ the readout is one row of `absolute` or `one_vs_rest`: a pairwise or saved basis is not a panel mode yet<br>◐ `interpret_locus` scores one locus at a time, so the step is serial over loci | step `score_edit_panel`: `run-dir`, `split`, `fold`, `seed`, `n-loci`, `loci`, `quantity`, `branch`, `basis`, `edit-width`, `edit-region`, `edit-repeats`, `edit-snvs`, `no-expected-ig`, `n-references`, `ig-steps`, `ig-engine`, `output`.<br>Python: `cerberus.interpret_locus`, `evaluate_locus`, `paired_difference` |
 | Readout | ✓ in a step, by name: `Quantity` (four outputs, two branches) × `ContrastBasis`. `absolute`, `one_vs_rest` and `pairwise` are built from the task names; a `lineage`, `pca` or custom basis is named by the file it was saved to; a row is named by task (`B_cell`, `B_cell_vs_rest`, `B_cell_minus_T_cell`)<br>✓ accessibility branch of a bias wrapper: read by default when the model has one, so a step is valid with and without a bias branch<br>✓ in a step, nine target modes that fix the quantity and the kind of basis together; task by its index among the sorted target names. A step names its readout one way or the other<br>✓ Python: the same two classes<br>◐ a lineage, PCA or custom basis is built and saved in Python (`ContrastBasis.save`); no tool builds one<br>○ non-linear "target minus the largest other task" | step `export_tfmodisco_inputs`: `run-dir`, `quantity`, `branch`, `basis`, `basis-row`, `window-start`, `window-end`.<br>Or: `target-mode`, `target-channel`, `target-cond-a`, `target-cond-b`, `bin-index`, `chrombpnet-accessibility-only` (or `no-chrombpnet-accessibility-only`).<br>Python: `cerberus.Quantity`, `cerberus.ContrastBasis` (`from_name`) |
-| Attribution | ✓ in a step: integrated gradients, in-silico mutagenesis, first-order (Taylor) ISM<br>✓ expected integrated gradients in a step that checks it (`check_attributions`) and in the edit panel<br>◐ DeepLIFT-SHAP in a step: BPNet with ReLU only<br>◐ saliency, input × gradient, expected integrated gradients as the map a step writes for TF-MoDISco: Python only<br>○ occlusion as a named estimator<br>○ one estimator set for the step and the library | step `export_tfmodisco_inputs`: `attribution-method`, `ig-steps`, `ism-start`, `ism-end`, `split`, `n-examples`, `seed`.<br>Python: `cerberus.interpret` |
+| Attribution | ✓ in a step, the same estimators as the library: integrated gradients from a zero baseline, expected integrated gradients from shuffled references, saliency, input × gradient, in-silico mutagenesis, first-order (Taylor) ISM<br>✓ the step writes the complete allocation of expected IG and records the completeness of every map (`expected_ig_scaled_residual`)<br>◐ the three estimators of `cerberus.interpret` need the readout named by `quantity` (they take the readout and its weights apart); `target-mode` is refused for them<br>◐ DeepLIFT-SHAP in a step: BPNet with ReLU only<br>◐ hypothetical scores of expected IG (what TF-MoDISco calls seqlets on) are Python only: they carry a reference field, which `check_attributions` reports as the contribution offset<br>○ occlusion as a named estimator | step `export_tfmodisco_inputs`: `attribution-method`, `ig-steps`, `n-references`, `ig-engine`, `ism-start`, `ism-end`, `split`, `n-examples`, `seed`.<br>Python: `cerberus.interpret` |
 | Attribution checks | ✓ as a step, on the regions the attribution step reads: completeness, step convergence, reference convergence, and the pooled contribution offset (`check_locus`)<br>✓ the step reports the checks; no threshold is applied and nothing downstream is stopped<br>◐ expected integrated gradients only: the checks of an ISM or DeepLIFT-SHAP step are not defined<br>◐ window additivity and map agreement between two runs: Python only | step `check_attributions`: `run-dir`, `split`, `fold`, `seed`, `n-loci`, `quantity`, `branch`, `basis`, `basis-row`, `n-references`, `ig-steps`, `ig-steps-fine`, `ig-engine`, `output`.<br>Python: `cerberus.interpret.check_locus`, `step_convergence`, `reference_convergence`, `contribution_offset`, `map_agreement` |
 | Motif discovery | ✓ TF-MoDISco, with the optional report against a motif database | step `run_tfmodisco`: `max-seqlets`, `modisco-window`, `run-report`, `meme-db`, `no-run-motifs` |
 | Attribution tracks | ✓ attribution scores as a BigWig | step `export_attribution_bigwig` |
 | Concept attribution | ◐ TPCAV: single-task BPNet only | step `run_tpcav` |
 | Model access | ✓ any PyTorch model in a run directory (`ModelEnsemble`)<br>○ task stack<br>○ AlphaGenome 2 API (forward only) | the run directory; Python: `cerberus.ReadoutBackend` |
-| Record and compare | ✓ `<stage>.yaml` (what was asked) and `hparams.yaml` (what was built, per fold)<br>✓ `components.describe`, `diff`, `label` over the whole configuration, steps and `run` included<br>◐ labels follow key names: a change of `model_cls` counts as architecture, task structure and Tn5 bias together, and is reported as confounded; so is heads against FiLM conditioning behind the bias wrapper (architecture and task structure)<br>○ comparison table with noise floors | `cerberus.components` |
+| Record and compare | ✓ `<stage>.yaml` (what was asked) and `hparams.yaml` (what was built, per fold)<br>✓ `components.describe`, `diff`, `label` over the whole configuration, steps and `run` included<br>✓ a comparison table as a step: the component verdict, every number the steps of both runs wrote, and where both scored the same loci the difference taken locus by locus with a 95% block-bootstrap interval<br>✓ runs recorded different ways (an experiment configuration against a `hparams.yaml`) are compared on the keys they share<br>◐ labels follow key names: a change of `model_cls` counts as architecture, task structure and Tn5 bias together, and is reported as confounded; so is heads against FiLM conditioning behind the bias wrapper (architecture and task structure)<br>◐ the interval covers the sample of loci, not the training seed: a one-seed difference is not a noise floor over seeds | `cerberus.components`; step `compare_runs`: `run-dir`, `against`, `fold`, `output` |
 
 ## What is not built yet
 
@@ -2275,8 +2357,9 @@ In the order in which each one limits a run from one configuration.
 
 | Gap | Effect today | Smallest change that closes it |
 |---|---|---|
-| Preprocess and train in one invocation | training reads `data_config` as it is when the invocation starts, so a new dataset is two invocations: `preprocess`, then `train` with the `data_config.yaml` that the normalization wrote. Nothing is copied by hand, but the second command names that file | a decision first, because it changes when the configuration is read: the entry would read its files again after the `preprocess` stage |
-| A file cannot replace a mapping | files merge key by key, so a target that the protocol file names and `data_config.yaml` does not is trained as one more task, on a track that was not normalized | the protocol file leaves `data_config.targets` to `data_config.yaml`; a check needs the same decision as the row above |
+| A file cannot replace a mapping | files merge key by key, so a target that one file names and a later one does not stays. Between stages the entry refuses it (`run.handoff` compares the two sets of targets), but a file passed on the command line can still add a task on a track the preprocess stage did not write | a file states which mappings it replaces whole, or the entry compares `data_config.targets` with the tracks a run reads |
+| A hand-off under a launcher that starts every rank at once | with `torchrun` or `srun`, only the first rank runs the steps of a stage, so the other ranks reach the hand-off before the file is written and stop there, naming the launcher. Lightning's own subprocess launch is unaffected: it starts the other ranks after the first one has preprocessed | the ranks that do not run the steps wait for the stage of the first rank |
+| The path of a hand-off file is written twice | `run.handoff` names the file, and the step names the directory it writes; a reference cannot reach into the `args` list of a step, so the two are kept in step by hand | a step states its outputs, or a reference form for a list element |
 | A lineage, PCA or custom basis is built in Python | `score_edit_panel` and `export_contrast_metrics` read a saved basis by its file, but no tool writes one, so a run that compares lineages starts outside the configuration | a tool that writes a basis from the task names and a table of rows (`ContrastBasis.from_rows`, `save`) |
 | Count-only models in the later stages | `AlphaGenomeFinetune` and `DeepPBMC` train from configuration; `export_bigwig` fails for them, and the other evaluate and interpret tools were not run on them | run them; a tool that reads profile logits takes its readout from `Quantity` instead |
 | A run that ends with NaN weights is not detected | training exits normally (a zero `count_pseudocount` with an empty window does it), and the entry goes on to evaluate and interpret that model | `train_single` raises when the monitored value of the selected checkpoint is not finite |
@@ -2302,12 +2385,24 @@ the tool contract (`tests/test_tool_contract.py`). On a small synthetic genome t
   to those of the test pass) and attribution scores (named by target mode and by quantity and
   basis, with equal scores), runs the interpret stage alone on the finished run, trains a
   second fold next to the first, and repeats a run exactly from its seed;
+- scores the contrast metrics (one row against a value computed from the model and the
+  regions), the edit panel (on the loci the observed tracks choose), expected integrated
+  gradients (each map sums to the readout difference it allocates), the attribution checks
+  (on the regions the attribution step read) and the run against itself, where every
+  difference is zero and the components are identical;
+- continues an interrupted run from its last checkpoint and trains only the epochs that are
+  left (`run.train.resume`);
 - normalizes the tracks in a `preprocess` invocation and trains on them in the next one, from
-  the `data_config.yaml` the step wrote;
+  the `data_config.yaml` the step wrote; runs all four stages in one invocation through
+  `run.handoff`, and refuses a hand-off file that was not written, one older than its stage,
+  one whose targets are not the configuration's, one that would move the run and one that
+  would add a stage; and refuses a fold that is already trained unless the run is continued;
 - trains a FiLM-conditioned Pomeranian behind a bias branch and runs the metrics and the
   attribution step on it.
 
-The other tools were not run through the entry.
+The other tools were not run through the entry: the preprocessing tools, the variant and
+motif-insertion scorers, TF-MoDISco, TPCAV and the plots. They are held to the tool contract
+and to their own tests.
 
 ## Rules for changes
 
@@ -3230,8 +3325,11 @@ evaluate:
 - **Which loci.** For each task, the `--n-loci` held-out peaks most specific to it by the
   *observed* one-vs-rest log-count contrast. The choice uses no model, so two runs trained on
   the same data are scored on the same loci and can be compared locus by locus
-  (`cerberus.interpret.paired_difference`). `--loci` reads a table (`chrom`, `start`, `end`,
-  `task`) instead; its loci outside the held-out fold are left out.
+  (`cerberus.interpret.paired_difference`). The contrast is taken in the log-count space of
+  the run's own pseudocount, so two runs whose `count_pseudocount` differs do not choose
+  exactly the same loci; the comparison then pairs the loci they share. `--loci` reads a
+  table (`chrom`, `start`, `end`, `task`) instead; its loci outside the held-out fold are
+  left out, and a region may not be listed twice.
 - **Which readout.** `--quantity` and `--branch` as elsewhere; `--basis absolute` reads the
   task of the locus as it is, `--basis one_vs_rest` against the mean of the other tasks
   (the readout modes of `cerberus.interpret`). Both by default.
@@ -3245,6 +3343,49 @@ evaluate:
 - **Cost.** Expected IG takes `2 * n-references * (ig-steps + 1)` gradient evaluations per
   locus; `--no-expected-ig` keeps the occlusion, gradient and random rows. A model whose
   input is shorter than 1,000 bp needs a smaller `--edit-region`.
+
+### Compare Runs (`tools/compare_runs.py`)
+Puts a run next to one or more baselines: which component differs, and what the difference
+is worth.
+
+```bash
+python tools/compare_runs.py --run-dir runs/pomeranian_kl10 \
+    --against runs/pomeranian_nokl --output comparison.json
+```
+
+As a step of the `evaluate` stage, after the steps whose results it reads:
+
+```yaml
+evaluate:
+  comparison:
+    tool: compare_runs
+    run-dir: ${run.dir}
+    against: [runs/pomeranian_nokl]
+    output: ${run.dir}/evaluate/comparison.json
+```
+
+- **The component.** `cerberus.components.diff` and `label` over the configurations of the
+  two runs: `single component: objective`, `confounded: architecture + recipe`, or
+  `protocol also differs`. A run the entry trained is read from its `train.yaml` (what was
+  asked); a run trained by a `tools/train_*.py` from the `hparams.yaml` Lightning wrote for
+  its first trained fold (what was built), read as a file, without building the model. Two
+  runs recorded the same way are compared on every key, so a value one of them wrote and the
+  other left to its default is reported; two recorded different ways are compared on the
+  keys both files have, and the table says so.
+- **The numbers.** Every result a step of either run wrote — a JSON file under the run
+  directory whose top level has `run_dir` and `folds` — paired by its path relative to the
+  run directory. A cell that holds an estimate with its interval is read as the estimate, so
+  `summary.absolute.occlusion.readout_drop` is one row of the table.
+- **The paired difference.** Where both runs wrote per-locus rows (the edit panel, the
+  attribution checks), the difference is taken on the loci both scored and averaged with a
+  95% interval from resampling 1-Mb genomic blocks. A locus whose value a tool could not
+  compute (`null` in the file) is left out of that metric. This is the number to read: a difference
+  of two means over different loci is not comparable, and the interval says whether the
+  per-locus difference is larger than the sample of loci. It covers the sample of loci only,
+  not the training seed.
+- **Output.** A markdown table on standard output, and with `--output` the whole comparison
+  as JSON: `{"run_dir", "comparisons": [{"against", "configurations", "components", "folds",
+  "results", "results_only_in_run", "results_only_in_against"}]}`.
 
 ### Score Variants (`tools/score_variants.py`)
 Scores the predicted effect of genomic variants (from VCF or TSV) by comparing model predictions on reference vs alternative sequences. See [Variant Effect Prediction](variants.md) for full documentation.
@@ -3368,6 +3509,25 @@ Flags for multi-condition / ChromBPNet workflows by target mode:
 - `--target-mode delta_log_counts` or `--target-mode delta_profile_window_sum` with `--target-cond-a` / `--target-cond-b` compute the per-region differential target (condition B minus condition A) for multi-task models trained with `DifferentialCountLoss`.
 - `--chrombpnet-accessibility-only` (default: auto-detect) routes attribution through the `chrombpnet_wo_bias` branch on ChromBPNet / MultitaskChromBPNet checkpoints so motif discovery excludes the frozen Tn5-bias contribution.
 - `--intervals-as-simple-sampler` (with `--intervals-path`) swaps the training sampler for a plain IntervalSampler over the supplied BED — useful for interpretation on a pre-materialised positive-split BED without reconstructing peak/background samplers.
+
+#### Estimators
+
+`--attribution-method` chooses the estimator. Three of them are the estimators of
+`cerberus.interpret`, so a step writes the maps the library reads:
+
+| Method | What it computes | Settings |
+|---|---|---|
+| `integrated_gradients` | Captum IG from a zero baseline | `--ig-steps`, `--ig-internal-batch-size` |
+| `expected_ig` | `expected_integrated_gradients`: IG from `--n-references` mononucleotide-shuffled references, averaged. The step writes the complete allocation, which sums to the readout at the sequence minus its mean over the references, and records the completeness of every map in `attribution_meta.json` (`expected_ig_scaled_residual`) | `--n-references`, `--ig-steps`, `--ig-engine` |
+| `saliency` | the raw input gradient, at all four bases | |
+| `input_x_gradient` | that gradient times the sequence | |
+| `deep_lift_shap` | Captum DeepLIFT-SHAP (BPNet with ReLU only) | `--dls-n-baselines`, `--dls-baseline-strategy` |
+| `ism`, `taylor_ism` | mutation deltas, exact or first-order | `--ism-start`, `--ism-end` |
+
+`expected_ig`, `saliency` and `input_x_gradient` need the readout named by its parts
+(`--quantity` with `--branch`, `--basis`, `--basis-row`): they take the readout and its
+weights apart, which `--target-mode` does not give. The references of a sequence are seeded
+by `--seed` plus its index, so a rerun on the same split and seed draws the same ones.
 
 ### Check the attribution (`tools/check_attributions.py`)
 
@@ -4394,6 +4554,57 @@ model_config = ModelConfig(
     },
 )
 ```
+
+### Cross-task terms from the configuration (`ComposedLoss`)
+
+Each of the objectives above is a class that adds exactly one cross-task term, so two terms
+at once needed a new class, and a term on a lineage or PCA basis had none.
+`cerberus.loss.ComposedLoss` writes the objective in the configuration instead: a per-task
+loss (`base_loss_cls`) plus any number of `terms`, each one three choices.
+
+| Choice | Values | What it decides |
+|---|---|---|
+| `basis` | `absolute`, `one_vs_rest`, `pairwise`, or the path of a basis saved with `ContrastBasis.save` | how the tasks are combined; the basis is built for the number of tasks the model predicts, so no `num_tasks` is needed |
+| `space` | `log` (default), `linear` | `log(count + pseudocount)`, where a term reads a difference between tasks, or counts, where `cosine` makes it invariant to a common scale (`linear` is for `absolute`) |
+| `distance` | `huber` (`huber_delta`), `mse`, `l1`, `kl` (`temperature`), `cosine` | how the predicted and the observed vector are compared |
+| `weight`, `scale` | a number; `count` (default) or `absolute` | `count` is relative to the count term, as `differential_weight` is above; `absolute` adds `weight * term` as it is, as `cosine_weight` does |
+
+The classes above are the named combinations:
+
+| Class | Term |
+|---|---|
+| `MultitaskBPNetOneVsRestLoss(differential_weight=w)` | `{basis: one_vs_rest, distance: huber, weight: w}` |
+| `MultitaskBPNetSoftmaxKLLoss(classification_weight=w, temperature=T)` | `{basis: absolute, distance: kl, weight: w, temperature: T}` |
+| `MultitaskBPNetCosineLoss(cosine_weight=w)` | `{basis: absolute, space: linear, distance: cosine, weight: w, scale: absolute}` |
+
+`tests/test_composed_loss.py` holds the composed objective to each class's number. As an
+overlay on a model file (`examples/configs/objective_composed.yaml`):
+
+```yaml
+model_config:
+  loss_cls: cerberus.loss.ComposedLoss
+  loss_args:
+    base_loss_cls: cerberus.models.bpnet.MultitaskBPNetLoss
+    terms:
+      - {basis: absolute, distance: kl, weight: 10.0}
+      - {basis: one_vs_rest, distance: huber, weight: 1.0}
+```
+
+`alpha` and `beta` of the model file are kept: any argument that is not `base_loss_cls`,
+`base_loss_args`, `terms` or `count_pseudocount` goes to the base loss, so `alpha: adaptive`
+still resolves from the training fold. Each term's loss is logged under its name
+(`absolute_kl_loss`, `one_vs_rest_huber_loss`), next to the components of the base loss.
+
+The base loss must read its log counts as `log(count + pseudocount)` (the MSE-multinomial
+family); a Poisson or negative-binomial objective is refused, because the terms would
+compare values on another scale.
+
+Two limits worth knowing. A saved basis is checked against the number of tasks the model
+predicts, not against their names: a lineage or PCA basis saved in another task order would
+train on the wrong contrasts, so save it from the sorted names of `data_config.targets`. And
+`alpha: adaptive` belongs next to `base_loss_cls`, not inside `base_loss_args`: the training
+code resolves the sentinel in the top level of `loss_args` only, and a composed objective
+refuses it inside `base_loss_args` rather than letting the string reach the base loss.
 
 ### Independent one-versus-rest evaluation and attribution
 
@@ -5928,6 +6139,7 @@ from .train import (
     compute_counts_loss_weight,
     resolve_adaptive_loss_args,
     resolve_folds,
+    resume_checkpoint,
     train_multi,
     train_single,
 )
@@ -6040,6 +6252,7 @@ __all__ = [
     "resolve_adaptive_loss_args",
     "train_single",
     "train_multi",
+    "resume_checkpoint",
     "resolve_folds",
     "load_experiment",
     "dump_experiment",
@@ -11747,6 +11960,7 @@ from cerberus.config import (
 from cerberus.ema import ExponentialMovingAverage
 from cerberus.loss import CerberusLoss
 from cerberus.optim import build_optimizer, warmup_cosine_scheduler
+from cerberus.output import check_output_contract
 from cerberus.plots import save_count_scatter
 from cerberus.utils import import_class
 
@@ -11831,6 +12045,9 @@ class CerberusModule(pl.LightningModule):
                 else None,
             }
         )
+
+        check_output_contract(model, criterion, metrics)
+        check_task_count(model, criterion, metrics)
 
         self.model = model
         self.train_config = train_config
@@ -11956,9 +12173,7 @@ class CerberusModule(pl.LightningModule):
     ) -> torch.Tensor:
         return self._shared_step(batch, batch_idx, "val_")
 
-    def test_step(
-        self, batch: dict[str, torch.Tensor], batch_idx: int
-    ) -> torch.Tensor:
+    def test_step(self, batch: dict[str, torch.Tensor], batch_idx: int) -> torch.Tensor:
         """The loss terms and the metric collection on one batch of a held-out fold.
 
         The computation of :meth:`validation_step`, logged under ``test_``. ``trainer.test``
@@ -12178,6 +12393,43 @@ def instantiate(
         sampler_config=sampler_config,
         model_config=model_config,
     )
+
+
+def check_task_count(model: object, *parts: object) -> int | None:
+    """Refuse a loss or a metric collection built for another number of tasks.
+
+    A part that is told the number of tasks (``num_tasks``) is built before the first batch,
+    so a value that does not match the model's ``n_output_channels`` is found at the first
+    step at best, and quietly projects the wrong contrasts at worst. The model's own task
+    count is the one that counts.
+
+    Args:
+        model: The model, or anything with ``n_output_channels``.
+        parts: The loss and the metric collection, or whatever declares ``num_tasks``.
+
+    Returns:
+        The number of tasks of the model, or ``None`` when it does not name them.
+
+    Raises:
+        ValueError: If a part was built for another number.
+    """
+    tasks = getattr(model, "n_output_channels", None)
+    if not isinstance(tasks, int) or isinstance(tasks, bool):
+        return None
+    for part in parts:
+        declared = getattr(part, "num_tasks", None)
+        if (
+            isinstance(declared, int)
+            and not isinstance(declared, bool)
+            and declared != tasks
+        ):
+            raise ValueError(
+                f"{type(part).__name__} was built for {declared} tasks, and "
+                f"{type(model).__name__} predicts {tasks}. Write num_tasks as the "
+                "number of targets, or leave it out where the class reads it from the "
+                "model"
+            )
+    return tasks
 
 
 def _constructor_accepts(cls: type, name: str) -> bool:
@@ -12420,6 +12672,46 @@ def _save_model_pt(trainer: pl.Trainer, root_dir: str | Path) -> None:
     logger.info(f"Saved model state dict (best checkpoint) to {pt_path}")
 
 
+def resume_checkpoint(
+    root_dir: str | Path | None, resume: bool | str | Path
+) -> str | None:
+    """The checkpoint an interrupted run continues from, or ``None`` to train from scratch.
+
+    Lightning writes ``last.ckpt`` after every epoch (``save_last=True``), with the weights,
+    the optimizer, the schedulers and the epoch. ``resume=True`` continues from the newest
+    one under ``root_dir``, and trains from scratch when there is none, so the same command
+    can be run again after an interruption without being edited. A path resumes from that
+    checkpoint and fails if it is not there.
+
+    Args:
+        root_dir: The directory of the run (``fold_k``), where Lightning writes its logs.
+        resume: ``False`` (train from scratch), ``True`` (the newest ``last.ckpt``), or the
+            path of a checkpoint.
+
+    Raises:
+        FileNotFoundError: If a path was given and there is no file at it.
+    """
+    if not resume:
+        return None
+    if resume is not True:
+        path = Path(resume)
+        if not path.is_file():
+            raise FileNotFoundError(f"No checkpoint to resume from: {path}")
+        logger.info("Resuming from %s", path)
+        return str(path)
+    if root_dir is None:
+        return None
+    found = sorted(
+        Path(root_dir).glob("lightning_logs/version_*/checkpoints/last.ckpt"),
+        key=lambda path: path.stat().st_mtime,
+    )
+    if not found:
+        logger.info("Nothing to resume from in %s; training from scratch", root_dir)
+        return None
+    logger.info("Resuming from %s", found[-1])
+    return str(found[-1])
+
+
 def _train(
     model_config: ModelConfig,
     data_config: DataConfig,
@@ -12435,6 +12727,7 @@ def _train(
     precision: Any = "32-true",
     root_dir: str | Path | None = None,
     val_batch_size: int | None = None,
+    resume: bool | str | Path = False,
     **trainer_kwargs,
 ) -> pl.Trainer:
     """
@@ -12573,8 +12866,10 @@ def _train(
         **trainer_kwargs,
     )
 
-    # 8. Train
-    trainer.fit(module, datamodule=datamodule)
+    # 8. Train, from scratch or from where an interrupted run stopped
+    trainer.fit(
+        module, datamodule=datamodule, ckpt_path=resume_checkpoint(root_dir, resume)
+    )
 
     # 9. Save clean state dict for inference (best checkpoint, no Lightning overhead)
     if root_dir is not None and trainer.is_global_zero:
@@ -12660,6 +12955,7 @@ def train_single(
     val_batch_size: int | None = None,
     run_test: bool = False,
     seed: int = 42,
+    resume: bool | str | Path = False,
     **trainer_kwargs,
 ) -> pl.Trainer:
     """
@@ -12689,6 +12985,12 @@ def train_single(
         run_test: If True, run ``trainer.test()`` on the test fold immediately
             after training using the best checkpoint. Metrics are logged to the
             same logger as training (default: False).
+        resume: Continue an interrupted run from its last checkpoint
+            (:func:`resume_checkpoint`): ``True`` takes the newest ``last.ckpt`` of this
+            fold and trains from scratch when there is none, so the same command can be
+            run again after an interruption; a path takes that checkpoint. With
+            ``run.multi`` the entry refuses a run whose first fold has finished, so
+            ``resume`` continues the fold that was interrupted, not the ones after it.
         seed: Random seed for data sampling. Must be deterministic across DDP
             ranks (default: 42).
         **trainer_kwargs: Additional arguments passed to pl.Trainer.
@@ -12747,6 +13049,7 @@ def train_single(
         precision=precision,
         root_dir=fold_dir,
         val_batch_size=val_batch_size,
+        resume=resume,
         **trainer_kwargs,
     )
 
@@ -12786,6 +13089,7 @@ def train_multi(
     val_batch_size: int | None = None,
     run_test: bool = False,
     seed: int = 42,
+    resume: bool | str | Path = False,
     **trainer_kwargs,
 ) -> list[pl.Trainer]:
     """
@@ -12811,6 +13115,9 @@ def train_multi(
             using the best checkpoint (default: False).
         seed: Random seed for data sampling. Must be deterministic across DDP
             ranks (default: 42).
+        resume: Continue each fold from its own last checkpoint (``True``). A path is
+            refused: one checkpoint cannot continue several folds, and the fold it came
+            from has seen the held-out regions of the others.
         **trainer_kwargs: Additional arguments passed to pl.Trainer.
 
     Returns:
@@ -12819,6 +13126,12 @@ def train_multi(
     k = genome_config.fold_args["k"]
     trainers = []
 
+    if resume is not True and resume:
+        raise ValueError(
+            "train_multi resumes each fold from its own last checkpoint; a path would "
+            "continue every fold from one checkpoint, which has seen the held-out regions "
+            "of the others. Use resume=True"
+        )
     for i in range(k):
         test_fold = i
         val_fold = (i + 1) % k
@@ -12842,6 +13155,7 @@ def train_multi(
             val_batch_size=val_batch_size,
             run_test=run_test,
             seed=seed,
+            resume=resume,
             **trainer_kwargs,
         )
 
@@ -12854,7 +13168,9 @@ def train_multi(
 from __future__ import annotations
 
 import dataclasses
+import inspect
 import logging
+import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -13567,22 +13883,138 @@ def compute_obs_total_log_counts(
     else:
         return torch.log(obs_total.clamp_min(1.0))
 
+
+# ---------------------------------------------------------------------------
+# Output contracts: the type a model returns, and the types a loss or a metric
+# collection reads. Checked before training (``cerberus.module.CerberusModule``).
+# ---------------------------------------------------------------------------
+
+
+def declared_output(model: type | object) -> type | None:
+    """The :class:`ModelOutput` type a model returns, from its ``forward`` annotation.
+
+    Every model of ``cerberus.models`` annotates the return type of ``forward``, so the
+    contract is read from the model itself and no model has to declare it twice. A wrapper
+    that returns whatever it wraps (a bias wrapper around another model) says so with
+    ``output_type``, a class attribute naming the attribute that holds the wrapped model, or
+    with the type directly.
+
+    Returns:
+        The output type, or ``None`` when the model does not annotate one (a model from
+        outside this package, or one annotated with a plain tensor).
+    """
+    cls = model if isinstance(model, type) else type(model)
+    declared = getattr(cls, "output_type", None)
+    if isinstance(declared, type) and issubclass(declared, ModelOutput):
+        return declared
+    if isinstance(declared, str):  # the attribute that holds the wrapped model
+        wrapped = getattr(model, declared, None)
+        return declared_output(wrapped) if wrapped is not None else None
+    forward = getattr(cls, "forward", None)
+    if forward is None:
+        return None
+    try:
+        annotation = inspect.signature(forward).return_annotation
+    except (ValueError, TypeError):  # pragma: no cover - a builtin or a C function
+        return None
+    if isinstance(annotation, str):
+        module = sys.modules.get(cls.__module__)
+        annotation = vars(module).get(annotation) if module is not None else None
+    return (
+        annotation
+        if isinstance(annotation, type) and issubclass(annotation, ModelOutput)
+        else None
+    )
+
+
+def accepted_outputs(part: object) -> tuple[type, ...] | None:
+    """The output types a loss or a metric collection reads, or ``None`` when it says
+    nothing.
+
+    A part declares ``accepts``, a tuple of :class:`ModelOutput` types. A wrapper that
+    forwards to another part (``UncertaintyWeightedLoss``, ``ComposedLoss``) declares
+    ``accepts_from``, the attribute that holds the part it wraps.
+    """
+    forwards = getattr(part, "accepts_from", None)
+    if isinstance(forwards, str):
+        wrapped = getattr(part, forwards, None)
+        return accepted_outputs(wrapped) if wrapped is not None else None
+    accepts = getattr(part, "accepts", None)
+    if accepts is None:
+        return None
+    types = tuple(accepts) if isinstance(accepts, (tuple, list)) else (accepts,)
+    return types if all(isinstance(one, type) for one in types) else None
+
+
+def check_output_contract(
+    model: object, loss: object = None, metrics: object = None
+) -> type | None:
+    """Refuse a combination whose parts do not read the same output type.
+
+    The type is compared exactly, not by subclass: :class:`LogCountOutput` *is* a
+    :class:`PeakRegressionOutput`, but its value is a log count and the other's is a count,
+    so a loss written for one reads the other on the wrong scale and trains quietly to the
+    wrong thing. That is the mismatch this check exists for.
+
+    A part that declares nothing is left alone: the check refuses a combination it knows to
+    be wrong, and never one it cannot read.
+
+    Args:
+        model: The model, or its class.
+        loss: The loss, if it is to be checked.
+        metrics: The metric collection, if it is to be checked.
+
+    Returns:
+        The output type of the model, or ``None`` when it does not declare one.
+
+    Raises:
+        ValueError: If the loss or the metric collection does not read that type.
+    """
+    produced = declared_output(model)
+    named = model.__name__ if isinstance(model, type) else type(model).__name__
+    if produced is None:
+        logger.debug("%s does not declare an output type", named)
+        return None
+    for name, part in (("loss", loss), ("metric collection", metrics)):
+        if part is None:
+            continue
+        accepts = accepted_outputs(part)
+        if accepts is None or produced in accepts:
+            continue
+        raise ValueError(
+            f"{named} returns {produced.__name__}, and the {name} "
+            f"{type(part).__name__} reads "
+            f"{' or '.join(one.__name__ for one in accepts)}. "
+            "The output types of a combination must be the same type, not a subclass of "
+            "one another: the value of a subclass can be on another scale (a log count "
+            "against a count), which trains without an error and without meaning."
+        )
+    return produced
+
 ## src/cerberus/loss.py
 
-from typing import Any, Protocol
+from collections.abc import Mapping, Sequence
+from typing import Any, ClassVar, Protocol, cast
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from cerberus.contrast import ContrastBasis, standard_basis
 from cerberus.output import (
     FactorizedProfileCountOutput,
+    LogCountOutput,
     PeakRegressionOutput,
     ProfileCountOutput,
     ProfileLogRates,
     reduce_peak_regression_tensors,
 )
-from cerberus.quantity import log_count_deltas, observed_log_counts
+from cerberus.quantity import (
+    log_count_contrasts,
+    log_count_deltas,
+    observed_counts,
+    observed_log_counts,
+)
 from cerberus.samplers import PEAK_INTERVAL_SOURCES
 from cerberus.utils import import_class
 
@@ -13622,6 +14054,21 @@ def _signed_log1p(values: torch.Tensor, multiplier: float) -> torch.Tensor:
     )
 
 
+# ``exp`` overflows to ``inf`` above ~88 in float32. A count head that overshoots that
+# ceiling for a single step turns the linear-count inversion below into ``inf``, a cosine
+# term into NaN, and every Adam moment that consumes the resulting gradient into NaN for the
+# rest of training. Genuine total counts are orders of magnitude below ``exp(30)``, so
+# capping the exponent is inert for any healthy model while removing the cliff: above the cap
+# the term simply stops contributing gradient and the log-count MSE term pulls the head back
+# into range.
+MAX_COUNT_LOG_EXPONENT = 30.0
+
+
+def linear_counts(log_counts: torch.Tensor, count_pseudocount: float) -> torch.Tensor:
+    """Invert the MSE-family log-count contract without overflowing float32."""
+    return torch.exp(log_counts.clamp(max=MAX_COUNT_LOG_EXPONENT)) - count_pseudocount
+
+
 def add_regularization(
     loss: torch.Tensor, components: dict[str, torch.Tensor]
 ) -> torch.Tensor:
@@ -13657,6 +14104,10 @@ class CosineMSELogLoss(nn.Module):
     reduced to their mean over the last axis, matching CREsted's
     ``target="mean"`` import convention.
     """
+
+    #: Output types this loss reads (``cerberus.output.check_output_contract``). The
+    #: type is compared exactly, so a subclass on another scale is refused.
+    accepts: ClassVar[tuple[type, ...]] = (PeakRegressionOutput,)
 
     uses_count_pseudocount: bool = False
 
@@ -13744,6 +14195,10 @@ class LogCountSoftmaxKLLoss(nn.Module):
         count_pseudocount: Pseudocount of the log-count space, in target units.
     """
 
+    #: Output types this loss reads (``cerberus.output.check_output_contract``). The
+    #: type is compared exactly, so a subclass on another scale is refused.
+    accepts: ClassVar[tuple[type, ...]] = (LogCountOutput,)
+
     uses_count_pseudocount: bool = True
 
     def __init__(
@@ -13789,7 +14244,9 @@ class LogCountSoftmaxKLLoss(nn.Module):
             "temperature_scaled_softmax_kl_loss": self.temperature**2 * kl,
         }
         if outputs.regularization_loss is not None:
-            components["regularization_loss"] = outputs.regularization_loss.float().mean()
+            components["regularization_loss"] = (
+                outputs.regularization_loss.float().mean()
+            )
         return components
 
     def forward(
@@ -13798,7 +14255,8 @@ class LogCountSoftmaxKLLoss(nn.Module):
         components = self.loss_components(outputs, targets, **kwargs)
         return add_regularization(
             components["count_loss"]
-            + self.classification_weight * components["temperature_scaled_softmax_kl_loss"],
+            + self.classification_weight
+            * components["temperature_scaled_softmax_kl_loss"],
             components,
         )
 
@@ -13815,6 +14273,10 @@ class ProfilePoissonNLLLoss(nn.PoissonNLLLoss):
         count_pseudocount (float): Accepted for compatibility with propagate_pseudocount.
             Not used (PoissonNLLLoss handles count loss directly).
     """
+
+    #: Output types this loss reads (``cerberus.output.check_output_contract``). The
+    #: type is compared exactly, so a subclass on another scale is refused.
+    accepts: ClassVar[tuple[type, ...]] = (ProfileLogRates,)
 
     uses_count_pseudocount: bool = False
 
@@ -13871,6 +14333,10 @@ class BPAITACPoissonNLLLoss(nn.Module):
     Pass ``log1p_targets=True`` only if the targets are already log1p-transformed
     on disk; the loss will invert via ``expm1`` before evaluating the PNLL.
     """
+
+    #: Output types this loss reads (``cerberus.output.check_output_contract``). The
+    #: type is compared exactly, so a subclass on another scale is refused.
+    accepts: ClassVar[tuple[type, ...]] = (ProfileCountOutput,)
 
     uses_count_pseudocount: bool = False
 
@@ -13945,6 +14411,13 @@ class ProfileJSDLoss(nn.Module):
     compatibility with :class:`cerberus.models.bpnet.BPNet`; that head simply
     receives no direct loss from this objective.
     """
+
+    #: Output types this loss reads (``cerberus.output.check_output_contract``). The
+    #: type is compared exactly, so a subclass on another scale is refused.
+    accepts: ClassVar[tuple[type, ...]] = (
+        ProfileCountOutput,
+        FactorizedProfileCountOutput,
+    )
 
     uses_count_pseudocount: bool = False
 
@@ -14022,6 +14495,13 @@ class MSEMultinomialLoss(nn.Module):
 
     Requires ProfileCountOutput (logits, log_counts).
     """
+
+    #: Output types this loss reads (``cerberus.output.check_output_contract``). The
+    #: type is compared exactly, so a subclass on another scale is refused.
+    accepts: ClassVar[tuple[type, ...]] = (
+        ProfileCountOutput,
+        FactorizedProfileCountOutput,
+    )
 
     uses_count_pseudocount: bool = True
 
@@ -14167,6 +14647,10 @@ class CoupledMSEMultinomialLoss(MSEMultinomialLoss):
     Does NOT accept ProfileCountOutput (to avoid ambiguity with MSEMultinomialLoss).
     """
 
+    #: A coupled loss reads the binned log rates, not the profile and count of
+    #: its parent: it refuses a ProfileCountOutput by hand as well.
+    accepts: ClassVar[tuple[type, ...]] = (ProfileLogRates,)
+
     def loss_components(
         self, outputs: object, targets: torch.Tensor, **kwargs: object
     ) -> dict[str, torch.Tensor]:
@@ -14220,6 +14704,14 @@ class PoissonMultinomialLoss(nn.Module):
 
     Requires ProfileCountOutput.
     """
+
+    #: Output types this loss reads (``cerberus.output.check_output_contract``). The
+    #: type is compared exactly, so a subclass on another scale is refused.
+    accepts: ClassVar[tuple[type, ...]] = (
+        ProfileCountOutput,
+        FactorizedProfileCountOutput,
+        ProfileLogRates,
+    )
 
     uses_count_pseudocount: bool = False
 
@@ -14353,6 +14845,10 @@ class CoupledPoissonMultinomialLoss(PoissonMultinomialLoss):
     Does NOT accept ProfileCountOutput (to avoid ambiguity with PoissonMultinomialLoss).
     """
 
+    #: A coupled loss reads the binned log rates, not the profile and count of
+    #: its parent: it refuses a ProfileCountOutput by hand as well.
+    accepts: ClassVar[tuple[type, ...]] = (ProfileLogRates,)
+
     def loss_components(
         self, predictions: object, targets: torch.Tensor, **kwargs: object
     ) -> dict[str, torch.Tensor]:
@@ -14461,6 +14957,10 @@ class CoupledNegativeBinomialMultinomialLoss(NegativeBinomialMultinomialLoss):
     Mathematically equivalent to NegativeBinomialMultinomialLoss but derives counts from log_rates.
     """
 
+    #: A coupled loss reads the binned log rates, not the profile and count of
+    #: its parent: it refuses a ProfileCountOutput by hand as well.
+    accepts: ClassVar[tuple[type, ...]] = (ProfileLogRates,)
+
     def loss_components(
         self, predictions: object, targets: torch.Tensor, **kwargs: object
     ) -> dict[str, torch.Tensor]:
@@ -14558,6 +15058,13 @@ class DifferentialCountLoss(nn.Module):
         - bpAI-TAC: Chandra et al. (2025). *Refining sequence-to-activity
           models by increasing model resolution.* bioRxiv 2025.01.24.634804.
     """
+
+    #: Output types this loss reads (``cerberus.output.check_output_contract``). The
+    #: type is compared exactly, so a subclass on another scale is refused.
+    accepts: ClassVar[tuple[type, ...]] = (
+        ProfileCountOutput,
+        FactorizedProfileCountOutput,
+    )
 
     uses_count_pseudocount: bool = True
 
@@ -14657,6 +15164,10 @@ class DalmatianLoss(nn.Module):
         count_pseudocount: Forwarded into ``base_loss_args`` (via setdefault)
             so that ``propagate_pseudocount`` works transparently.
     """
+
+    #: Output types this loss reads (``cerberus.output.check_output_contract``). The
+    #: type is compared exactly, so a subclass on another scale is refused.
+    accepts: ClassVar[tuple[type, ...]] = (FactorizedProfileCountOutput,)
 
     uses_count_pseudocount: bool = True
 
@@ -14791,6 +15302,9 @@ class UncertaintyWeightedLoss(nn.Module):
         count_pseudocount: Forwarded to the wrapped loss.
     """
 
+    #: This loss reads what the loss it wraps reads.
+    accepts_from: ClassVar[str] = "base"
+
     uses_count_pseudocount: bool = True
 
     def __init__(
@@ -14819,7 +15333,9 @@ class UncertaintyWeightedLoss(nn.Module):
         initial = dict(initial_sigma or {})
         unknown = set(initial) - set(self.components)
         if unknown:
-            raise ValueError(f"initial_sigma names unknown components: {sorted(unknown)}")
+            raise ValueError(
+                f"initial_sigma names unknown components: {sorted(unknown)}"
+            )
         if any(value <= 0 for value in initial.values()):
             raise ValueError("initial_sigma values must be positive")
         self.sigma = nn.Parameter(
@@ -14828,7 +15344,9 @@ class UncertaintyWeightedLoss(nn.Module):
         self.freeze_grad_threshold = freeze_grad_threshold
         self.freeze_component = freeze_component or self.components[0]
         if self.freeze_component not in self.components:
-            raise ValueError(f"freeze_component {self.freeze_component!r} is not weighted")
+            raise ValueError(
+                f"freeze_component {self.freeze_component!r} is not weighted"
+            )
         self._last_grad: torch.Tensor | None = None
 
     def loss_components(
@@ -14871,9 +15389,290 @@ class UncertaintyWeightedLoss(nn.Module):
         if grad[index].abs() < self.freeze_grad_threshold:
             self.sigma.requires_grad_(False)
 
+
+#: How a cross-task term compares the predicted and the observed vector.
+CROSS_TASK_DISTANCES = ("huber", "mse", "l1", "kl", "cosine")
+
+#: The space the vectors are compared in. ``log`` is ``log(count + pseudocount)``, the space
+#: of the absolute count term; ``linear`` is counts, where a term is invariant to a common
+#: scale (cosine) rather than to a common offset.
+CROSS_TASK_SPACES = ("log", "linear")
+
+
+class CrossTaskTerm(nn.Module):
+    """One cross-task term of an objective: a contrast basis, a space, and a distance.
+
+    A multi-task objective is the per-task term (profile and count) plus terms that compare
+    the tasks with each other. Such a term is three choices, and this class is those three:
+
+    - **basis**: how the tasks are combined (:class:`~cerberus.contrast.ContrastBasis`).
+      ``absolute`` is each task as it is, ``one_vs_rest`` each task against the mean of the
+      others, ``pairwise`` every unordered pair once; a path is a basis saved with
+      :meth:`ContrastBasis.save` (a lineage or PCA basis). The basis is built for the number
+      of tasks the model predicts, so it needs no ``num_tasks``.
+    - **space**: ``log`` compares ``log(count + pseudocount)``, so the term reads a
+      difference between tasks; ``linear`` compares counts, where ``cosine`` makes the term
+      invariant to a common scale. ``linear`` is for the ``absolute`` basis.
+    - **distance**: ``huber`` (with ``huber_delta``), ``mse``, ``l1``, ``kl`` (softmax over
+      the rows with ``temperature``, scaled by ``temperature**2``) or ``cosine``.
+
+    ``weight`` is the coefficient, and ``scale`` says what it multiplies: ``count`` is
+    relative to the count term of the base objective (``alpha * (count + weight * term)``,
+    the convention of :class:`~cerberus.models.bpnet.MultitaskBPNetOneVsRestLoss`), and
+    ``absolute`` adds ``weight * term`` as it is.
+
+    The named combinations of the existing classes are
+    ``one_vs_rest``/``log``/``huber`` (the one-vs-rest Huber term),
+    ``absolute``/``log``/``kl`` (the compositional softmax KL) and
+    ``absolute``/``linear``/``cosine`` (the CREsted-style cosine term);
+    :class:`ComposedLoss` reproduces each of those classes exactly, and combines them.
+    """
+
+    def __init__(
+        self,
+        basis: str = "one_vs_rest",
+        distance: str = "huber",
+        weight: float = 1.0,
+        *,
+        space: str = "log",
+        temperature: float = 1.0,
+        huber_delta: float = 1.0,
+        scale: str = "count",
+        name: str | None = None,
+    ) -> None:
+        super().__init__()
+        if distance not in CROSS_TASK_DISTANCES:
+            raise ValueError(
+                f"Unknown distance {distance!r}; expected one of {CROSS_TASK_DISTANCES}"
+            )
+        if space not in CROSS_TASK_SPACES:
+            raise ValueError(
+                f"Unknown space {space!r}; expected one of {CROSS_TASK_SPACES}"
+            )
+        if space == "linear" and basis != "absolute":
+            raise ValueError(
+                "space='linear' compares counts task by task; use basis='absolute' or "
+                "space='log'"
+            )
+        if scale not in ("count", "absolute"):
+            raise ValueError(f"Unknown scale {scale!r}; expected 'count' or 'absolute'")
+        if weight < 0:
+            raise ValueError("weight must be non-negative")
+        if temperature <= 0:
+            raise ValueError("temperature must be positive")
+        if huber_delta <= 0:
+            raise ValueError("huber_delta must be positive")
+        self.basis = basis
+        self.distance = distance
+        self.weight = float(weight)
+        self.space = space
+        self.temperature = float(temperature)
+        self.huber_delta = float(huber_delta)
+        self.scale = scale
+        default = (
+            f"{basis}_{distance}" if space == "log" else f"{basis}_{space}_{distance}"
+        )
+        self.name = name or default
+        self._basis: ContrastBasis | None = None
+
+    def contrast_basis(self, num_tasks: int) -> ContrastBasis:
+        """The basis for a model of ``num_tasks`` tasks, built once and kept."""
+        if self._basis is None or len(self._basis.tasks) != num_tasks:
+            if self.basis in ("absolute", "one_vs_rest"):
+                self._basis = standard_basis(self.basis, num_tasks)
+            elif self.basis == "pairwise":
+                # One row per unordered pair: the other order is the same contrast.
+                self._basis = ContrastBasis.pairwise(
+                    [str(task) for task in range(num_tasks)]
+                )
+            else:
+                saved = ContrastBasis.load(self.basis)
+                if len(saved.tasks) != num_tasks:
+                    raise ValueError(
+                        f"{self.basis} is a basis of {len(saved.tasks)} tasks; the model "
+                        f"predicts {num_tasks}"
+                    )
+                self._basis = saved
+        return self._basis
+
+    def vectors(
+        self, log_counts: torch.Tensor, targets: torch.Tensor, pseudocount: float
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """The predicted and the observed vector this term compares, ``(batch, rows)``."""
+        if self.space == "linear":
+            return (
+                linear_counts(log_counts, pseudocount),
+                observed_counts(targets.float()),
+            )
+        return log_count_contrasts(
+            log_counts,
+            targets.float(),
+            self.contrast_basis(log_counts.shape[-1]),
+            pseudocount=pseudocount,
+            includes_pseudocount=True,
+        )
+
+    def forward(
+        self, log_counts: torch.Tensor, targets: torch.Tensor, pseudocount: float
+    ) -> torch.Tensor:
+        predicted, observed = self.vectors(log_counts, targets, pseudocount)
+        if self.distance == "huber":
+            return F.huber_loss(predicted, observed, delta=self.huber_delta)
+        if self.distance == "mse":
+            return F.mse_loss(predicted, observed)
+        if self.distance == "l1":
+            return F.l1_loss(predicted, observed)
+        if self.distance == "cosine":
+            return (1.0 - F.cosine_similarity(predicted, observed, dim=-1)).mean()
+        # kl: both sides as a distribution over the rows of the basis, at one temperature.
+        divergence = (
+            F.kl_div(
+                F.log_softmax(predicted / self.temperature, dim=-1),
+                F.softmax(observed / self.temperature, dim=-1),
+                reduction="none",
+            )
+            .sum(dim=-1)
+            .mean()
+        )
+        return self.temperature**2 * divergence
+
+
+class ComposedLoss(nn.Module):
+    """A per-task objective plus any number of cross-task terms, from configuration.
+
+    The per-task objective is an existing loss class (``base_loss_cls`` with
+    ``base_loss_args``), and ``terms`` adds cross-task terms to it, each one a
+    :class:`CrossTaskTerm` written as a mapping. One class therefore covers the
+    combinations that each had a class of their own, and the combinations that had none::
+
+        model_config:
+          loss_cls: cerberus.loss.ComposedLoss
+          loss_args:
+            base_loss_cls: cerberus.models.bpnet.MultitaskBPNetLoss
+            base_loss_args: {alpha: 1.0, beta: 1.0}
+            terms:
+              - {basis: absolute, distance: kl, weight: 10.0}
+              - {basis: one_vs_rest, distance: huber, weight: 1.0}
+
+    The loss of a term appears in :meth:`loss_components` under its ``name`` (by default
+    ``<basis>_<distance>``, so ``absolute_kl`` and ``one_vs_rest_huber`` above), next to the
+    components of the base objective, so the training logs name every term.
+
+    Args:
+        base_loss_cls: Dotted path of the per-task loss. It must read its log counts as
+            ``log(count + pseudocount)`` (``uses_count_pseudocount``), which is what the
+            terms compare.
+        base_loss_args: Constructor arguments of that loss.
+        terms: The cross-task terms, each a mapping of :class:`CrossTaskTerm` arguments.
+        count_pseudocount: Forwarded to the base loss and used by the terms.
+        base_kwargs: Any other argument goes to the base loss, so an overlay file adds
+            terms to a model file without repeating that file's weights: ``alpha`` and
+            ``beta`` stay where they are (``alpha: adaptive`` included, which
+            :func:`cerberus.train.resolve_adaptive_loss_args` reads in ``loss_args``), and
+            ``base_loss_args`` wins over them.
+    """
+
+    #: This loss reads what the loss it wraps reads.
+    accepts_from: ClassVar[str] = "base"
+
+    uses_count_pseudocount: bool = True
+
+    def __init__(
+        self,
+        base_loss_cls: str = "cerberus.models.bpnet.MultitaskBPNetLoss",
+        base_loss_args: dict[str, Any] | None = None,
+        terms: Sequence[Mapping[str, Any]] = (),
+        count_pseudocount: float = 1.0,
+        **base_kwargs: Any,
+    ) -> None:
+        super().__init__()
+        base_cls = import_class(base_loss_cls)
+        if not getattr(base_cls, "uses_count_pseudocount", False):
+            raise ValueError(
+                "ComposedLoss adds terms in the log(count + pseudocount) space of the "
+                f"MSE-multinomial family; {base_loss_cls} does not use that contract"
+            )
+        base_arguments = {
+            "count_pseudocount": count_pseudocount,
+            **base_kwargs,
+            **(base_loss_args or {}),
+        }
+        # "adaptive" is resolved from the training fold by cerberus.train, which reads the
+        # top level of loss_args only; inside base_loss_args it would reach the base loss
+        # as the string and fail at the first step.
+        sentinels = sorted(
+            key for key, value in (base_loss_args or {}).items() if value == "adaptive"
+        )
+        if sentinels:
+            raise ValueError(
+                f"base_loss_args{sentinels} is 'adaptive', which is resolved from the "
+                "training fold in loss_args only. Write it next to base_loss_cls, where "
+                "it reaches the base loss as a number"
+            )
+        self.base = base_cls(**base_arguments)
+        self.count_pseudocount = float(count_pseudocount)
+        self.terms = nn.ModuleList(CrossTaskTerm(**dict(term)) for term in terms)
+        names = [term.name for term in self.cross_task_terms]
+        if len(set(names)) != len(names):
+            raise ValueError(f"Two terms have the same name: {sorted(names)}")
+
+    @property
+    def cross_task_terms(self) -> tuple[CrossTaskTerm, ...]:
+        """The terms, as what they are (``nn.ModuleList`` holds plain modules)."""
+        return tuple(cast(CrossTaskTerm, term) for term in self.terms)
+
+    def _log_counts(self, outputs: object) -> torch.Tensor:
+        """The log counts per task the terms compare, ``(batch, tasks)``."""
+        if not isinstance(outputs, ProfileCountOutput):
+            raise TypeError(
+                f"ComposedLoss terms read log counts per task; got {type(outputs).__name__}"
+            )
+        log_counts = outputs.log_counts.float()
+        if log_counts.ndim != 2 or log_counts.shape[-1] < 2:
+            raise ValueError(
+                "ComposedLoss terms compare the tasks with each other; expected log "
+                f"counts shaped (batch, tasks >= 2), got {tuple(log_counts.shape)}"
+            )
+        return log_counts
+
+    def _terms(self, outputs: object, targets: torch.Tensor) -> dict[str, torch.Tensor]:
+        """Each term's loss, by the name it is logged under."""
+        if not self.terms:
+            return {}
+        log_counts = self._log_counts(outputs)
+        return {
+            f"{term.name}_loss": term(log_counts, targets, self.count_pseudocount)
+            for term in self.cross_task_terms
+        }
+
+    def loss_components(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> dict[str, torch.Tensor]:
+        return {
+            **self.base.loss_components(outputs, targets, **kwargs),
+            **self._terms(outputs, targets),
+        }
+
+    def forward(
+        self, outputs: object, targets: torch.Tensor, **kwargs: object
+    ) -> torch.Tensor:
+        # The base weighs its own components and adds any regularization; the terms are
+        # added to that total. Its components are computed once here, as for any other loss.
+        loss = self.base(outputs, targets, **kwargs)
+        if not self.terms:
+            return loss
+        log_counts = self._log_counts(outputs)
+        count_weight = float(getattr(self.base, "count_weight", 1.0))
+        for term in self.cross_task_terms:
+            scale = count_weight if term.scale == "count" else 1.0
+            loss = loss + scale * term.weight * term(
+                log_counts, targets, self.count_pseudocount
+            )
+        return loss
+
 ## src/cerberus/metrics.py
 
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 
 import torch
 import torch.nn.functional as F
@@ -14883,6 +15682,8 @@ from torchmetrics.wrappers.abstract import WrapperMetric
 
 from cerberus.contrast import standard_basis
 from cerberus.output import (
+    FactorizedProfileCountOutput,
+    LogCountOutput,
     PeakRegressionOutput,
     ProfileCountOutput,
     ProfileLogits,
@@ -15718,6 +16519,13 @@ class DefaultMetricCollection(MetricCollection):
     Includes Pearson Correlation, Profile MSE, and Log Counts MSE.
     """
 
+    #: Output types this collection reads (``cerberus.output.check_output_contract``).
+    accepts: ClassVar[tuple[type, ...]] = (
+        ProfileCountOutput,
+        FactorizedProfileCountOutput,
+        ProfileLogRates,
+    )
+
     def __init__(
         self,
         log1p_targets: bool = False,
@@ -15777,6 +16585,9 @@ class LogCountRegressionMetricCollection(MetricCollection):
             :func:`cerberus.module.instantiate_metrics_and_loss`).
     """
 
+    #: Output types this collection reads (``cerberus.output.check_output_contract``).
+    accepts: ClassVar[tuple[type, ...]] = (LogCountOutput,)
+
     def __init__(
         self,
         num_tasks: int | None = None,
@@ -15788,7 +16599,9 @@ class LogCountRegressionMetricCollection(MetricCollection):
             "pearson_log_counts": _PairedLogCountsPearsonCorrCoef(),
         }
         if num_tasks is not None:
-            metrics["per_task_pearson_log_counts"] = _MacroPerTaskPearsonCorrCoef(num_tasks)
+            metrics["per_task_pearson_log_counts"] = _MacroPerTaskPearsonCorrCoef(
+                num_tasks
+            )
         super().__init__(metrics, compute_groups=False)
         self.count_pseudocount = float(count_pseudocount)
         self.log_counts_include_pseudocount = bool(log_counts_include_pseudocount)
@@ -20460,7 +21273,7 @@ class GlobalProfileCNN(nn.Module):
 ## src/cerberus/models/bpnet.py
 
 import logging
-from typing import cast
+from typing import ClassVar, cast
 
 import torch
 import torch.nn as nn
@@ -20473,6 +21286,7 @@ from cerberus.loss import (
     DifferentialCountLoss,
     MSEMultinomialLoss,
     add_regularization,
+    linear_counts,
 )
 
 logger = logging.getLogger(__name__)
@@ -20488,7 +21302,11 @@ from cerberus.metrics import (
     LogCountsPearsonCorrCoef,
     OneVsRestLogCountsMetrics,
 )
-from cerberus.output import PeakRegressionOutput, ProfileCountOutput
+from cerberus.output import (
+    FactorizedProfileCountOutput,
+    PeakRegressionOutput,
+    ProfileCountOutput,
+)
 from cerberus.quantity import (
     log_count_contrasts,
     observed_counts,
@@ -21078,20 +21896,9 @@ class MultitaskBPNetLoss(MSEMultinomialLoss):
         )
 
 
-# ``exp`` overflows to ``inf`` above ~88 in float32. A count head that
-# overshoots that ceiling for a single step turns the linear-count inversion
-# below into ``inf``, the cosine term into NaN, and every Adam moment that
-# consumes the resulting gradient into NaN for the rest of training. Genuine
-# total counts are orders of magnitude below ``exp(30)``, so capping the
-# exponent is inert for any healthy model while removing the cliff: above the
-# cap the cosine term simply stops contributing gradient and the log-count MSE
-# term pulls the head back into range.
-MAX_COUNT_LOG_EXPONENT = 30.0
-
-
-def _linear_counts(log_counts: torch.Tensor, count_pseudocount: float) -> torch.Tensor:
-    """Invert the MSE-family log-count contract without overflowing float32."""
-    return torch.exp(log_counts.clamp(max=MAX_COUNT_LOG_EXPONENT)) - count_pseudocount
+# The cap and the inversion live in cerberus.loss, where the composed cross-task terms
+# use them as well; the names here are the ones this module has always used.
+_linear_counts = linear_counts
 
 
 class MultitaskBPNetCosineLoss(MultitaskBPNetLoss):
@@ -21110,7 +21917,7 @@ class MultitaskBPNetCosineLoss(MultitaskBPNetLoss):
     similarity. Small negative counts after pseudocount inversion are
     intentionally preserved, matching CREsted's unconstrained regression
     output; only the exponent is capped at
-    :data:`MAX_COUNT_LOG_EXPONENT` so that an overshooting count head cannot
+    :data:`cerberus.loss.MAX_COUNT_LOG_EXPONENT` so that an overshooting count head cannot
     overflow float32 and poison training with NaN.
 
     Args:
@@ -21548,6 +22355,12 @@ class BPNetMetricCollection(MetricCollection):
     Includes Decoupled Pearson Correlation and Decoupled MSE (operating on reconstructed counts).
     """
 
+    #: Output types this collection reads (``cerberus.output.check_output_contract``).
+    accepts: ClassVar[tuple[type, ...]] = (
+        ProfileCountOutput,
+        FactorizedProfileCountOutput,
+    )
+
     def __init__(
         self,
         log1p_targets: bool = False,
@@ -21585,6 +22398,12 @@ class DifferentialBPNetMetricCollection(MetricCollection):
     against the inline-derived target ``log((sum_b + pc) / (sum_a + pc))``.
     """
 
+    #: Output types this collection reads (``cerberus.output.check_output_contract``).
+    accepts: ClassVar[tuple[type, ...]] = (
+        ProfileCountOutput,
+        FactorizedProfileCountOutput,
+    )
+
     def __init__(
         self,
         cond_a_idx: int = 0,
@@ -21618,6 +22437,12 @@ class DifferentialBPNetMetricCollection(MetricCollection):
 
 class JointBPNetMetricCollection(MetricCollection):
     """Absolute profile/count metrics plus differential log-count metrics."""
+
+    #: Output types this collection reads (``cerberus.output.check_output_contract``).
+    accepts: ClassVar[tuple[type, ...]] = (
+        ProfileCountOutput,
+        FactorizedProfileCountOutput,
+    )
 
     def __init__(
         self,
@@ -21659,6 +22484,12 @@ class OneVsRestBPNetMetricCollection(MetricCollection):
     keys remain mse_ovr_log_counts, mae_ovr_log_counts and pearson_ovr_log_counts.
     """
 
+    #: Output types this collection reads (``cerberus.output.check_output_contract``).
+    accepts: ClassVar[tuple[type, ...]] = (
+        ProfileCountOutput,
+        FactorizedProfileCountOutput,
+    )
+
     def __init__(
         self,
         num_tasks: int,
@@ -21692,7 +22523,7 @@ class OneVsRestBPNetMetricCollection(MetricCollection):
 from __future__ import annotations
 
 import math
-from typing import cast
+from typing import ClassVar, cast
 
 import torch
 import torch.nn as nn
@@ -21930,6 +22761,9 @@ class DeepPBMCMetricCollection(MetricCollection):
     base-resolution ``(B, C, L)`` targets once before dispatching matching
     ``(B, C)`` tensors to every metric.
     """
+
+    #: Output types this collection reads (``cerberus.output.check_output_contract``).
+    accepts: ClassVar[tuple[type, ...]] = (PeakRegressionOutput,)
 
     def __init__(self, multiplier: float = 1000.0) -> None:
         if multiplier <= 0:
@@ -22277,6 +23111,8 @@ def _probe_sites(
 
 ## src/cerberus/models/pomeranian.py
 
+from typing import ClassVar
+
 import torch.nn as nn
 import torch.nn.functional as F
 from torchmetrics import MetricCollection
@@ -22288,7 +23124,7 @@ from cerberus.metrics import (
     LogCountsMeanSquaredError,
     LogCountsPearsonCorrCoef,
 )
-from cerberus.output import ProfileCountOutput
+from cerberus.output import FactorizedProfileCountOutput, ProfileCountOutput
 
 _UNSET = object()
 
@@ -22644,6 +23480,12 @@ class PomeranianMetricCollection(MetricCollection):
     """
     MetricCollection for Pomeranian models.
     """
+
+    #: Output types this collection reads (``cerberus.output.check_output_contract``).
+    accepts: ClassVar[tuple[type, ...]] = (
+        ProfileCountOutput,
+        FactorizedProfileCountOutput,
+    )
 
     def __init__(
         self,

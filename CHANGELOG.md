@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   adapter is introduced.
 
 ### Added
+- Added a searchable workflow map linking experiment components to their
+  configuration, source files, output types and tests.
 - **The tool contract, and the flags of every step checked before the first
   stage.** Every tool that runs as a step exposes `build_parser()` (it opens
   no file) and `main(argv=None)`. `tools/run_experiment.py` gives the

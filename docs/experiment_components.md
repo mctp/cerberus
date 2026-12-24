@@ -1,5 +1,9 @@
 # Experiment Components: Architecture Plan
 
+The [workflow map](workflow_map.html) links components to their source files. Open
+[Task structure](workflow_map.html#all/film) to compare task heads with FiLM,
+or [model outputs](workflow_map.html#all/outputs) to check what each model returns.
+
 This page is the architecture plan of cerberus. It says what an experiment is made of, in which
 stage each part acts, how the stages connect, what each part can be swapped for, and which
 options exist today. Every refactor and new feature follows it ([rules](#rules-for-changes)).
