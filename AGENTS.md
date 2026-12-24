@@ -1,13 +1,59 @@
 # AGENTS.md
 
-## Coding Style
+## Coding Principles
 
-- Prefer the simplest direct implementation that satisfies the current requirements.
-- Trust validated internal contracts, types, and invariants. Do not add redundant checks for states that cannot occur through supported APIs.
-- Validate data at external boundaries, then use it directly internally instead of repeatedly revalidating it.
-- Fail clearly when an invariant is broken. Avoid broad exception handling, silent fallbacks, and behavior that masks caller or programming errors.
-- Do not add speculative compatibility shims, fallback paths, or abstractions for hypothetical future requirements.
-- Catch an exception only when the code can recover meaningfully or add useful context before re-raising it.
+### Simplicity
+- Prefer the simplest correct implementation.
+- Keep the common path short, direct, and readable.
+- Every branch, abstraction, and dependency must justify its complexity.
+- Do not design for hypothetical future requirements.
+- When refactoring, actively remove unnecessary complexity.
+
+### Avoid Over-Defensive Programming
+- Validate external inputs once at the system boundary.
+- Trust internal contracts, validated types, and established invariants.
+- Do not repeatedly check conditions already guaranteed by upstream code.
+- Handle edge cases only when they are reachable through supported usage
+  or pose a meaningful correctness risk.
+- Let invalid internal states fail clearly.
+- Avoid speculative fallbacks, redundant guards, broad exception handling,
+  and silent error recovery.
+
+### High Cohesion, Low Coupling
+- Keep related logic together and give each module a clear responsibility.
+- Minimize dependencies between modules.
+- Depend on stable public interfaces, not implementation details.
+- Avoid passing unrelated state or entire configuration objects when only
+  a few values are needed.
+- Introduce abstractions only when they simplify existing code or express
+  a meaningful domain concept.
+- Avoid unnecessary wrappers, indirection, and fragmentation.
+
+### Efficiency
+- Prefer appropriate algorithms and data structures.
+- Avoid redundant computation, repeated validation, unnecessary copies,
+  conversions, and intermediate allocations.
+- Keep expensive operations out of hot loops.
+- Optimize demonstrated bottlenecks without sacrificing readability.
+- Consider both runtime and memory usage when processing large datasets.
+
+### Refactoring
+- Preserve intended behavior and public contracts unless explicitly
+  requested otherwise.
+- Fix complexity at its source instead of adding another layer around it.
+- Remove obsolete code, redundant checks, and unnecessary abstractions
+  within the scope of the change.
+- Prefer a smaller, clearer implementation over a more general one.
+
+### Before Completing a Change
+Review the implementation and ask:
+- Can any code be removed without losing required behavior?
+- Is any condition checked more than once?
+- Is any complexity justified only by a hypothetical edge case?
+- Does each abstraction make the code easier to understand or maintain?
+- Is any computation or memory allocation unnecessary?
+
+Simplify wherever the answer reveals unnecessary complexity.
 
 ## Architecture Plan (Read Before Any Refactor)
 
