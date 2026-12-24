@@ -1,0 +1,7 @@
+# Local inputs used by examples/scatac_kidney_*.sh.
+data_config:
+  targets:
+    signal: tests/data/scatac_kidney_pseudobulk/bulk.bw
+sampler_config:
+  sampler_args:
+    intervals_path: tests/data/scatac_kidney_pseudobulk/bulk_merge.narrowPeak.bed.gz

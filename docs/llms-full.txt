@@ -127,6 +127,33 @@ path: they still work and are documented below, but an experiment that is writte
 configuration is the one the plan, the records (`<stage>.yaml`), the component comparison
 (`cerberus.components`) and the evaluation steps all read.
 
+## Single-task training
+
+Choose one preset from
+[`examples/configs/single_task/`](https://github.com/mctp/cerberus/tree/main/examples/configs/single_task).
+The choices are `asap`, `gopher`, `bpnet`, `pomeranian`, `biasnet`, `chrombpnet_bias` and
+`dalmatian`. The ChromBPNet bias preset trains a small BPNet on background intervals.
+
+```bash
+cfg=examples/configs/single_task
+python tools/run_experiment.py "$cfg/common.yaml" "$cfg/bpnet.yaml" \
+    --set genome_config.fasta_path=/data/hg38.fa \
+    --set data_config.targets.signal=/data/signal.bw \
+    --set sampler_config.sampler_args.intervals_path=/data/peaks.bed \
+    --set genome_config.fold_args.test_fold=2 --set genome_config.fold_args.val_fold=3 \
+    --set run.dir=runs/bpnet/single-fold
+```
+
+Use an indexed FASTA and a fresh directory. To train every fold, use `--set run.multi=true`
+and set `run.dir` to the desired multi-fold directory. The runner writes a `fold_<i>`
+directory directly under `run.dir`. It also seeds model initialization. The old tools pass
+the seed to the sampler and leave initialization to the process.
+
+The [flag migration guide](https://github.com/mctp/cerberus/blob/main/examples/configs/single_task/README.md)
+lists dataset overlays, model variants and settings that must change together. For example,
+batch size 8 uses `--set train_config.batch_size=8 --set run.train.val_batch_size=32`
+to preserve the validation batch size used by the old tools.
+
 ## 1. Setup Configuration
 
 Define your genome, data, and sampling strategy. This example assumes you have run `cerberus.download.download_human_reference("tests/data")` and `cerberus.download.download_dataset("tests/data", "mdapca2b_ar")`.
@@ -2082,6 +2109,12 @@ The first six rows define what is trained. In `run`, `dir` and `stages` do not d
 experiment. `multi` does, because it decides which folds are held out, and so can the settings in
 `run.train` that change a result (precision, devices, gradient accumulation).
 `cerberus.components` labels them accordingly: `multi` as protocol, those settings as recipe.
+
+For [single-task training](usage.md#single-task-training), pair
+`examples/configs/single_task/common.yaml` with one model file from the same directory.
+The common file supplies the fold and training settings shared by seven presets. The
+model file supplies the window, sampler, objective, optimizer and precision for that model.
+Files in `inputs/` select data and files in `variants/` modify an existing preset.
 
 A step of a stage outside training:
 

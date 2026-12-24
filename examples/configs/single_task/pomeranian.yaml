@@ -1,0 +1,44 @@
+# Pair with common.yaml. Defaults from tools/train_pomeranian.py.
+data_config:
+  input_len: 2112
+  output_len: 1024
+  output_bin_size: 1
+  log_transform: false
+
+sampler_config:
+  sampler_type: peak
+  padded_size: 2624
+
+model_config:
+  name: Pomeranian
+  model_cls: cerberus.models.pomeranian.Pomeranian
+  model_args:
+    filters: 64
+    n_dilated_layers: 8
+    conv_kernel_size: [11, 11]
+    dil_kernel_size: 9
+    profile_kernel_size: 45
+    expansion: 1
+    dropout: 0.1
+    predict_total_count: true
+    stem_expansion: 2
+    dilations: [1, 1, 2, 4, 8, 16, 32, 64]
+  loss_cls: cerberus.models.bpnet.BPNetLoss
+  loss_args:
+    alpha: adaptive
+  metrics_cls: cerberus.models.pomeranian.PomeranianMetricCollection
+  count_pseudocount: 150.0
+
+train_config:
+  optimizer: adamw
+  learning_rate: 0.0005
+  weight_decay: 0.01
+  adam_eps: 1.0e-08
+  scheduler_type: cosine
+  scheduler_args:
+    warmup_epochs: 10
+    min_lr: 5.0e-06
+
+run:
+  train:
+    precision: bf16

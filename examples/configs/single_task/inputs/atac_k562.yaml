@@ -1,0 +1,7 @@
+# Local inputs used by examples/atac_k562_*.sh.
+data_config:
+  targets:
+    signal: tests/data/k562_chrombpnet/unstranded.bw
+sampler_config:
+  sampler_args:
+    intervals_path: tests/data/k562_chrombpnet/peaks.bed

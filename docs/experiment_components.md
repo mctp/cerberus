@@ -141,6 +141,12 @@ experiment. `multi` does, because it decides which folds are held out, and so ca
 `run.train` that change a result (precision, devices, gradient accumulation).
 `cerberus.components` labels them accordingly: `multi` as protocol, those settings as recipe.
 
+For [single-task training](usage.md#single-task-training), pair
+`examples/configs/single_task/common.yaml` with one model file from the same directory.
+The common file supplies the fold and training settings shared by seven presets. The
+model file supplies the window, sampler, objective, optimizer and precision for that model.
+Files in `inputs/` select data and files in `variants/` modify an existing preset.
+
 A step of a stage outside training:
 
 ```yaml

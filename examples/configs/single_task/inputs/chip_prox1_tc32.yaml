@@ -1,0 +1,7 @@
+# Local inputs used by examples/chip_prox1_tc32_*.sh.
+data_config:
+  targets:
+    signal: tmp/SI_38975_TC32_DMSO_PROX1.bw
+sampler_config:
+  sampler_args:
+    intervals_path: tmp/SI_38975_TC32_DMSO_PROX1.narrowPeak.gz

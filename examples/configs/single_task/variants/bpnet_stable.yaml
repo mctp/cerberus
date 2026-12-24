@@ -1,0 +1,8 @@
+# Layer over bpnet.yaml. Explicit --set values take precedence.
+model_config:
+  model_args: {activation: gelu, weight_norm: true}
+train_config:
+  optimizer: adamw
+  weight_decay: 0.01
+  scheduler_type: cosine
+  scheduler_args: {warmup_epochs: 5, min_lr: 1.0e-5}

@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   adapter is introduced.
 
 ### Added
+- Added seven single-task training presets for `tools/run_experiment.py` under
+  `examples/configs/single_task/`, with dataset overlays, BPNet and Pomeranian
+  variants and a guide to translating the original CLI flags. The original
+  training scripts remain available.
 - Added a searchable workflow map linking experiment components to their
   configuration, source files, output types and tests.
 - **The tool contract, and the flags of every step checked before the first

@@ -1,0 +1,7 @@
+# Files from download_human_reference("tests/data/genome", name="hg38").
+# Use this overlay only for that reference, including both exclusion tracks.
+genome_config:
+  fasta_path: tests/data/genome/hg38/hg38.fa
+  exclude_intervals:
+    blacklist: tests/data/genome/hg38/blacklist.bed
+    gaps: tests/data/genome/hg38/gaps.bed

@@ -1,0 +1,7 @@
+# Local inputs used by examples/chip_ar_mdapca2b_*.sh.
+data_config:
+  targets:
+    signal: tests/data/dataset/mdapca2b_ar/mdapca2b-ar.bigwig
+sampler_config:
+  sampler_args:
+    intervals_path: tests/data/dataset/mdapca2b_ar/mdapca2b-ar.narrowPeak.gz

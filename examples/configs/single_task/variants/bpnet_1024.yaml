@@ -1,0 +1,7 @@
+# Layer over bpnet.yaml for the former --1024 preset.
+data_config: {input_len: 2112, output_len: 1024}
+sampler_config: {padded_size: 2624}
+model_config:
+  name: BPNet1024
+  model_cls: cerberus.models.bpnet.BPNet1024
+  model_args: {filters: 77, profile_kernel_size: 49}

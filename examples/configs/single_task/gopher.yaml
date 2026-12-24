@@ -1,0 +1,36 @@
+# Pair with common.yaml. Defaults from tools/train_gopher.py.
+data_config:
+  input_len: 2048
+  output_len: 1024
+  output_bin_size: 4
+  log_transform: true
+
+sampler_config:
+  sampler_type: peak
+  padded_size: 2560
+
+model_config:
+  name: GlobalProfileCNN
+  model_cls: cerberus.models.gopher.GlobalProfileCNN
+  model_args:
+    bottleneck_channels: 8
+  loss_cls: cerberus.loss.ProfilePoissonNLLLoss
+  loss_args:
+    log_input: true
+    log1p_targets: true
+  metrics_cls: cerberus.metrics.DefaultMetricCollection
+  count_pseudocount: 1.0
+
+train_config:
+  optimizer: adamw
+  learning_rate: 0.001
+  weight_decay: 0.01
+  adam_eps: 1.0e-08
+  scheduler_type: cosine
+  scheduler_args:
+    warmup_epochs: 10
+    min_lr: 1.0e-05
+
+run:
+  train:
+    precision: bf16

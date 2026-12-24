@@ -1,0 +1,43 @@
+# Pair with common.yaml. Defaults from tools/train_dalmatian.py.
+data_config:
+  input_len: 2112
+  output_len: 1024
+  output_bin_size: 1
+  log_transform: false
+
+sampler_config:
+  sampler_type: peak
+  padded_size: 2624
+
+model_config:
+  name: Dalmatian
+  model_cls: cerberus.models.dalmatian.Dalmatian
+  model_args:
+    signal_preset: standard
+    bias_args:
+      filters: 12
+      dropout: 0.1
+    signal_args:
+      dropout: 0.1
+  loss_cls: cerberus.loss.DalmatianLoss
+  loss_args:
+    base_loss_cls: cerberus.loss.MSEMultinomialLoss
+    base_loss_args:
+      count_per_channel: true
+    bias_weight: 1.0
+  metrics_cls: cerberus.models.pomeranian.PomeranianMetricCollection
+  count_pseudocount: 1.0
+
+train_config:
+  optimizer: adamw
+  learning_rate: 0.001
+  weight_decay: 0.0001
+  adam_eps: 1.0e-08
+  scheduler_type: default
+  scheduler_args:
+    warmup_epochs: 0
+    min_lr: 5.0e-06
+
+run:
+  train:
+    precision: bf16

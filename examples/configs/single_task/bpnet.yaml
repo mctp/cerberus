@@ -1,0 +1,43 @@
+# Pair with common.yaml. Defaults from tools/train_bpnet.py.
+data_config:
+  input_len: 2114
+  output_len: 1000
+  output_bin_size: 1
+  log_transform: false
+
+sampler_config:
+  sampler_type: peak
+  padded_size: 2626
+
+model_config:
+  name: BPNet
+  model_cls: cerberus.models.bpnet.BPNet
+  model_args:
+    filters: 64
+    n_dilated_layers: 8
+    conv_kernel_size: 21
+    dil_kernel_size: 3
+    profile_kernel_size: 75
+    predict_total_count: true
+    activation: relu
+    weight_norm: false
+    residual_architecture: residual_pre-activation_conv
+  loss_cls: cerberus.models.bpnet.BPNetLoss
+  loss_args:
+    alpha: adaptive
+  metrics_cls: cerberus.models.bpnet.BPNetMetricCollection
+  count_pseudocount: 150.0
+
+train_config:
+  optimizer: adam
+  learning_rate: 0.001
+  weight_decay: 0.0
+  adam_eps: 1.0e-07
+  scheduler_type: default
+  scheduler_args:
+    warmup_epochs: 0
+    min_lr: 1.0e-06
+
+run:
+  train:
+    precision: full
