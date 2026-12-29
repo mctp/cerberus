@@ -40,13 +40,6 @@ def test_output_class_structure():
     assert hasattr(out_count, "log_counts")
 
 
-def test_profile_output_alias():
-    """Verify ProfileLogits is an alias for ProfileLogits."""
-    assert ProfileLogits is ProfileLogits
-    out = ProfileLogits(logits=torch.randn(1, 1, 10))
-    assert isinstance(out, ProfileLogits)
-
-
 # --- 2. Loss Function Strictness ---
 
 

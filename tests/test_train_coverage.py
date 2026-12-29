@@ -5,73 +5,7 @@ from unittest.mock import MagicMock
 import torch
 from pytorch_lightning.callbacks import ModelCheckpoint
 
-from cerberus.config import (
-    DataConfig,
-    GenomeConfig,
-    ModelConfig,
-    SamplerConfig,
-    TrainConfig,
-)
 from cerberus.train import _save_model_pt
-
-
-def _make_model_config(name: str = "test") -> ModelConfig:
-    return ModelConfig(
-        name=name,
-        model_cls="x.Y",
-        loss_cls="x.L",
-        loss_args={},
-        metrics_cls="x.M",
-        metrics_args={},
-        model_args={},
-        pretrained=[],
-    )
-
-
-def _make_train_config() -> TrainConfig:
-    return TrainConfig(
-        batch_size=32,
-        max_epochs=10,
-        learning_rate=1e-3,
-        weight_decay=0.01,
-        patience=5,
-        optimizer="adamw",
-        scheduler_type="default",
-        scheduler_args={},
-        filter_bias_and_bn=True,
-        reload_dataloaders_every_n_epochs=0,
-        adam_eps=1e-8,
-        gradient_clip_val=None,
-    )
-
-
-def _make_data_config_mock() -> MagicMock:
-    """Mock DataConfig with model_dump support."""
-    dc = MagicMock(spec=DataConfig)
-    dc.input_len = 1000
-    dc.model_dump.return_value = {"input_len": 1000}
-    return dc
-
-
-def _make_genome_config_mock() -> MagicMock:
-    """Mock GenomeConfig with model_dump support."""
-    gc = MagicMock(spec=GenomeConfig)
-    gc.name = "hg38"
-    gc.model_dump.return_value = {"name": "hg38"}
-    return gc
-
-
-def _make_sampler_config_mock() -> MagicMock:
-    """Mock SamplerConfig with model_dump support."""
-    sc = MagicMock(spec=SamplerConfig)
-    sc.sampler_type = "random"
-    sc.model_dump.return_value = {"sampler_type": "random"}
-    return sc
-
-
-# ---------------------------------------------------------------------------
-# _save_model_pt
-# ---------------------------------------------------------------------------
 
 
 class TestSaveModelPt:

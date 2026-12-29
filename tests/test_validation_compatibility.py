@@ -91,12 +91,12 @@ def _sampler_config(padded_size: int) -> SamplerConfig:
 
 
 def test_data_and_sampler_compatibility_valid(tmp_path):
-    """padded_size == input_len + 2 * max_jitter should pass."""
+    """Extra padding above the required window is valid."""
     CerberusConfig(
         train_config=_train_config(),
         genome_config=_genome_config(tmp_path),
         data_config=_data_config(input_len=100, max_jitter=50),
-        sampler_config=_sampler_config(padded_size=200),
+        sampler_config=_sampler_config(padded_size=201),
         model_config=_model_config(),
     )
 

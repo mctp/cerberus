@@ -76,6 +76,10 @@ python tests/benchmark/bench_batch_size.py
 python tests/benchmark/benchmark_gc_sorting.py --num-intervals 2000
 ```
 
+For the current SnapATAC2 pseudobulk path, use the tests in
+`tests/test_scatac_pseudobulk.py`. The retired `benchmark_pseudobulk.py`
+measured an earlier Python implementation.
+
 ## Type checking
 
 ```bash

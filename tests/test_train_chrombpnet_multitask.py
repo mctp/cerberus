@@ -18,7 +18,6 @@ import sys
 from pathlib import Path
 
 import pytest
-import torch
 
 # Sibling-import shim: same pattern as test_chrombpnet_reporting.py so the
 # tool's `from _pseudocount_cli import ...` resolves under pytest's
@@ -27,7 +26,6 @@ _TOOLS_DIR = Path(__file__).resolve().parent.parent / "tools"
 if str(_TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(_TOOLS_DIR))
 
-from tools._chrombpnet_cli import export_accessibility_checkpoints  # noqa: E402
 from tools._multitask_inputs import (
     load_targets_json as _load_targets_json,
 )
@@ -733,35 +731,6 @@ def test_shared_bed_bypasses_merging(tmp_path: Path):
     bed.write_text("chr1\t0\t20\nchr1\t5\t10\n")
     assert prepare_peaks(str(bed), ["missing.bed"], tmp_path / "out") == bed
     assert not (tmp_path / "out").exists()
-
-
-# ---------------------------------------------------------------------------
-# _export_accessibility_checkpoints
-# ---------------------------------------------------------------------------
-
-
-def test_export_accessibility_checkpoints_strips_to_acc_only(tmp_path: Path):
-    """``chrombpnet_wo_bias.pt`` contains only ``accessibility_model.*`` keys
-    (with the prefix stripped); ``bias_model.*`` and
-    ``bias_logcount_offset`` are dropped from the exported file."""
-    fold_dir = tmp_path / "fold_0"
-    fold_dir.mkdir()
-    full_state_dict = {
-        "accessibility_model.iconv.weight": torch.zeros(2, 4, 3),
-        "accessibility_model.profile_conv.weight": torch.ones(1, 2, 3),
-        "bias_model.iconv.weight": torch.zeros(2, 4, 3),
-        "bias_logcount_offset": torch.tensor(0.42),
-    }
-    torch.save(full_state_dict, fold_dir / "model.pt")
-
-    export_accessibility_checkpoints([fold_dir])
-
-    out_path = fold_dir / "chrombpnet_wo_bias.pt"
-    assert out_path.exists()
-    acc_state_dict = torch.load(out_path, map_location="cpu", weights_only=True)
-    assert set(acc_state_dict.keys()) == {"iconv.weight", "profile_conv.weight"}
-    assert torch.equal(acc_state_dict["iconv.weight"], torch.zeros(2, 4, 3))
-    assert torch.equal(acc_state_dict["profile_conv.weight"], torch.ones(1, 2, 3))
 
 
 def test_val_and_test_folds_reach_train_single(monkeypatch, tmp_path):

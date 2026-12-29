@@ -48,26 +48,6 @@ def test_complexity_sampler_padding(mock_fasta):
     # Bins: 5. 100% falls in bin 4. 0% falls in bin 0.
     # So bin 4 will have 10 targets, 0 candidates.
 
-    {
-        "sampler_type": "complexity_matched",
-        "padded_size": 50,
-        "sampler_args": {
-            "target_sampler": {
-                "type": "interval",
-                "args": {"intervals_path": str(target_bed)},
-            },
-            "candidate_sampler": {
-                "type": "random",
-                "args": {
-                    "num_intervals": 100  # Plenty of candidates, but WRONG GC
-                },
-            },
-            "bins": 5,
-            "candidate_ratio": 1.0,
-            "metrics": ["gc"],  # Only GC for simplicity
-        },
-    }
-
     # Create samplers manually to control exclusions
     from interlap import InterLap
 

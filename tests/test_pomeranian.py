@@ -354,7 +354,8 @@ class TestPomeranianGateAndNorm:
         }
         explicit.load_state_dict(default.state_dict())
         x = torch.randn(1, 4, 2112)
-        default.eval(), explicit.eval()
+        default.eval()
+        explicit.eval()
         assert torch.equal(default(x).log_counts, explicit(x).log_counts)
 
     @pytest.mark.parametrize("gate,norm", [(True, "group"), (False, "rms"), (False, "group")])

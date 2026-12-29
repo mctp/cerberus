@@ -215,8 +215,7 @@ class TestLogCountsMetricsPseudocount:
 
 class TestCountReconstructionPseudocount:
     """
-    CountProfilePearsonCorrCoef, CountProfileMeanSquaredError, and
-    CountProfilePearsonCorrCoef reconstruct counts from log_counts
+    CountProfilePearsonCorrCoef and CountProfileMeanSquaredError reconstruct counts from log_counts
     via exp(log_counts) - pseudocount. Verify correctness for non-default pseudocounts.
     """
 
@@ -258,23 +257,6 @@ class TestCountReconstructionPseudocount:
         assert torch.isclose(val, torch.tensor(0.0), atol=1e-2), (
             f"Expected ~0.0 for pseudocount={pseudocount}, got {val.item()}"
         )
-
-    @pytest.mark.parametrize("pseudocount", [1.0, 10.0, 50.0])
-    def test_per_example_count_profile_pearson_perfect(self, pseudocount):
-        """Per-example count profile Pearson with correct pseudocount."""
-        _B, _C, L = 1, 1, 16
-        target = torch.arange(1, float(L + 1)).unsqueeze(0).unsqueeze(0)
-        total = target.sum()
-
-        probs = target / total
-        logits = torch.log(probs + 1e-10)
-        log_counts = torch.log(total + pseudocount).reshape(1, 1)
-
-        preds = ProfileCountOutput(logits=logits, log_counts=log_counts)
-        metric = CountProfilePearsonCorrCoef(count_pseudocount=pseudocount)
-        metric.update(preds, target)
-        val = metric.compute()
-        assert torch.isclose(val, torch.tensor(1.0), atol=1e-3)
 
     def test_wrong_pseudocount_changes_reconstruction(self):
         """Using the wrong pseudocount in the metric distorts the reconstructed counts."""

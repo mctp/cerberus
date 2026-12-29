@@ -371,9 +371,6 @@ def test_forward_heterogeneous_partial_overlap():
 def test_aggregate_models_masked():
     """aggregate_models with masks averages only contributing models per sample."""
     # Model 0 output: all 10.0, Model 1 output: all 20.0
-    out0 = MockOutput(logits=torch.tensor([[10.0, 10.0], [10.0, 10.0]]))
-    out1 = MockOutput(logits=torch.tensor([[20.0, 20.0], [20.0, 20.0]]))
-
     # Model 0 sees sample 0 only, Model 1 sees sample 1 only
     # Zero-fill for non-contributing samples
     out0_masked = MockOutput(logits=torch.tensor([[10.0, 10.0], [0.0, 0.0]]))

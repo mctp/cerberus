@@ -27,21 +27,7 @@ def dummy_bigbed(tmp_path):
     return path
 
 
-@pytest.fixture
-def dummy_bigwig(tmp_path):
-    path = tmp_path / "test.bw"
-    # Create a simple bigwig
-    pybigtools.open(str(path), "w")  # type: ignore
-    # Need to check pybigtools API for bigwig creation, but let's assume this works or skip if complex
-    # Usually easier to just mock or assume it exists.
-    # For now, I'll trust existing tests know how to make bigwigs or just skip the BW part if it's hard.
-    # Actually, pybigtools.open(w) creates bigbed by default? No, extension matters?
-    # I'll stick to bed/bigbed for this test file as that's the focus.
-    return path
-
-
 def test_bed_mask_extractor(dummy_bed):
-    # This class doesn't exist yet, so this test defines the requirement
     extractor = BedMaskExtractor({"test": dummy_bed})
 
     # Overlap

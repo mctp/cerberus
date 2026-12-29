@@ -1,4 +1,7 @@
+from pathlib import Path
+
 import numpy as np
+import pyfaidx
 import pytest
 from interlap import InterLap
 
@@ -32,8 +35,6 @@ def mock_fasta(tmp_path):
         f.write(seq2 + "\n")
         f.write(">chr3\n")
         f.write(seq3 + "\n")
-
-    import pyfaidx
 
     pyfaidx.Faidx(str(fasta_path))
 
@@ -87,8 +88,19 @@ def test_complexity_matched_sampler(mock_fasta):
     assert chr3_count < 5
 
 
-def test_complexity_matched_exclusions(mock_fasta):
-    chrom_sizes = {"chr1": 2000}
+@pytest.mark.parametrize("uniform", [True, False], ids=["uniform", "mixed"])
+def test_complexity_matched_exclusions(tmp_path: Path, uniform: bool):
+    """Only the unmasked candidate may be sampled, even when both match."""
+    rng = np.random.default_rng(42)
+    sequence = (
+        "G" * 1000
+        if uniform
+        else "".join(rng.choice(list("ACGT"), size=2000, p=[0.1, 0.4, 0.4, 0.1]))
+    )
+    fasta = tmp_path / "genome.fa"
+    fasta.write_text(f">chr1\n{sequence}\n")
+    pyfaidx.Fasta(str(fasta)).close()
+    chrom_sizes = {"chr1": len(sequence)}
 
     target_intervals = [Interval("chr1", 0, 100, "+")]
     target_sampler = ListSampler(intervals=target_intervals, chrom_sizes=chrom_sizes)
@@ -107,7 +119,7 @@ def test_complexity_matched_exclusions(mock_fasta):
     sampler = ComplexityMatchedSampler(
         target_sampler=target_sampler,
         candidate_sampler=candidate_sampler,
-        fasta_path=mock_fasta,
+        fasta_path=fasta,
         chrom_sizes=chrom_sizes,
         exclude_intervals=exclude_intervals,
         candidate_ratio=10.0,
@@ -116,6 +128,4 @@ def test_complexity_matched_exclusions(mock_fasta):
         seed=42,
     )
 
-    for interval in sampler:
-        assert interval.start != 200
-        assert interval.start == 100
+    assert {interval.start for interval in sampler} == {100}

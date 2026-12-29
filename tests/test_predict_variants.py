@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pyfaidx
 import pytest
@@ -23,7 +23,6 @@ from cerberus.interval import Interval
 from cerberus.model_ensemble import ModelEnsemble
 from cerberus.output import (
     FactorizedProfileCountOutput,
-    ModelOutput,
     ProfileCountOutput,
 )
 from cerberus.predict_variants import VariantResult, score_variants, score_variants_from_ensemble
@@ -63,7 +62,6 @@ class _SequenceSensitiveModel(nn.Module):
         self._dummy = nn.Parameter(torch.zeros(1))
 
     def forward(self, x: torch.Tensor) -> ProfileCountOutput:
-        B = x.shape[0]
         L = self.output_len
         # Derive logits from the input: average-pool the sequence channels
         # down to output_len bins to simulate a real model

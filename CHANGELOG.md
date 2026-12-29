@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   best validation score across log versions for testing and model export.
 
 ### Internal development notes
+- Consolidate duplicate checkpoint, seed, metric and validation checks.
+  Retire the benchmark for the removed Python pseudobulk implementation.
 - Restore numerical ASAP checks for the RMSNorm model, exercise real bias
   checkpoints, loader reloads and storage modes, and check both states of
   training switches. Separate throughput measurements from correctness tests.

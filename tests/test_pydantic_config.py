@@ -304,10 +304,6 @@ class TestModelConstruction:
 class TestValidation:
     """Missing required fields, invalid types, negative values, extra keys."""
 
-    def test_train_config_missing_required_raises(self):
-        with pytest.raises(ValidationError):
-            TrainConfig(batch_size=32)  # type: ignore[call-arg]
-
     def test_train_config_invalid_type_raises(self):
         with pytest.raises(ValidationError):
             TrainConfig(
