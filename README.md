@@ -72,18 +72,19 @@ To run tests and contribute, install the development dependencies:
 pip install -e .[dev]
 ```
 
-**Running Tests**
+**Running tests**
 
-Run the standard test suite with `pytest`:
+Run the default suite or select a [test tier](docs/developing.md#running-tests).
 
 ```bash
-pytest tests/
+pytest -v tests/
+pytest -m unit tests/
+pytest -m integration tests/
 ```
 
-**Running Slow Tests**
-
-Some tests require downloading large genomic files and are skipped by default. To run these tests, set the `RUN_SLOW_TESTS` environment variable:
+The real-data tier can download several GB into `tests/data/`. Set
+`CERBERUS_DATA_DIR` to reuse an existing cache.
 
 ```bash
-RUN_SLOW_TESTS=1 pytest tests/
+RUN_SLOW_TESTS=1 pytest -m real_data tests/
 ```

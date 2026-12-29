@@ -4,7 +4,7 @@
 # This notebook loads the two pretrained models shipped with the repository
 # (BPNet and Pomeranian, both trained on the MDA-PCA-2b AR ChIP-seq dataset)
 # and runs them on a fixed list of test intervals stored in
-# `tests/data/fixtures/chip_ar_mdapca2b_intervals_test.bed.gz`.
+# `tests/fixtures/chip_ar_mdapca2b_intervals_test.bed.gz`.
 #
 # For each interval, we compare the model's predicted total log-counts against
 # the observed total log-counts (from the target BigWig) and visualize the
@@ -45,7 +45,7 @@ from cerberus.utils import resolve_device
 # %%
 project_root = get_project_root()
 data_dir = project_root / "tests/data"
-fixtures_dir = project_root / "tests/data/fixtures"
+fixtures_dir = project_root / "tests/fixtures"
 
 intervals_path = fixtures_dir / "chip_ar_mdapca2b_intervals_test.bed.gz"
 if not intervals_path.exists():

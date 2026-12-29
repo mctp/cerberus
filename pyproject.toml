@@ -83,7 +83,12 @@ quote-style = "double"
 indent-style = "space"
 
 [tool.pytest.ini_options]
-norecursedirs = ["tests/benchmark"]
+testpaths = ["tests"]
+markers = [
+    "unit: focused checks with local or synthetic inputs",
+    "integration: workflows, training, compilation and cross-component checks",
+    "real_data: requires cached or downloaded reference data (RUN_SLOW_TESTS=1)",
+]
 filterwarnings = [
     # PyTorch 2.11: torch/utils/mkldnn.py uses 14 deprecated @torch.jit.script_method
     # decorators; imported internally by torch.compile(). Remove when fixed upstream.

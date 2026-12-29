@@ -80,7 +80,7 @@ model.eval();  # noqa: E702 — suppress repr in Jupyter
 
 # %%
 fixture_path = (
-    project_root / "tests/data/fixtures/chip_ar_mdapca2b_intervals_test.bed.gz"
+    project_root / "tests/fixtures/chip_ar_mdapca2b_intervals_test.bed.gz"
 )
 test_intervals, _ = load_intervals_bed(fixture_path)
 print(f"Fixture intervals: {len(test_intervals)}")

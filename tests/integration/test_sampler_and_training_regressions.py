@@ -1,0 +1,669 @@
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import numpy as np
+import pytest
+import yaml
+
+from cerberus.cache import (
+    get_default_cache_dir,
+    load_prepare_cache,
+)
+from cerberus.config import (
+    DataConfig,
+    GenomeConfig,
+    ModelConfig,
+    SamplerConfig,
+    TrainConfig,
+)
+
+
+def _dm_genome_config(fasta_path="pyproject.toml"):
+    return GenomeConfig.model_construct(
+        name="test",
+        fasta_path=fasta_path,
+        chrom_sizes={"chr1": 1000},
+        allowed_chroms=["chr1"],
+        exclude_intervals={},
+        fold_type="chrom_partition",
+        fold_args={"k": 2, "test_fold": 0, "val_fold": 1},
+    )
+
+
+def _dm_data_config():
+    return DataConfig.model_construct(
+        inputs={},
+        targets={},
+        input_len=100,
+        output_len=100,
+        output_bin_size=1,
+        max_jitter=0,
+        encoding="ACGT",
+        log_transform=False,
+        reverse_complement=False,
+        target_scale=1.0,
+        use_sequence=True,
+    )
+
+
+def _dm_sampler_config(sampler_type="random"):
+    if sampler_type == "random":
+        return SamplerConfig.model_construct(
+            sampler_type="random",
+            padded_size=100,
+            sampler_args={"num_intervals": 10},
+        )
+    else:
+        return SamplerConfig.model_construct(
+            sampler_type="peak",
+            padded_size=100,
+            sampler_args={"intervals_path": "peaks.bed", "background_ratio": 1.0},
+        )
+
+
+class TestDataModuleSeedStorage:
+    """Verify CerberusDataModule stores seed and cache_dir correctly."""
+
+    def test_default_seed(self):
+        from cerberus.datamodule import CerberusDataModule
+
+        dm = CerberusDataModule(
+            genome_config=_dm_genome_config(),
+            data_config=_dm_data_config(),
+            sampler_config=_dm_sampler_config(),
+        )
+        assert dm.seed == 42
+
+    def test_explicit_seed(self):
+        from cerberus.datamodule import CerberusDataModule
+
+        dm = CerberusDataModule(
+            genome_config=_dm_genome_config(),
+            data_config=_dm_data_config(),
+            sampler_config=_dm_sampler_config(),
+            seed=999,
+        )
+        assert dm.seed == 999
+
+    def test_default_cache_dir(self):
+        from cerberus.datamodule import CerberusDataModule
+
+        dm = CerberusDataModule(
+            genome_config=_dm_genome_config(),
+            data_config=_dm_data_config(),
+            sampler_config=_dm_sampler_config(),
+        )
+        assert dm.cache_dir == get_default_cache_dir()
+
+    def test_explicit_cache_dir(self, tmp_path):
+        from cerberus.datamodule import CerberusDataModule
+
+        dm = CerberusDataModule(
+            genome_config=_dm_genome_config(),
+            data_config=_dm_data_config(),
+            sampler_config=_dm_sampler_config(),
+            cache_dir=tmp_path / "custom",
+        )
+        assert dm.cache_dir == tmp_path / "custom"
+
+    def test_resolve_cache_dir_none_for_random(self):
+        """_resolve_cache_dir returns None for random sampler."""
+        from cerberus.datamodule import CerberusDataModule
+
+        dm = CerberusDataModule(
+            genome_config=_dm_genome_config(),
+            data_config=_dm_data_config(),
+            sampler_config=_dm_sampler_config(),
+        )
+        assert dm._resolve_cache_dir() is None
+
+    def test_resolve_cache_dir_returns_path_for_peak(self, tmp_path):
+        """_resolve_cache_dir returns a Path for peak sampler."""
+        from cerberus.datamodule import CerberusDataModule
+
+        fasta = tmp_path / "genome.fa"
+        fasta.write_text(">chr1\nACGT\n")
+
+        dm = CerberusDataModule(
+            genome_config=_dm_genome_config(fasta_path=fasta),
+            data_config=_dm_data_config(),
+            sampler_config=_dm_sampler_config(sampler_type="peak"),
+            cache_dir=tmp_path / "cache",
+        )
+        result = dm._resolve_cache_dir()
+        assert result is not None
+        assert str(result).startswith(str(tmp_path / "cache"))
+
+
+def _mock_genome_config(k: int) -> MagicMock:
+    """Create a MagicMock GenomeConfig with fold_args attribute access."""
+    gc = MagicMock()
+    gc.fold_args = {"k": k, "test_fold": None, "val_fold": None}
+    gc.model_copy.return_value = gc
+    return gc
+
+
+def _mock_model_config() -> ModelConfig:
+    """Create a minimal ModelConfig for tests calling _train."""
+    return ModelConfig(
+        name="Test",
+        model_cls="cerberus.models.bpnet.BPNet",
+        loss_cls="cerberus.models.bpnet.BPNetLoss",
+        loss_args={},
+        metrics_cls="cerberus.models.bpnet.BPNetMetricCollection",
+        metrics_args={},
+        model_args={},
+        pretrained=[],
+    )
+
+
+def _mock_train_config() -> TrainConfig:
+    """Create a minimal TrainConfig for tests calling _train."""
+    return TrainConfig(
+        batch_size=32,
+        max_epochs=1,
+        learning_rate=1e-3,
+        weight_decay=0.0,
+        patience=1,
+        optimizer="adamw",
+        scheduler_type="default",
+        scheduler_args={},
+        filter_bias_and_bn=False,
+        reload_dataloaders_every_n_epochs=0,
+        adam_eps=1e-8,
+        gradient_clip_val=None,
+    )
+
+
+class TestTrainSeedPropagation:
+    """Verify train_single and train_multi pass seed to CerberusDataModule."""
+
+    def test_train_single_passes_seed(self):
+        """train_single(seed=77) passes seed=77 to CerberusDataModule."""
+        with (
+            patch("cerberus.train.CerberusDataModule") as mock_dm_cls,
+            patch("cerberus.train.instantiate"),
+            patch("cerberus.train._train"),
+        ):
+            from cerberus.train import train_single
+
+            train_single(
+                genome_config=_mock_genome_config(k=3),
+                data_config=_dm_data_config(),
+                sampler_config={},  # type: ignore
+                model_config={},  # type: ignore
+                train_config={},  # type: ignore
+                test_fold=0,
+                root_dir="/tmp/test_seed",
+                seed=77,
+            )
+
+            mock_dm_cls.assert_called_once()
+            assert mock_dm_cls.call_args.kwargs["seed"] == 77
+
+    def test_train_single_default_seed(self):
+        """train_single() defaults seed to 42."""
+        with (
+            patch("cerberus.train.CerberusDataModule") as mock_dm_cls,
+            patch("cerberus.train.instantiate"),
+            patch("cerberus.train._train"),
+        ):
+            from cerberus.train import train_single
+
+            train_single(
+                genome_config=_mock_genome_config(k=3),
+                data_config=_dm_data_config(),
+                sampler_config={},  # type: ignore
+                model_config={},  # type: ignore
+                train_config={},  # type: ignore
+                root_dir="/tmp/test_seed_default",
+            )
+
+            assert mock_dm_cls.call_args.kwargs["seed"] == 42
+
+    def test_train_multi_passes_seed_to_all_folds(self):
+        """train_multi(seed=55) passes seed=55 to every train_single call."""
+        with patch("cerberus.train.train_single") as mock_ts:
+            mock_ts.return_value = MagicMock()
+
+            from cerberus.train import train_multi
+
+            train_multi(
+                genome_config=_mock_genome_config(k=3),
+                data_config=_dm_data_config(),
+                sampler_config={},  # type: ignore
+                model_config={},  # type: ignore
+                train_config={},  # type: ignore
+                root_dir="/tmp/test_multi_seed",
+                seed=55,
+            )
+
+            assert mock_ts.call_count == 3
+            for c in mock_ts.call_args_list:
+                assert c.kwargs["seed"] == 55
+
+    def test_train_multi_rotating_val_fold(self):
+        """train_multi uses val_fold=(i+1)%k for each fold."""
+        with patch("cerberus.train.train_single") as mock_ts:
+            mock_ts.return_value = MagicMock()
+
+            from cerberus.train import train_multi
+
+            train_multi(
+                genome_config=_mock_genome_config(k=4),
+                data_config=_dm_data_config(),
+                sampler_config={},  # type: ignore
+                model_config={},  # type: ignore
+                train_config={},  # type: ignore
+                root_dir="/tmp/test_multi_val",
+            )
+
+            assert mock_ts.call_count == 4
+            expected_pairs = [(0, 1), (1, 2), (2, 3), (3, 0)]
+            for c, (test_f, val_f) in zip(
+                mock_ts.call_args_list, expected_pairs, strict=True
+            ):
+                assert c.kwargs["test_fold"] == test_f
+                assert c.kwargs["val_fold"] == val_f
+
+    def test_train_multi_all_folds_share_root_dir(self):
+        """train_multi passes same root_dir to every train_single call."""
+        with patch("cerberus.train.train_single") as mock_ts:
+            mock_ts.return_value = MagicMock()
+
+            from cerberus.train import train_multi
+
+            train_multi(
+                genome_config=_mock_genome_config(k=3),
+                data_config=_dm_data_config(),
+                sampler_config={},  # type: ignore
+                model_config={},  # type: ignore
+                train_config={},  # type: ignore
+                root_dir="/tmp/shared_root",
+            )
+
+            for c in mock_ts.call_args_list:
+                assert c.kwargs["root_dir"] == "/tmp/shared_root"
+
+
+class TestTrainSingleFoldStructure:
+    """Verify train_single creates fold subdirectory and updates metadata."""
+
+    def test_fold_dir_created(self, tmp_path):
+        """train_single creates fold_N subdirectory."""
+        with (
+            patch("cerberus.train.CerberusDataModule"),
+            patch("cerberus.train.instantiate"),
+            patch("cerberus.train._train") as mock_train,
+        ):
+            from cerberus.train import train_single
+
+            root = tmp_path / "exp"
+            train_single(
+                genome_config=_mock_genome_config(k=5),
+                data_config=_dm_data_config(),
+                sampler_config={},  # type: ignore
+                model_config={},  # type: ignore
+                train_config={},  # type: ignore
+                test_fold=2,
+                root_dir=root,
+            )
+
+            # _train should receive fold_2 as root_dir
+            call_kwargs = mock_train.call_args.kwargs
+            assert Path(call_kwargs["root_dir"]) == root / "fold_2"
+
+    def test_metadata_created(self, tmp_path):
+        """train_single creates ensemble_metadata.yaml."""
+        with (
+            patch("cerberus.train.CerberusDataModule"),
+            patch("cerberus.train.instantiate"),
+            patch(
+                "cerberus.train._train",
+                side_effect=lambda **kw: (kw["root_dir"] / "model.pt").touch(),
+            ),
+        ):
+            from cerberus.train import train_single
+
+            root = tmp_path / "exp_meta"
+            train_single(
+                genome_config=_mock_genome_config(k=5),
+                data_config=_dm_data_config(),
+                sampler_config={},  # type: ignore
+                model_config={},  # type: ignore
+                train_config={},  # type: ignore
+                test_fold=1,
+                root_dir=root,
+            )
+
+            meta_path = root / "ensemble_metadata.yaml"
+            assert meta_path.exists()
+            with open(meta_path) as f:
+                meta = yaml.safe_load(f)
+            assert meta["folds"] == [1]
+
+    def test_metadata_accumulates_folds(self, tmp_path):
+        """Sequential train_single calls accumulate folds in metadata."""
+        with (
+            patch("cerberus.train.CerberusDataModule"),
+            patch("cerberus.train.instantiate"),
+            patch(
+                "cerberus.train._train",
+                side_effect=lambda **kw: (kw["root_dir"] / "model.pt").touch(),
+            ),
+        ):
+            from cerberus.train import train_single
+
+            root = tmp_path / "exp_accum"
+            for fold in [0, 2, 1]:
+                train_single(
+                    genome_config=_mock_genome_config(k=5),
+                    data_config=_dm_data_config(),
+                    sampler_config={},  # type: ignore
+                    model_config={},  # type: ignore
+                    train_config={},  # type: ignore
+                    test_fold=fold,
+                    root_dir=root,
+                )
+
+            with open(root / "ensemble_metadata.yaml") as f:
+                meta = yaml.safe_load(f)
+            assert set(meta["folds"]) == {0, 1, 2}
+
+
+class TestPrepareDataPeakSampler:
+    """Verify prepare_data() works for peak sampler type."""
+
+    @pytest.fixture
+    def _mock_peak_datamodule(self, tmp_path):
+        fasta = tmp_path / "genome.fa"
+        fasta.write_text(">chr1\nACGT\n")
+
+        genome_config = _dm_genome_config(fasta_path=fasta)
+        data_config = _dm_data_config()
+        sampler_config = _dm_sampler_config(sampler_type="peak")
+
+        fake_cache = {
+            "chr1:0-100(+)": np.array([0.5], dtype=np.float32),
+        }
+
+        # Mock negatives with metrics_cache
+        mock_negatives = MagicMock()
+        mock_negatives.metrics_cache = fake_cache
+
+        mock_sampler = MagicMock()
+        mock_sampler.negatives = mock_negatives
+
+        mock_dataset = MagicMock()
+        mock_dataset.sampler = mock_sampler
+
+        p = patch("cerberus.datamodule.CerberusDataset", return_value=mock_dataset)
+        mock_ds_cls = p.start()
+
+        yield {
+            "genome_config": genome_config,
+            "data_config": data_config,
+            "sampler_config": sampler_config,
+            "tmp_path": tmp_path,
+            "fake_cache": fake_cache,
+            "mock_dataset_cls": mock_ds_cls,
+        }
+
+        p.stop()
+
+    def test_peak_prepare_data_creates_cache(self, _mock_peak_datamodule):
+        """prepare_data() with peak sampler writes cache from negatives.metrics_cache."""
+        from cerberus.datamodule import CerberusDataModule
+
+        m = _mock_peak_datamodule
+        dm = CerberusDataModule(
+            genome_config=m["genome_config"],
+            data_config=m["data_config"],
+            sampler_config=m["sampler_config"],
+            cache_dir=m["tmp_path"] / "cache",
+        )
+
+        dm.prepare_data()
+
+        cache_dir = dm._resolve_cache_dir()
+        assert cache_dir is not None
+        assert (cache_dir / "ready").exists()
+
+        loaded = load_prepare_cache(cache_dir)
+        assert loaded is not None
+        assert set(loaded.keys()) == set(m["fake_cache"].keys())
+
+
+class TestDataModuleSeedFormula:
+    """Verify the resample seed formula: base + epoch * world_size + rank."""
+
+    @pytest.fixture
+    def _dm_with_mock_trainer(self):
+        """Create a DataModule with mocked trainer and datasets."""
+        from cerberus.datamodule import CerberusDataModule
+
+        dm = CerberusDataModule(
+            genome_config=_dm_genome_config(),
+            data_config=_dm_data_config(),
+            sampler_config=_dm_sampler_config(),
+            seed=100,
+        )
+
+        # Mock trainer
+        trainer = MagicMock()
+        dm.trainer = trainer  # type: ignore
+
+        # Mock datasets
+        train_ds = MagicMock()
+        train_ds.__len__ = MagicMock(return_value=50)
+        dm.train_dataset = train_ds  # type: ignore
+        dm._is_initialized = True
+
+        yield dm, trainer, train_ds
+
+    def test_epoch_0_rank_0(self, _dm_with_mock_trainer):
+        dm, trainer, train_ds = _dm_with_mock_trainer
+        trainer.current_epoch = 0
+        trainer.global_rank = 0
+        trainer.world_size = 1
+
+        dm.train_dataloader()
+        train_ds.resample.assert_called_with(seed=100)
+
+    def test_epoch_2_rank_0_world_4(self, _dm_with_mock_trainer):
+        """seed = 100 + 2*4 + 0 = 108"""
+        dm, trainer, train_ds = _dm_with_mock_trainer
+        trainer.current_epoch = 2
+        trainer.global_rank = 0
+        trainer.world_size = 4
+
+        dm.train_dataloader()
+        train_ds.resample.assert_called_with(seed=108)
+
+    def test_epoch_1_rank_3_world_4(self, _dm_with_mock_trainer):
+        """seed = 100 + 1*4 + 3 = 107"""
+        dm, trainer, train_ds = _dm_with_mock_trainer
+        trainer.current_epoch = 1
+        trainer.global_rank = 3
+        trainer.world_size = 4
+
+        dm.train_dataloader()
+        train_ds.resample.assert_called_with(seed=107)
+
+    def test_ranks_get_different_seeds(self, _dm_with_mock_trainer):
+        """Different ranks at same epoch get different seeds."""
+        dm, trainer, train_ds = _dm_with_mock_trainer
+        trainer.current_epoch = 0
+        trainer.world_size = 4
+
+        seeds = []
+        for rank in range(4):
+            trainer.global_rank = rank
+            train_ds.resample.reset_mock()
+            dm.train_dataloader()
+            seeds.append(train_ds.resample.call_args.kwargs["seed"])
+
+        assert len(set(seeds)) == 4
+
+
+class TestDatasetSamplerCacheChain:
+    """Verify CerberusDataset passes prepare_cache through _initialize_sampler to create_sampler."""
+
+    @pytest.fixture
+    def _patched_dataset(self):
+        genome_config = GenomeConfig.model_construct(
+            name="test",
+            fasta_path="mock.fa",
+            chrom_sizes={"chr1": 10000},
+            allowed_chroms=["chr1"],
+            exclude_intervals={},
+            fold_type="chrom_partition",
+            fold_args={"k": 2, "test_fold": None, "val_fold": None},
+        )
+        data_config = DataConfig.model_construct(
+            inputs={"sig": "mock.bw"},
+            targets={},
+            input_len=1000,
+            output_len=1000,
+            output_bin_size=1,
+            max_jitter=0,
+            encoding="one_hot",
+            log_transform=False,
+            reverse_complement=False,
+            target_scale=1.0,
+            use_sequence=False,
+        )
+        sampler_config = SamplerConfig.model_construct(
+            sampler_type="random",
+            padded_size=1000,
+            sampler_args={"num_intervals": 10},
+        )
+
+        patches = [
+            patch("cerberus.dataset.create_genome_folds", return_value=[]),
+            patch("cerberus.dataset.get_exclude_intervals", return_value={}),
+            patch("cerberus.dataset.create_sampler"),
+            patch("cerberus.dataset.UniversalExtractor"),
+            patch("cerberus.dataset.create_default_transforms", return_value=[]),
+        ]
+
+        started = [p.start() for p in patches]
+        cs_mock_ref = started[2]
+        cs_mock_ref.return_value = MagicMock()
+
+        yield {
+            "genome_config": genome_config,
+            "data_config": data_config,
+            "sampler_config": sampler_config,
+            "create_sampler": cs_mock_ref,
+        }
+
+        for p in patches:
+            p.stop()
+
+    def test_seed_and_cache_passed_together(self, _patched_dataset):
+        """CerberusDataset passes both seed and prepare_cache to create_sampler."""
+        from cerberus.dataset import CerberusDataset
+
+        m = _patched_dataset
+        cache = {"k": np.array([1.0], dtype=np.float32)}
+
+        CerberusDataset(
+            genome_config=m["genome_config"],
+            data_config=m["data_config"],
+            sampler_config=m["sampler_config"],
+            seed=77,
+            prepare_cache=cache,
+        )
+
+        kwargs = m["create_sampler"].call_args.kwargs
+        assert kwargs["seed"] == 77
+        assert kwargs["prepare_cache"] is cache
+
+    def test_no_cache_passes_none(self, _patched_dataset):
+        """CerberusDataset without cache passes prepare_cache=None."""
+        from cerberus.dataset import CerberusDataset
+
+        m = _patched_dataset
+        CerberusDataset(
+            genome_config=m["genome_config"],
+            data_config=m["data_config"],
+            sampler_config=m["sampler_config"],
+            seed=42,
+        )
+
+        kwargs = m["create_sampler"].call_args.kwargs
+        assert kwargs["prepare_cache"] is None
+
+
+class TestFullSeedChain:
+    """End-to-end test verifying seed flows from DataModule all the way to create_sampler."""
+
+    def test_seed_reaches_create_sampler(self, tmp_path):
+        """DataModule(seed=77) -> setup() -> CerberusDataset(seed=77) -> create_sampler(seed=77)."""
+        fasta = tmp_path / "genome.fa"
+        fasta.write_text(">chr1\nACGT\n")
+
+        genome_config = _dm_genome_config(fasta_path=fasta)
+        data_config = _dm_data_config()
+        sampler_config = _dm_sampler_config()
+
+        with patch("cerberus.datamodule.CerberusDataset") as mock_ds:
+            mock_instance = MagicMock()
+            mock_train = MagicMock()
+            mock_train.__len__ = MagicMock(return_value=5)
+            mock_val = MagicMock()
+            mock_val.__len__ = MagicMock(return_value=3)
+            mock_test = MagicMock()
+            mock_test.__len__ = MagicMock(return_value=2)
+            mock_instance.split_folds.return_value = (mock_train, mock_val, mock_test)
+            mock_ds.return_value = mock_instance
+
+            from cerberus.datamodule import CerberusDataModule
+
+            dm = CerberusDataModule(
+                genome_config=genome_config,
+                data_config=data_config,
+                sampler_config=sampler_config,
+                seed=77,
+            )
+            dm.setup()
+
+            # CerberusDataset was called with seed=77
+            assert mock_ds.call_args.kwargs["seed"] == 77
+
+
+class TestTrainCallsPrepareThenSetup:
+    """Verify _train() calls prepare_data() before setup()."""
+
+    def test_prepare_data_called_before_setup(self):
+        """_train calls prepare_data() then setup() in correct order."""
+        from cerberus.train import _train
+
+        mock_dm = MagicMock()
+        call_order = []
+        mock_dm.prepare_data.side_effect = lambda: call_order.append("prepare_data")
+        mock_dm.setup.side_effect = lambda **kw: call_order.append("setup")
+        mock_dm.compute_median_counts.return_value = 100.0
+
+        with (
+            patch("cerberus.train.configure_callbacks", return_value=[]),
+            patch(
+                "cerberus.train.resolve_adaptive_loss_args",
+                side_effect=lambda mc, dm: mc,
+            ),
+            patch("cerberus.train.instantiate"),
+            patch("pytorch_lightning.Trainer") as mock_trainer_cls,
+        ):
+            mock_trainer = MagicMock()
+            mock_trainer.is_global_zero = True
+            mock_trainer_cls.return_value = mock_trainer
+
+            _train(
+                model_config=_mock_model_config(),
+                data_config=MagicMock(),
+                datamodule=mock_dm,
+                train_config=_mock_train_config(),
+            )
+
+        assert call_order == ["prepare_data", "setup"]

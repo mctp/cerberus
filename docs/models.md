@@ -514,7 +514,7 @@ The classes above are the named combinations:
 | `MultitaskBPNetSoftmaxKLLoss(classification_weight=w, temperature=T)` | `{basis: absolute, distance: kl, weight: w, temperature: T}` |
 | `MultitaskBPNetCosineLoss(cosine_weight=w)` | `{basis: absolute, space: linear, distance: cosine, weight: w, scale: absolute}` |
 
-`tests/test_composed_loss.py` holds the composed objective to each class's number. In
+`tests/losses/test_composed_loss.py` holds the composed objective to each class's number. In
 [`examples/configs/model.yaml`](configuration.md#model-configuration), select `objective: composed`
 and edit `loss_args.terms`. The equivalent full loss configuration is
 

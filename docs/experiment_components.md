@@ -116,7 +116,7 @@ to omit it. Use the tool's negative flag to disable a default. `false` is reject
 4. Use `write_record` for JSON reports consumed downstream. It writes atomically
    and represents non-finite values as `null`.
 
-`tests/test_tool_contract.py` checks the Python interface. Shell steps have no Python
+`tests/integration/test_tool_contract.py` checks the Python interface. Shell steps have no Python
 parser, so the dry run identifies them as unchecked.
 
 ## Output contracts
@@ -124,7 +124,7 @@ parser, so the dry run identifies them as unchecked.
 When changing [model families](workflow_map.html#all/trunk), check window lengths,
 channel order, the bias wrapper, loss, metrics and readout together. The
 [model outputs map](workflow_map.html#all/outputs) identifies each model's return type.
-These examples pair output types with compatible consumers from `tests/test_output_contract.py`.
+These examples pair output types with compatible consumers from `tests/models/test_output_contract.py`.
 
 | Output type | Loss example | Metric collection example | Standard readout |
 |---|---|---|---|
@@ -171,6 +171,6 @@ interfaces (✓), limited support (◐) and planned features (○).
    declare or enforce which outputs they accept.
 4. Map each new key in `cerberus.components.RULES` to every choice it affects.
    `components.unmapped` must stay empty for examples. See [configuration comparisons](configuration.md#experiment-components).
-5. Update the workflow map, affected status marks, swap matrix in `tests/test_experiment.py`
+5. Update the workflow map, affected status marks, swap matrix in `tests/integration/test_experiment.py`
    and presets in `examples/configs/` together when support changes. Preserve existing
    model behavior and keep old checkpoints and `hparams.yaml` files loadable.

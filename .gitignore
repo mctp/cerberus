@@ -126,10 +126,7 @@ dmypy.json
 # Pyre type checker
 .pyre/
 
-## test data (except committed fixtures)
 tmp/
-tests/data/*
-!tests/data/fixtures/
 
 # VS Code
 *.code-workspace
@@ -142,8 +139,12 @@ notebooks/*.ipynb
 .claude/
 debug/
 
-# Additional test data
+# Keep local downloads out of Git, including caches beside data tests.
 data/
+!tests/data/
+tests/data/*
+!tests/data/*.py
+!benchmarks/data/
 # ...but the packaged reference data shipped inside the cerberus package is tracked
 !src/cerberus/data/
 !src/cerberus/data/*.py

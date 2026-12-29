@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   best validation score across log versions for testing and model export.
 
 ### Internal development notes
+- Group tests by feature and add `unit`, `integration` and `real_data`
+  selections. Move timing scripts to `benchmarks/` and small tracked inputs
+  to `tests/fixtures/`. Keep the existing opt-ins and download locations.
 - Consolidate duplicate checkpoint, seed, metric and validation checks.
   Retire the benchmark for the removed Python pseudobulk implementation.
 - Restore numerical ASAP checks for the RMSNorm model, exercise real bias
@@ -106,7 +109,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--batch-size`, `--num-workers`, `--device`) and `tools/_readout_cli.py`
   (the readout: `--quantity`, `--branch`, `--basis`, `--basis-row`).
   `docs/experiment_components.md` gains the section "The tool contract", and
-  `tests/test_tool_contract.py` holds every tool to it.
+  `tests/integration/test_tool_contract.py` holds every tool to it.
 - **`tools/export_contrast_metrics.py`: held-out contrast metrics.** On the
   held-out fold of each trained fold, predicted and observed log counts are
   read on every named `ContrastBasis` (`--basis`, one or several: `absolute`,
@@ -184,7 +187,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   predicts), a space (`log` or `linear`) and a distance (`huber`, `mse`,
   `l1`, `kl`, `cosine`), with a weight relative to the count term or
   absolute. The named combinations are the existing classes, and
-  `tests/test_composed_loss.py` holds the composed objective to each of
+  `tests/losses/test_composed_loss.py` holds the composed objective to each of
   their numbers. Set `objective: composed` and `loss_args.terms` in `model.yaml`.
   The base loss still supports `alpha: adaptive`. The existing loss classes are unchanged.
   `MAX_COUNT_LOG_EXPONENT` and the linear-count inversion move from
@@ -315,7 +318,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   first site on.
   `cerberus.components` maps `sites` and `embedding_dim` to the task
   structure. Select `task_structure: film` in `model.yaml`.
-  The swap matrix of `tests/test_experiment.py` builds four trunks x two
+  The swap matrix of `tests/integration/test_experiment.py` builds four trunks x two
   task structures x three bias modes x four objectives.
 - **`cerberus.utils.resolve_model_class` and `accepts_keyword`**: how a model
   that builds another model from configuration resolves its class and its
@@ -365,7 +368,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for training and for evaluation and interpretation with the keys that
   select each option, what is not built yet, and the rules for changes.
   `CLAUDE.md` and `AGENTS.md` require refactors to follow it.
-  `tests/test_experiment.py` builds four accessibility trunks x two task
+  `tests/integration/test_experiment.py` builds four accessibility trunks x two task
   structures x three bias modes x four objectives from configuration (a
   forward and a backward pass each) and runs preprocess, train, evaluate and
   interpret end to end on a synthetic genome on the CPU.
@@ -680,7 +683,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the output directory, which a run with another `--test-fold` into the same
   directory would have got wrong. A `--phase1-dir` named `fold_<n>` must be
   the fold being trained.
-  `tests/test_train_tools_folds.py` runs each tool's `main()`.
+  `tests/integration/test_train_tools_folds.py` runs each tool's `main()`.
 - **`tools/train_chrombpnet_multitask.py` and `tools/train_pomeranian.py`
   ignored `--val-fold` / `--test-fold`.** Both put the folds in
   `GenomeConfig.fold_args` but never passed them to `train_single`, whose own
