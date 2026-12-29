@@ -843,7 +843,7 @@ class OneVsRestLogCountsMetrics(WrapperMetric):
 class DefaultMetricCollection(MetricCollection):
     """Profile probabilities and log counts, or just shape for a profile-only fit.
 
-    Set ``add_prediction_pseudocount`` for raw Poisson/NB outputs.
+    The selector sets ``add_prediction_pseudocount`` for raw Poisson/NB outputs.
     Legacy configurations keep their original metric inputs. Stranded heads
     normalize one distribution over both strands, just like the joint loss.
     """

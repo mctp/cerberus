@@ -1,0 +1,65 @@
+# All built-in models. Supply the data protocol and training recipe separately.
+# Choose any key under backbone_args. Only the active model receives its options.
+model_config:
+  backbone: pomeranian
+  task_structure: multitask  # single | multitask | film | stranded (BPNet)
+  bias: none                 # external ChromBPNet branch: none | frozen | trainable
+  objective: auto            # resolved from the output type, or override below
+  metrics: auto              # auto | bpnet | pomeranian | default | log_count | deeppbmc
+
+  backbone_args:
+    # These five also support FiLM and an external BPNet bias branch.
+    bpnet: {filters: 512, n_dilated_layers: 8, residual_architecture: residual_post-activation_conv}
+    bpnet_1024: {filters: 77, profile_kernel_size: 49}
+    pomeranian: {norm: group, gate: true}
+    pomeranian_k5: {norm: rms, gate: true}
+    cherimoya: {n_filters: 128, n_layers: 9}  # ACGT, bin 1
+
+    # Native single or multitask heads. Window examples are in bp.
+    biasnet: {filters: 12, n_layers: 5}  # 1128 -> 1024
+    dalmatian:                          # 2112 -> 1024, train its BiasNet with background examples
+      signal_preset: standard
+      bias_args: {filters: 12, dropout: 0.1}
+      signal_args: {dropout: 0.1}
+    gopher: {bottleneck_channels: 8}    # e.g. 2048 -> 1024, bin 4
+    asap: {residual_blocks: 11, filters0: 256, filters1: 128, dropout: 0.3}  # 2048 -> 2048, bin 4
+    alphagenome:                        # input length must be a multiple of 2048
+      weights: null                     # null initializes randomly. Set a local path to fine-tune.
+      precision: bf16
+    deeppbmc: {first_conv_filters: 512, filters: 512, n_dilated_layers: 8}
+
+  # Optional Cerberus weights and freeze rules for the selected model.
+  pretrained: []
+  freeze: []
+  film_embedding_dim: 16
+  # film_sites: {pomeranian: [stem.0, stem.1, layers]}
+
+  # For frozen, provide a matching checkpoint. Trainable can start from scratch.
+  bias_weights: null  # e.g. runs/bias/fold_0/model.pt
+  bias_args: {filters: 128, n_dilated_layers: 4, residual_architecture: residual_post-activation_conv}
+  bias_count_mode: profile_and_counts  # or profile_only
+  # bias_logcount_offset: adaptive
+  # bias_calibration_max_batches: 32
+
+  # Only arguments for the selected objective are passed to the loss.
+  # Profile/count: profile_count | softmax_kl | cosine | one_vs_rest | composed
+  #   | mse_multinomial | poisson_multinomial | negative_binomial
+  # Single BPNet bias training also supports profile_jsd (shape metrics only).
+  # Other outputs: poisson | dalmatian | log_count_softmax_kl | cosine_mse_log
+  count_pseudocount: 1.0
+  loss_args:
+    alpha: adaptive
+    beta: 1.0
+    classification_weight: 10.0  # softmax_kl and log_count_softmax_kl
+    temperature: 1.0
+    cosine_weight: 1.0
+    differential_weight: 1.0     # one_vs_rest
+    huber_delta: 1.0
+    total_count: 10.0            # negative_binomial
+    base_loss: mse_multinomial   # dalmatian, or poisson_multinomial
+    bias_weight: 1.0
+    max_weight: 100.0            # cosine_mse_log
+    multiplier: 1000.0           # shared with DeepPBMC metrics
+    terms:                       # composed
+      - {basis: absolute, distance: kl, weight: 10.0, temperature: 1.0}
+      - {basis: one_vs_rest, distance: huber, weight: 1.0, huber_delta: 1.0}

@@ -48,25 +48,38 @@ for the stage boundaries, tool interface and model output contracts.
 
 # Usage
 
-An experiment in cerberus is **one configuration run by one entry**. That is the path this
-guide takes, and the one to use:
+Set the genome, peak and track paths in `examples/configs/protocol_atac_multitask.yaml`.
+Choose the model in [`examples/configs/model.yaml`](https://github.com/mctp/cerberus/blob/main/examples/configs/model.yaml).
+This example trains Pomeranian with one output per task and a composed objective.
 
 ```bash
 python tools/run_experiment.py \
     examples/configs/protocol_atac_multitask.yaml \
-    examples/configs/model_pomeranian_bias.yaml \
-    examples/configs/objective_composed.yaml \
+    examples/configs/model.yaml \
     examples/configs/recipe_adam.yaml \
-    examples/configs/evaluate_metrics.yaml \
-    examples/configs/interpret_tfmodisco.yaml \
     examples/configs/run_gpu.yaml \
-    --set run.dir=runs/pomeranian_kl10
+    --set model_config.objective=composed \
+    --set run.dir=runs/pomeranian_composed
 ```
 
 The files merge key by key, `--set key=value` overrides single values, `--dry-run` prints
 the configuration and checks every step without running anything, and `run.stages` picks
-which of preprocess, train, evaluate and interpret to run. Swapping a component is swapping a
-file or a value: another trunk, another objective, another readout for the attribution step.
+which of preprocess, train, evaluate and interpret to run.
+
+Change any of the five [model settings](configuration.md#model-configuration) in the file
+or override them for a new run. For example, train BPNet with FiLM on the same data.
+
+```bash
+python tools/run_experiment.py runs/pomeranian_composed/train.yaml \
+    --set model_config.backbone=bpnet --set model_config.task_structure=film \
+    --set run.stages=train --set run.dir=runs/bpnet_film
+```
+
+Add evaluation and interpretation steps once the required inputs exist.
+For example, `evaluate_metrics.yaml` includes a comparison that requires a
+baseline at `runs/pomeranian_nokl`. Set the baseline path to an existing run
+or omit that step for standalone scores.
+
 Use the [workflow map](workflow_map.html) to find the corresponding files in
 `examples/configs/`. Check the [output contracts](experiment_components.md#output-contracts)
 when a model change also affects the loss, metrics or readout.
@@ -80,29 +93,40 @@ configuration is the one the plan, the records (`<stage>.yaml`), the component c
 
 ## Calibrate a pretrained bias branch
 
-Fill in the protocol paths and the matching bias checkpoint in the model file.
-Uncomment `bias_logcount_offset: adaptive` in that file or set it for one run.
+First train a small BPNet on one background track. Use a bulk signal and
+matching regions for your dataset. Single quotes keep Bash from expanding the
+reference to `bias_args`. The runner resolves it after applying overrides.
+
+```bash
+cfg=examples/configs
+python tools/run_experiment.py "$cfg/protocol_atac_multitask.yaml" \
+    "$cfg/model.yaml" "$cfg/recipe_adam.yaml" \
+    --set 'data_config.targets={bulk: /path/to/bulk.bw}' \
+    --set model_config.backbone=bpnet --set model_config.task_structure=single \
+    --set 'model_config.backbone_args.bpnet=${model_config.bias_args}' \
+    --set sampler_config.sampler_type=negative_peak \
+    --set sampler_config.sampler_args.background_ratio=1.0 --set run.dir=runs/bias
+```
+
+Then set `bias_weights` to the resulting checkpoint.
 
 ```bash
 python tools/run_experiment.py \
     examples/configs/protocol_atac_multitask.yaml \
-    examples/configs/recipe_adam.yaml \
-    examples/configs/model_pomeranian_bias.yaml \
-    --set model_config.model_args.bias_logcount_offset=adaptive \
+    examples/configs/recipe_adam.yaml examples/configs/model.yaml \
+    --set model_config.bias=frozen \
+    --set model_config.bias_weights=runs/bias/fold_0/model.pt \
+    --set model_config.bias_logcount_offset=adaptive \
     --set run.dir=runs/pomeranian_calibrated
 ```
 
-For BPNet, use `model_chrombpnet.yaml` in place of `model_pomeranian_bias.yaml`.
-For Cherimoya, keep the same wrapper and set both
-`--set model_config.model_args.accessibility_cls=cerberus.models.cherimoya_native.CherimoyaNative`
-and `--set 'model_config.model_args.accessibility_args={}'` to clear the previous
-trunk's arguments. Use input and output lengths supported by both branches.
-Leave the setting out to skip calibration, or use
-`--set model_config.model_args.bias_logcount_offset=-0.35` for a fixed value.
+For BPNet or Cherimoya, set `model_config.backbone` to `bpnet` or `cherimoya`.
+Use input and output lengths supported by both branches. Omit the offset to skip
+calibration, or use `--set model_config.bias_logcount_offset=-0.35` for a fixed shift.
 See [how the scalar is fitted](models.md#bias_logcount_offset-calibration).
 
 **Match the pretrained split.** `run.multi` refits the shift for each fold but
-uses the same `pretrained` path for all folds. If the bias model was trained
+uses the same `bias_weights` path for all folds. If the bias model was trained
 on this dataset, run each fold separately with the matching test and validation
 split and its own `fold_k/model.pt`. A single external checkpoint is appropriate
 when its training data are independent of the held-out regions.
@@ -1297,44 +1321,224 @@ See [Prediction (Inference)](prediction.md) for details on `ModelEnsemble`, `pre
 
 # Configuration
 
-Cerberus relies on five Pydantic V2 `BaseModel` configuration objects that together define the full training pipeline: `GenomeConfig`, `DataConfig`, `SamplerConfig`, `TrainConfig`, and `ModelConfig`. All models are frozen and forbid extra fields. Validation happens automatically at construction time — there are no separate `validate_*` functions.
+Start with [model configuration](#model-configuration) to choose a predictor, its
+task structure, bias, objective and metrics in one `model_config` block. The
+[usage guide](usage.md) shows how to combine it with the genome, data, sampler
+and training settings in `tools/run_experiment.py`.
 
-All config types can be imported directly from `cerberus`:
+## Model configuration
 
-```python
-from cerberus import (
-    GenomeConfig, DataConfig, SamplerConfig,
-    TrainConfig, ModelConfig, PretrainedConfig, FreezeSpec, CerberusConfig,
-)
+Choose a model in [`examples/configs/model.yaml`](https://github.com/mctp/cerberus/blob/main/examples/configs/model.yaml).
+Every built-in predictor uses the same five settings. You can leave the last two on
+`auto` and change just the backbone when the data and task structure are compatible.
+
+```yaml
+model_config:
+  backbone: pomeranian
+  task_structure: multitask
+  bias: none
+  objective: auto
+  metrics: auto
 ```
 
-!!! warning "`model_config_` attribute on CerberusConfig"
-    Pydantic V2 reserves the name `model_config` for its own internal `ConfigDict`.
-    The `ModelConfig` field on `CerberusConfig` is therefore named **`model_config_`**
-    (with a trailing underscore) in Python code. In YAML and dict serialization the
-    key remains `"model_config"` (no underscore).
+The protocol supplies the target names, input length, output length, bin size and
+target scale. Use DNA input (`use_sequence: true`, `inputs: {}`). The recipe supplies
+the optimizer, schedule and checkpoint monitor. Choosing a backbone leaves these
+settings unchanged. Adjust the protocol explicitly when the new model needs it.
 
-    ```python
-    # Correct
-    mc = cerberus_config.model_config_   # → ModelConfig instance
+For example, after setting the data paths in the protocol, preview Gopher on the
+same targets with 4 bp bins. The final comments in the preview show the resolved
+model, loss and metrics. Remove `--dry-run` to train.
 
-    # Wrong — silently returns Pydantic's internal ConfigDict, not your ModelConfig!
-    mc = cerberus_config.model_config    # → ConfigDict({'frozen': True, ...})
-    ```
+```bash
+cfg=examples/configs
+python tools/run_experiment.py "$cfg/protocol_atac_multitask.yaml" \
+    "$cfg/model.yaml" "$cfg/recipe_adam.yaml" \
+    --set model_config.backbone=gopher \
+    --set data_config.input_len=2048 --set data_config.output_len=1024 \
+    --set data_config.output_bin_size=4 --set run.dir=runs/gopher --dry-run
+```
 
-### Mutating Frozen Configs
+### Backbones and automatic choices
 
-All config objects are frozen. To create a modified copy, use `model_copy(update=...)`:
+The runner matches the loss and metrics to the model's output **after** merging files,
+applying overrides and reading the targets. It uses the exact output type so a linear
+signal and a log count cannot be confused. The table gives the selector values you
+can also write explicitly.
+
+| `backbone` | Prediction | `objective: auto` | `metrics: auto` | Window with default layers, in bp |
+|---|---|---|---|---|
+| `bpnet` | Profile and count | `profile_count` | `bpnet` | 2114 → 1000 or at least 1114 bp of extra input |
+| `bpnet_1024` | Profile and count | `profile_count` | `bpnet` | 2112 → 1024 or at least 1088 extra bp |
+| `pomeranian`, `pomeranian_k5` | Profile and count | `profile_count` | `bpnet` | 2112 → 1024 or at least 1088 extra bp |
+| `cherimoya` | Profile and count | `profile_count` | `bpnet` | Symmetric trimming, bin 1, ACGT order |
+| `biasnet` | Bias profile and count | `mse_multinomial` | `pomeranian` | 1128 → 1024, exactly 104 extra bp, bin 1 |
+| `dalmatian` | Combined, signal and bias profiles and counts | `dalmatian` | `pomeranian` | 2112 → 1024, exactly 1088 extra bp, bin 1 |
+| `gopher` | Log rates per bin | `poisson` | `default` | e.g. 2048 → 1024, bin 4. Input ≥ 128 |
+| `asap` | Log rates per bin | `poisson` | `default` | Equal input and output, even bin size ≥ 2, e.g. 2048 → 2048, bin 4 |
+| `alphagenome` | Log count per task | `log_count_softmax_kl` | `log_count` | Input multiple of 2048, ACGT order |
+| `deeppbmc` | Linear mean signal per task | `cosine_mse_log` | `deeppbmc` | Input > 1020, e.g. 2114 → 1000 |
+
+Set `output_len` no larger than `input_len` and divisible by `output_bin_size`.
+Allow room for jitter in `sampler_config.padded_size`. Gopher and ASAP accept raw
+or `log_transform: true` targets. Both their loss and metrics undo the log1p
+transform when enabled. Use `log_transform: false` for the other models.
+
+Only the selected entry in `backbone_args` reaches the model. For example,
+`--set model_config.backbone_args.gopher.bottleneck_channels=16` tunes Gopher.
+For AlphaGenome fine-tuning, install the optional `cerberus[alphagenome]`
+dependency, use the window and optimizer from `alphagenome_finetune.yaml`,
+and set `model_config.backbone_args.alphagenome.weights`
+to a local file. **A null weights path starts from random initialization.**
+
+### Task structure, bias and weights
+
+| `task_structure` | Targets | Compatible choices |
+|---|---|---|
+| `single` | Exactly one | All backbones |
+| `multitask` | At least two, sorted by name | All backbones, one output per task |
+| `film` | At least two | BPNet, Pomeranian, their variants and Cherimoya. The task conditions a shared trunk. |
+| `stranded` | Exactly two strands of one signal | Standalone BPNet or BPNet1024. Both strands share a total count. `auto` selects `mse_multinomial`. |
+
+For stranded BPNet, set `data_config.reverse_complement_target_channel_pairs`
+to e.g. `[[plus, minus]]` when using reverse complementation. For FiLM, the runner
+chooses [conditioning sites](models.md#multitaskfilm-the-task-as-an-input) by backbone.
+Override them with `film_sites: {bpnet: [res_layers]}` and set `film_embedding_dim` (16).
+
+`bias` controls an **external** BPNet branch. The five FiLM-compatible backbones
+also support this branch with `single`, `multitask` or `film`. For example, to
+use ChromBPNet with a frozen background model, set these fields in `model.yaml`.
+
+```yaml
+model_config:
+  backbone: bpnet
+  task_structure: multitask
+  bias: frozen
+  bias_weights: runs/bias/fold_0/model.pt
+  bias_count_mode: profile_and_counts
+  objective: auto
+  metrics: auto
+```
+
+- `none` skips the external branch and ignores its weights. Use this for all other families.
+- `frozen` requires a matching BPNet checkpoint. The [background training example](usage.md#calibrate-a-pretrained-bias-branch) reuses `bias_args`. Match the training split too.
+- `trainable` learns both branches. Use `bias_weights: null` to start from scratch.
+- `bias_count_mode: profile_only` excludes bias counts, skips calibration and freezes
+  the unused count head. With `profile_and_counts`, set `bias_logcount_offset`
+  to a number or `adaptive` for [calibration](models.md#bias_logcount_offset-calibration).
+  Adaptive calibration needs `peak`, `peak_fixed_background` or `negative_peak`
+  sampling. `bias_calibration_max_batches` optionally limits the background sample.
+
+Dalmatian has its own BiasNet. Configure it through
+`backbone_args.dalmatian.bias_args`, `signal_args` and `shared_bias`.
+Its bias model learns only from background examples. With the peak sampler use
+`sampler_config.sampler_args.background_ratio: 1.0` or another positive value.
+A trainable branch needs positive `loss_args.bias_weight`. The `interval` and
+`sliding_window` samplers supply no background labels after splitting.
+To reuse a trained branch, use the same `pretrained` and `freeze` lists available
+to every backbone. For example, load a standalone BiasNet and freeze it in Dalmatian.
+
+```yaml
+model_config:
+  backbone: dalmatian
+  task_structure: single
+  bias: none
+  pretrained:
+    - {weights_path: runs/biasnet/fold_0/model.pt, source: null, target: bias_model}
+  freeze:
+    - {pattern: bias_model, eval_mode: true}
+```
+
+Set `target: null` to load the entire model. See [freezing parameters](#freezing-parameters)
+for exact module paths. Weight and module checks run when the model is built.
+
+### Override the objective or metrics
+
+Each selector can stay on `auto` while you override the other. For example,
+`--set model_config.objective=softmax_kl --set model_config.metrics=pomeranian`
+works with multitask Pomeranian. A profile loss on AlphaGenome, DeepPBMC metrics
+on log counts or an external bias wrapper on Dalmatian fails during configuration.
+Checks that depend on a future training hand-off run after that file is available.
+
+| Objective | When to use it | Active `loss_args` |
+|---|---|---|
+| `profile_count` | Single or per-task profile/count heads, including BiasNet | `alpha` weights count loss, `beta` weights profile loss |
+| `softmax_kl`, `cosine`, `one_vs_rest`, `composed` | Profile/count heads with `multitask` or `film` | Same weights plus `classification_weight` and `temperature`, `cosine_weight`, `differential_weight` and `huber_delta`, or a nonempty [`terms` list](models.md#cross-task-terms-from-the-configuration-composedloss), respectively |
+| `mse_multinomial`, `poisson_multinomial`, `negative_binomial` | Profile/count heads, including stranded BPNet | `alpha`, `beta`, plus `total_count` for negative binomial |
+| `profile_jsd` | Standalone single-target BPNet bias training | Use `metrics: auto` or `default`. The runner freezes the unused count head and reports only shape Pearson and MSE. |
+| `poisson` | Gopher or ASAP | The protocol supplies the target transform |
+| `dalmatian` | Dalmatian | `base_loss` (`mse_multinomial` or `poisson_multinomial`), `bias_weight` |
+| `log_count_softmax_kl` | AlphaGenome | `classification_weight` (0 for MSE alone), `temperature` |
+| `cosine_mse_log` | DeepPBMC | `max_weight`, `multiplier` shared with its metrics |
+
+The runner passes only the active objective's arguments. With `alpha: adaptive`,
+the training fold's median total count divided by ten supplies the count weight.
+`count_pseudocount` defaults to 1 in scaled units. For BPNet losses and their
+cross-task variants, `loss_args.noise_floor: {quantile: 0.1, n_samples: 2000}`
+estimates it from the training fold. See [choosing a pseudocount](#choosing-count_pseudocount).
+
+For profile/count and factorized predictions, `bpnet` and `pomeranian` measure
+reconstructed profiles. `default` measures profile probabilities and also accepts
+log rates. `log_count` reports AlphaGenome log-count statistics and adds per-task
+correlation for multiple targets. `deeppbmc` compares linear peak predictions
+with the mean target signal. Stranded metrics normalize both strands together
+to match the shared count head. For Poisson and negative binomial objectives the
+runner adds the same pseudocount to predictions and observations for log-count
+metrics. A positive value keeps zero observations finite.
+
+Review [readout support](experiment_components.md#output-contracts)
+separately when changing what an evaluation or interpretation step reads.
+
+### Migrating existing experiments
+
+Replace the former combination files with `examples/configs/model.yaml` and
+select the corresponding settings below. For every frozen run, supply the same
+`bias_weights` and split as before.
+
+| Former file | Settings in `model_config` |
+|---|---|
+| `model_bias.yaml` | Use [single-task BPNet on background regions](usage.md#calibrate-a-pretrained-bias-branch) with the same `bias_args` |
+| `model_bpnet.yaml` | `backbone: bpnet`, `bias: none`, `backbone_args.bpnet.residual_architecture: residual_pre-activation_conv` |
+| `model_chrombpnet.yaml` | `backbone: bpnet`, `bias: frozen` |
+| `model_pomeranian_bias.yaml` | `backbone: pomeranian`, `bias: frozen` |
+| `model_pomeranian_film.yaml` | `backbone: pomeranian`, `task_structure: film`, `bias: frozen` |
+| `objective_softmax_kl.yaml` | `objective: softmax_kl` |
+| `objective_composed.yaml` | `objective: composed` |
+
+BPNet in the short form uses 512 filters and `residual_post-activation_conv`
+with or without a bias branch. The old standalone example used pre-activation.
+To reproduce it, pass `--set model_config.backbone_args.bpnet.residual_architecture=residual_pre-activation_conv`.
+
+### Saved runs and custom Python classes
+
+`train.yaml` retains the selectors and overrides. Each fold's `hparams.yaml` records
+the resolved classes and active arguments. Existing class-path configurations
+and checkpoints remain readable. For a custom implementation, replace the selector
+block with the complete class-path block from a saved run. It supplies `name`,
+`model_cls`, `model_args`, `loss_cls`, `loss_args`, `metrics_cls`, `metrics_args`
+and optional `count_pseudocount`, `pretrained` and `freeze`. Mixing the two forms
+in one block is an error.
+
+For Python callers, `ModelSelection` validates the same YAML options.
+`for_data(data_config, sampler_config)` returns the resolved `ModelConfig`
+used by the trainer. The runner does this automatically. To inspect the class
+choices alone, use `expand(targets, log_transform=False)` with the protocol's
+target transform. This skips window and sampler checks.
 
 ```python
-# Derive a config with a different learning rate
-new_train = train_config.model_copy(update={"learning_rate": 1e-4})
+from cerberus import experiment_config, load_experiment, resolve_references
 
-# Override a nested config in CerberusConfig
-new_cerberus = cerberus_config.model_copy(
-    update={"data_config": cerberus_config.data_config.model_copy(update={"max_jitter": 0})}
-)
+files = ["examples/configs/protocol_atac_multitask.yaml",
+         "examples/configs/model.yaml", "examples/configs/recipe_adam.yaml"]
+# Set the indexed FASTA path in the protocol before loading.
+config = experiment_config(resolve_references(load_experiment(files)))
+model = config.model_config_
+print(model.model_cls, model.loss_cls, model.metrics_cls)
 ```
+
+`compare_runs` compares requested settings between two selector files, including
+inactive options. It expands the selection when comparing it with a class-path
+record. Use the fold's `hparams.yaml` to compare resolved per-fold settings.
 
 ## Experiment components
 
@@ -1384,6 +1588,26 @@ and basis, such as `delta_profile_window_sum` to `profile_window_sum` and `pairw
 Check what each model predicts before comparing branches. A model without a bias branch
 predicts accessibility as its total. A bias-factorized model includes bias in its total,
 so equal `branch: total` settings can refer to different signals.
+
+## Python configuration reference
+
+The runner validates the five training blocks with frozen Pydantic models. In
+Python, read `config.model_config_` with the trailing underscore because
+Pydantic reserves `model_config`. YAML always uses `model_config`.
+
+### Mutating Frozen Configs
+
+All config objects are frozen. To create a modified copy, use `model_copy(update=...)`:
+
+```python
+# Derive a config with a different learning rate
+new_train = train_config.model_copy(update={"learning_rate": 1e-4})
+
+# Override a nested config in CerberusConfig
+new_cerberus = cerberus_config.model_copy(
+    update={"data_config": cerberus_config.data_config.model_copy(update={"max_jitter": 0})}
+)
+```
 
 ## GenomeConfig
 
@@ -1702,82 +1926,6 @@ class PredictConfig(BaseModel):
     aggregation: str
 ```
 
-## ModelConfig
-
-Defines the model architecture and its training components.
-
-```python
-class ModelConfig(BaseModel):
-    # Name of the model (used for logging)
-    name: str
-
-    # Model class (fully qualified class name, e.g. "cerberus.models.BPNet")
-    model_cls: str
-
-    # Loss class (fully qualified class name, e.g. "cerberus.loss.MSEMultinomialLoss")
-    loss_cls: str
-
-    # Arguments for loss instantiation.
-    # Any value may be set to the string "adaptive" to have cerberus compute it
-    # automatically from the training data before the module is instantiated.
-    # The adaptive value is: median_total_counts / 10, where median_total_counts
-    # is the median summed signal across a sample of training intervals (after
-    # applying target_scale). This is the recommended setting for BPNetLoss.alpha
-    # and similar count-weight parameters in BPNet-style models.
-    # Example: {"alpha": "adaptive"} → alpha is resolved at fit time.
-    # For a training-fold noise floor, set
-    # loss_args: {noise_floor: {quantile: 0.1, n_samples: 2000}}
-    # The maximum per-channel quantile of scaled counts becomes
-    # count_pseudocount. An explicit delta_count_pseudocount stays independent.
-    # Omit noise_floor to use a fixed count_pseudocount.
-    loss_args: dict[str, Any]
-
-    # Metrics class (fully qualified class name, e.g. "torchmetrics.MetricCollection")
-    metrics_cls: str
-
-    # Arguments for metrics instantiation
-    metrics_args: dict[str, Any]
-
-    # Arguments for model instantiation.
-    # Note: "input_len", "output_len", and "output_bin_size" are automatically passed
-    # from DataConfig and do not need to be specified here.
-    model_args: dict[str, Any]
-
-    # List of pretrained weight configs to load after model instantiation.
-    # Empty list means no pretrained weights.
-    pretrained: list[PretrainedConfig] = []
-
-    # List of freeze rules applied after model instantiation and after
-    # pretrained weights (if any) are loaded. Empty list = fully trainable.
-    # See the "Freezing Parameters" section below for FreezeSpec semantics.
-    freeze: list[FreezeSpec] = []
-
-    # Additive offset before log-transforming count targets, specified in scaled
-    # units (i.e. raw coverage × target_scale). Injected into loss_args and
-    # metrics_args automatically so that loss and metrics receive the value in
-    # their native (scaled) units.
-    # A value of 1.0 with target_scale=1.0 reproduces the original log1p behaviour.
-    # Set to 0.0 for Poisson/NB losses that do not use a pseudocount.
-    count_pseudocount: float = 0.0
-```
-
-## Bias count calibration
-
-Set the shift in the existing ChromBPNet wrapper's `model_args`. The BPNet,
-Pomeranian and FiLM model examples leave this option commented out.
-
-```yaml
-model_config:
-  model_args:
-    bias_logcount_offset: adaptive  # omit to disable, or use a fixed number
-```
-
-To change one run, use `--set model_config.model_args.bias_logcount_offset=adaptive`.
-The [bias calibration options](models.md#bias_logcount_offset-calibration) explain
-total and per-task counts, the background sampler and the optional
-`bias_calibration_max_batches` limit. The offset shifts the predicted bias
-count. The pseudocount below sets the observed count scale.
-
 ## Choosing `count_pseudocount`
 
 The value `count_pseudocount` consumes depends on the count loss it
@@ -1834,12 +1982,12 @@ delta_count_pseudocount = resolve_noise_floor_pseudocount(
 The helper takes the per-channel quantile and then the **max** across
 channels so the deeper-coverage channel's noise floor is still shrunk.
 
-For losses that do not use a pseudocount (Poisson / NB), set
-`count_pseudocount=0.0`.
+Poisson and negative binomial losses use raw log counts. A positive
+`count_pseudocount` still protects their log-count metrics at zero coverage.
 
 ## Freezing Parameters
 
-`ModelConfig.freeze` is a list of `FreezeSpec` rules applied once
+`model_config.freeze` is a list of `FreezeSpec` rules applied once
 after the model is built and pretrained weights (if any) are
 loaded.  Each rule selects a module or parameter by exact path and
 sets `requires_grad=False`; module matches additionally put the
@@ -1873,27 +2021,20 @@ detection for a multi-device `auto` strategy. Their count-only loss leaves
 the profile head unused even without a freeze. Single-device `auto` and
 other explicit strategies are unchanged.
 
-**Examples.**
+To tune only BPNet's count head, freeze its trunk and profile head.
 
-```python
-from cerberus import ModelConfig, FreezeSpec
-
-# Freeze a whole sub-model (Dalmatian bias branch).
-ModelConfig(..., freeze=[FreezeSpec(pattern="bias_model")])
-
-# Freeze BPNet's trunk + profile head, fine-tune only count_dense.
-ModelConfig(..., freeze=[
-    FreezeSpec(pattern="iconv"),
-    FreezeSpec(pattern="res_layers"),
-    FreezeSpec(pattern="profile_conv"),
-])
-
-# Freeze a single parameter.
-ModelConfig(..., freeze=[FreezeSpec(pattern="iconv.weight")])
+```yaml
+model_config:
+  backbone: bpnet
+  task_structure: single
+  freeze:
+    - {pattern: iconv}
+    - {pattern: res_layers}
+    - {pattern: profile_conv}
 ```
 
-See `docs/models.md` for the `named_children()` of each shipped
-architecture.
+A rule such as `{pattern: iconv.weight}` freezes just one parameter.
+See [Models](models.md) for the module paths of each architecture.
 
 ### Scope: static freezing only
 
@@ -2003,20 +2144,21 @@ start from a saved run independently.
 ## The configuration
 
 The training blocks are `genome_config`, `data_config`, `sampler_config`, `model_config`
-and `train_config`. They use the [same schemas](configuration.md) as a saved
-`hparams.yaml`. The runner sets the top-level `seed` (default 42) once before the
-first fold. Each stage outside training runs its named steps in declaration order.
+and `train_config`. The [short model form](configuration.md#model-configuration) in
+`examples/configs/model.yaml` expands to the same `ModelConfig` schema used by
+`hparams.yaml` after overrides, references and any training hand-off. The runner sets
+the top-level `seed` (default 42) once before the first fold. Each stage outside training runs its named steps in declaration order.
 
-- **Merge order.** YAML files merge in command-line order, key by key. Replace a
-  model preset in the command to avoid inheriting arguments from the previous model.
+- **Merge order.** YAML files merge in command-line order, key by key. In `model.yaml`,
+  switch selectors in place. Use only one model form per experiment.
   `--set dotted.key=value` replaces the entire value, including a mapping.
 - **References.** `${dotted.key}` resolves an explicit configuration value. A reference
   on its own keeps the value's type. Write out any default a step needs to reference.
 - **Execution.** `run.dir` identifies the run. `run.multi` selects all folds.
   `run.train` supplies runtime settings such as precision and devices. It cannot
   override the training blocks, seed, run directory or folds.
-- **Validation.** Before execution, the runner checks the selected stages, references
-  and Python step arguments. `--dry-run` prints the configuration and resolved commands.
+- **Validation.** Before execution, the runner checks the selected stages, references, training
+  configuration and Python step arguments. `--dry-run` prints the configuration and resolved commands.
   Checks that depend on a stage's future output wait until that output exists.
 
 See [Usage](usage.md) for a runnable example and [single-task presets](usage.md#single-task-training).
@@ -2104,8 +2246,9 @@ interfaces (✓), limited support (◐) and planned features (○).
 
 | Interface | Status and boundary |
 |---|---|
+| [Model configuration](configuration.md#model-configuration) | ✓ All built-in predictors and both architecture variants share `model.yaml`. The runner resolves `objective: auto` and `metrics: auto` from the output, checks compatibility with the protocol, and records the selected classes. |
 | [Training](workflow_map.html#all/train) | ✓ Select a class by dotted path and arguments, e.g. `model_cls` and `model_args`. Wrappers follow the same pattern for `accessibility_cls`, `trunk_cls` and `base_loss_cls`. |
-| [Task structure](workflow_map.html#all/film) | ◐ Independent tasks train as separate runs. ○ Combining them into one multi-output model is planned. |
+| [Task structure](workflow_map.html#all/film) | ✓ Select `multitask` heads, `film` conditioning, `single` for one target or `stranded` for two BPNet strands. FiLM and external bias support BPNet, Pomeranian, their variants and Cherimoya. ◐ Independent tasks train as separate runs. ○ Combining them into one multi-output model is planned. |
 | [Readout](workflow_map.html#all/quantity) | ✓ `Quantity` selects the per-task value and branch. `ContrastBasis` combines tasks. ◐ Custom bases are built in Python and passed to steps as saved files. |
 | [Attribution](workflow_map.html#all/attr) | ◐ Estimators depend on the model and readout. Use the existing [interpretation backends](interpret.md#models-outside-pytorch) for model access. |
 
@@ -2415,18 +2558,16 @@ The training step passes batch metadata to the loss and logs the components.
 
 ## Metrics
 
+Use [`metrics: auto`](configuration.md#backbones-and-automatic-choices) in
+`model.yaml` to match the model output and objective. For example, a
+`profile_jsd` fit reports shape metrics only. Stranded BPNet scores both
+strands together because they share one total count.
+
 `cerberus.metrics.DefaultMetricCollection` reports Pearson correlation and MSE
 for profile probabilities and log counts. `ProfilePearsonCorrCoef` measures
 shape along the sequence. `LogCountsPearsonCorrCoef` compares totals across
 examples. For reconstructed counts per bin from `ProfileCountOutput`, use
 `CountProfilePearsonCorrCoef` or `CountProfileMeanSquaredError`.
-
-For raw Poisson or negative binomial counts, set
-`metrics_args.add_prediction_pseudocount: true` to add the same pseudocount to
-predictions and observations before comparing log counts. For stranded BPNet,
-set `metrics_args.flatten_channels: true` to normalize both strands together.
-For a profile-only objective, set `metrics_args.profile_only: true` to skip the
-untrained count head. All three options default to `false`.
 
 For `LogCountOutput`, `LogCountRegressionMetricCollection` pools examples and
 tasks. Set `metrics_args={"num_tasks": T}` to also average per-task correlations.
@@ -2698,8 +2839,8 @@ The `predicted_log_count` and `observed_log_count` columns are placed in the sam
 
 `get_log_count_params` reads `uses_count_pseudocount` from the loss class.
 For Dalmatian it checks the selected base loss, so switching from
-`MSEMultinomialLoss` to `PoissonMultinomialLoss` also changes the exported count scale.
-The pseudocount added to both sides for [log-count metrics](components.md#metrics)
+`mse_multinomial` to `poisson_multinomial` also changes the exported count scale.
+The pseudocount added to both sides for [log-count metrics](configuration.md#override-the-objective-or-metrics)
 with Poisson or negative binomial objectives does not change these TSV columns.
 
 The observed total is computed from raw BigWig signal (bypassing transforms) and then multiplied by `data_config.target_scale` before the log transform, matching what the loss was trained against.
@@ -3697,7 +3838,9 @@ mkdocs gh-deploy
 
 # Models
 
-Cerberus provides implementations of standard deep learning architectures for genomic sequence modeling.
+Select any built-in model through [`model.yaml`](configuration.md#model-configuration).
+The compatibility table lists its training window, output type, automatic objective
+and metrics. This page describes the implementations and their Python parameters.
 
 For CREsted-compatible scalar peak regression, see
 [DeepPBMC peak regression](deeppbmc.md).
@@ -4209,8 +4352,9 @@ The classes above are the named combinations:
 | `MultitaskBPNetSoftmaxKLLoss(classification_weight=w, temperature=T)` | `{basis: absolute, distance: kl, weight: w, temperature: T}` |
 | `MultitaskBPNetCosineLoss(cosine_weight=w)` | `{basis: absolute, space: linear, distance: cosine, weight: w, scale: absolute}` |
 
-`tests/test_composed_loss.py` holds the composed objective to each class's number. As an
-overlay on a model file (`examples/configs/objective_composed.yaml`):
+`tests/test_composed_loss.py` holds the composed objective to each class's number. In
+[`examples/configs/model.yaml`](configuration.md#model-configuration), select `objective: composed`
+and edit `loss_args.terms`. The equivalent full loss configuration is
 
 ```yaml
 model_config:
@@ -4350,27 +4494,17 @@ A large-capacity architecture combining a ConvNeXtV2 stem with a Basenji-style d
 
 ### Loss: ProfilePoissonNLLLoss
 
-ASAP outputs log-rates and is trained with Poisson NLL directly on the profile (no separate count head). The data config sets `log_transform=True` so targets are log1p-transformed before computing the loss:
+In [`model.yaml`](configuration.md#model-configuration), select `backbone: asap`
+with `objective: auto` and `metrics: auto`. The following protocol settings
+reproduce the example window. The loss and metrics convert the targets back to
+linear units before comparing them with the predicted rates.
 
-```python
-from cerberus.config import ModelConfig
-
-model_config = ModelConfig(
-    name="ConvNeXtDCNN",
-    model_cls="cerberus.models.asap.ConvNeXtDCNN",
-    loss_cls="cerberus.loss.ProfilePoissonNLLLoss",
-    loss_args={"log_input": True, "log1p_targets": True},
-    metrics_cls="cerberus.metrics.DefaultMetricCollection",
-    metrics_args={},
-    model_args={
-        "input_channels": ["A", "C", "G", "T"],
-        "output_channels": ["signal"],
-        "residual_blocks": 11,
-        "filters0": 256,
-        "filters1": 128,
-        "dropout": 0.3,
-    },
-)
+```yaml
+data_config:
+  input_len: 2048
+  output_len: 2048
+  output_bin_size: 4
+  log_transform: true
 ```
 
 ### Usage
@@ -4825,6 +4959,10 @@ out.predictions                # (B, 2) float32
 model.trunk_parameters()       # everything but the head
 ```
 
+For the experiment runner use `backbone: alphagenome` and set
+`backbone_args.alphagenome.weights` in [`model.yaml`](configuration.md#model-configuration).
+`auto` derives both the loss and the per-task metric count from the final targets.
+
 The constructor takes the shared `input_len`/`output_len`/`output_bin_size`/
 `input_channels`/`output_channels` arguments first, like the other Cerberus
 models, so `ModelConfig.model_cls="cerberus.models.AlphaGenomeFinetune"` names
@@ -4929,7 +5067,8 @@ Both sub-BPNets apply Xavier/Glorot uniform initialisation (`BPNet._tf_style_rei
 
 ### `bias_logcount_offset` calibration
 
-Use the same setting on `ChromBPNet` and `MultitaskChromBPNet`. It belongs to the
+In [`model.yaml`](configuration.md#model-configuration) use `model_config.bias_logcount_offset`.
+The full form below applies to `ChromBPNet` and `MultitaskChromBPNet`. It belongs to the
 wrapper, so changing `accessibility_cls` between BPNet, Pomeranian, CherimoyaNative
 and compatible FiLM trunks keeps the calibration rule. A standalone trunk has no
 bias contribution to calibrate.
@@ -5131,8 +5270,9 @@ channel runs once per task, and a learned task embedding scales and shifts its r
 
 ### Usage
 
-As the model, or as the accessibility branch behind the frozen Tn5 bias
-(`examples/configs/model_pomeranian_film.yaml`):
+Set `task_structure: film` in [`model.yaml`](configuration.md#model-configuration).
+To use a frozen branch, set `bias: frozen` and supply `bias_weights`.
+For Pomeranian the expanded model arguments look like this.
 
 ```yaml
 model_config:
@@ -5163,8 +5303,8 @@ gamma, beta = model.modulations()[0]   # (3, C) each, at the first site
 ```
 
 In `cerberus.components` the sites and `embedding_dim` are the task structure, and `trunk_cls`
-and `trunk_args` are the architecture. Per-task heads against FiLM changes the class that is
-built, so that comparison is labelled as a change of both.
+and `trunk_args` are the architecture. Changing only `task_structure` in the short form
+is labelled as one change. Comparing the expanded classes can also flag architecture.
 
 ## PWMBiasModel (experimental)
 
@@ -5239,24 +5379,17 @@ A baseline architecture corresponding to the "Baseline CNN" from the Gopher manu
 
 ### Loss: ProfilePoissonNLLLoss
 
-Gopher outputs log-rates and is trained with Poisson NLL directly on the profile (no separate count head). The data config should set `log_transform=True` so targets are log1p-transformed before computing the loss:
+In [`model.yaml`](configuration.md#model-configuration), select `backbone: gopher`
+with `objective: auto` and `metrics: auto`. The following protocol settings
+reproduce the example window. The loss and metrics convert the targets back to
+linear units before comparing them with the predicted rates.
 
-```python
-from cerberus.config import ModelConfig
-
-model_config = ModelConfig(
-    name="GlobalProfileCNN",
-    model_cls="cerberus.models.gopher.GlobalProfileCNN",
-    loss_cls="cerberus.loss.ProfilePoissonNLLLoss",
-    loss_args={"log_input": True, "log1p_targets": True},
-    metrics_cls="cerberus.metrics.DefaultMetricCollection",
-    metrics_args={},
-    model_args={
-        "input_channels": ["A", "C", "G", "T"],
-        "output_channels": ["signal"],
-        "bottleneck_channels": 8,
-    },
-)
+```yaml
+data_config:
+  input_len: 2048
+  output_len: 1024
+  output_bin_size: 4
+  log_transform: true
 ```
 
 ### Usage
@@ -5305,6 +5438,11 @@ sub-model directly (`"bias_model"`) or any nested path
 `cerberus.models.DeepPBMC` is a PyTorch implementation of CREsted 1.4's
 released DeepPBMC architecture. It predicts one non-negative scalar per cell
 type from a 2,114 bp one-hot sequence.
+
+Select `backbone: deeppbmc` in [`model.yaml`](configuration.md#model-configuration).
+With `objective: auto` and `metrics: auto`, the runner sets up `CosineMSELogLoss`
+and `DeepPBMCMetricCollection` with the same `loss_args.multiplier`. Keep
+`data_config.log_transform: false` for these linear targets.
 
 ## Architecture
 
@@ -5642,6 +5780,7 @@ We recommend setting `Pomeranian` (K9) as the default configuration for future e
 
 ## src/cerberus/__init__.py
 
+from ._model_selection import ModelSelection
 from .components import COMPONENTS, Component, Part
 from .config import (
     CerberusConfig,
@@ -5812,6 +5951,7 @@ __all__ = [
     "SamplerConfig",
     "TrainConfig",
     "ModelConfig",
+    "ModelSelection",
     "PretrainedConfig",
     "FreezeSpec",
     "CerberusConfig",
@@ -6370,6 +6510,597 @@ class CerberusConfig(BaseModel):
                 )
 
         return self
+
+## src/cerberus/_model_selection.py
+
+"""Expand experiment model choices into a regular ModelConfig."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from inspect import signature
+from typing import Annotated, Any, Literal
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    FiniteFloat,
+    PositiveInt,
+    model_validator,
+)
+
+from .config import DataConfig, FreezeSpec, ModelConfig, PretrainedConfig, SamplerConfig
+from .output import (
+    FactorizedProfileCountOutput,
+    LogCountOutput,
+    PeakRegressionOutput,
+    ProfileCountOutput,
+    ProfileLogRates,
+    accepted_outputs,
+    declared_output,
+)
+from .utils import import_class
+
+_Backbone = Literal[
+    "bpnet",
+    "bpnet_1024",
+    "pomeranian",
+    "pomeranian_k5",
+    "cherimoya",
+    "biasnet",
+    "dalmatian",
+    "gopher",
+    "asap",
+    "alphagenome",
+    "deeppbmc",
+]
+_BACKBONES = {
+    "bpnet": "cerberus.models.bpnet.BPNet",
+    "pomeranian": "cerberus.models.pomeranian.Pomeranian",
+    "cherimoya": "cerberus.models.cherimoya_native.CherimoyaNative",
+    "bpnet_1024": "cerberus.models.bpnet.BPNet1024",
+    "pomeranian_k5": "cerberus.models.pomeranian.PomeranianK5",
+    "biasnet": "cerberus.models.biasnet.BiasNet",
+    "dalmatian": "cerberus.models.dalmatian.Dalmatian",
+    "gopher": "cerberus.models.gopher.GlobalProfileCNN",
+    "asap": "cerberus.models.asap.ConvNeXtDCNN",
+    "alphagenome": "cerberus.models.AlphaGenomeFinetune",
+    "deeppbmc": "cerberus.models.deeppbmc.DeepPBMC",
+}
+# Only these trunks support both FiLM and an external ChromBPNet bias branch.
+_SITES = {
+    "bpnet_1024": ["iconv_dropout", "res_layers"],
+    "pomeranian_k5": ["stem.0", "stem.1", "layers"],
+    "bpnet": ["iconv_dropout", "res_layers"],
+    "pomeranian": ["stem.0", "stem.1", "layers"],
+    "cherimoya": ["igelu", "blocks"],
+}
+# Use exact output types. LogCountOutput is a PeakRegressionOutput on another scale.
+_DEFAULTS = {
+    ProfileCountOutput: ("profile_count", "bpnet"),
+    FactorizedProfileCountOutput: ("dalmatian", "pomeranian"),
+    ProfileLogRates: ("poisson", "default"),
+    PeakRegressionOutput: ("cosine_mse_log", "deeppbmc"),
+    LogCountOutput: ("log_count_softmax_kl", "log_count"),
+}
+_METRICS = {
+    "bpnet": "cerberus.models.bpnet.BPNetMetricCollection",
+    "pomeranian": "cerberus.models.pomeranian.PomeranianMetricCollection",
+    "default": "cerberus.metrics.DefaultMetricCollection",
+    "log_count": "cerberus.metrics.LogCountRegressionMetricCollection",
+    "deeppbmc": "cerberus.models.deeppbmc.DeepPBMCMetricCollection",
+}
+_PROFILE_OBJECTIVES = {
+    "profile_count": ("cerberus.models.bpnet.MultitaskBPNetLoss", set()),
+    "cosine": ("cerberus.models.bpnet.MultitaskBPNetCosineLoss", {"cosine_weight"}),
+    "one_vs_rest": (
+        "cerberus.models.bpnet.MultitaskBPNetOneVsRestLoss",
+        {"differential_weight", "huber_delta"},
+    ),
+    "softmax_kl": (
+        "cerberus.models.bpnet.MultitaskBPNetSoftmaxKLLoss",
+        {"classification_weight", "temperature"},
+    ),
+    "composed": ("cerberus.loss.ComposedLoss", {"terms"}),
+}
+
+
+_MULTINOMIAL = {
+    "mse_multinomial": "cerberus.loss.MSEMultinomialLoss",
+    "poisson_multinomial": "cerberus.loss.PoissonMultinomialLoss",
+    "negative_binomial": "cerberus.loss.NegativeBinomialMultinomialLoss",
+}
+
+
+def _check_branch_args(key: str, cls: str, args: dict[str, Any]) -> None:
+    """The data and task structure supply the window and channels of each branch."""
+    if not isinstance(args, dict):
+        raise ValueError(f"{key} must be a mapping")
+    shared = {
+        "input_len",
+        "output_len",
+        "output_bin_size",
+        "input_channels",
+        "output_channels",
+        "predict_total_count",
+    }
+    model = import_class(cls)
+    # ASAP accepts its tunable parameters through **kwargs.
+    allowed = (
+        model.DEFAULTS.keys()
+        if cls == _BACKBONES["asap"]
+        else signature(model).parameters.keys() - shared
+    )
+    if invalid := sorted(args.keys() - allowed):
+        raise ValueError(f"Unsupported {key} for {cls}: {invalid}")
+
+
+def _shrinkage(name: str, args: dict[str, Any]) -> int:
+    """Use each convolutional model's own window calculation and variant defaults."""
+    model = import_class(_BACKBONES[name])
+    keys = signature(model.compute_shrinkage).parameters
+    options = {key: args[key] for key in keys if args.get(key) is not None}
+    if name == "bpnet_1024":
+        options.setdefault("profile_kernel_size", 49)
+    if name in ("pomeranian", "pomeranian_k5"):
+        layers = args.get("n_dilated_layers", 8)
+        if name == "pomeranian_k5":
+            options.setdefault("dil_kernel_size", 5)
+            options.setdefault("profile_kernel_size", 49)
+            options.setdefault("dilations", [1, 2, 4, 8, 16, 32, 64, 128])
+        if "dilations" in args and args["dilations"] is None:
+            options["dilations"] = [2**i for i in range(1, layers + 1)]
+        if len(options.get("dilations", range(8))) != layers:
+            raise ValueError(f"{name} requires n_dilated_layers to match dilations")
+    return model.compute_shrinkage(**options)
+
+
+class _LossArgs(BaseModel):
+    model_config = ConfigDict(
+        frozen=True, extra="forbid", strict=True, allow_inf_nan=False
+    )
+
+    alpha: Annotated[float, Field(ge=0)] | Literal["adaptive"] = "adaptive"
+    beta: float = Field(default=1.0, ge=0)
+    noise_floor: dict[str, Any] | None = None
+    cosine_weight: float = Field(default=1.0, ge=0)
+    differential_weight: float = Field(default=1.0, ge=0)
+    huber_delta: float = Field(default=1.0, gt=0)
+    classification_weight: float = Field(default=10.0, ge=0)
+    temperature: float = Field(default=1.0, gt=0)
+    terms: list[dict[str, Any]] = Field(default_factory=list)
+    total_count: float = Field(default=10.0, gt=0)
+    bias_weight: float = Field(default=1.0, ge=0)
+    base_loss: Literal["mse_multinomial", "poisson_multinomial"] = "mse_multinomial"
+    max_weight: float = Field(default=100.0, gt=0)
+    multiplier: float = Field(default=1000.0, gt=0)
+
+
+class ModelSelection(BaseModel):
+    """Model choices for the experiment's single model_config block.
+
+    Pass the protocol's target mapping to ``expand`` to get a ``ModelConfig``.
+    Training, saved hyperparameters and inference use its class paths and arguments.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+
+    backbone: _Backbone
+    task_structure: Literal["single", "multitask", "film", "stranded"] = "multitask"
+    bias: Literal["none", "frozen", "trainable"] = "none"
+    objective: Literal[
+        "auto",
+        "profile_count",
+        "cosine",
+        "one_vs_rest",
+        "softmax_kl",
+        "composed",
+        "mse_multinomial",
+        "poisson_multinomial",
+        "negative_binomial",
+        "profile_jsd",
+        "poisson",
+        "dalmatian",
+        "log_count_softmax_kl",
+        "cosine_mse_log",
+    ] = "auto"
+    metrics: Literal[
+        "auto", "bpnet", "pomeranian", "default", "log_count", "deeppbmc"
+    ] = "auto"
+    pretrained: list[PretrainedConfig] = Field(default_factory=list)
+    freeze: list[FreezeSpec] = Field(default_factory=list)
+    backbone_args: dict[_Backbone, dict[str, Any]] = Field(default_factory=dict)
+    film_sites: dict[_Backbone, list[str]] = Field(default_factory=dict)
+    film_embedding_dim: PositiveInt = 16
+    bias_args: dict[str, Any] = Field(default_factory=dict)
+    bias_weights: str | None = Field(default=None, min_length=1)
+    bias_count_mode: Literal["profile_and_counts", "profile_only"] = (
+        "profile_and_counts"
+    )
+    bias_logcount_offset: FiniteFloat | Literal["none", "adaptive"] | None = None
+    bias_calibration_max_batches: PositiveInt | None = None
+    loss_args: _LossArgs = Field(default_factory=_LossArgs)
+    count_pseudocount: FiniteFloat = Field(default=1.0, ge=0)
+
+    def _choices(self) -> tuple[type, str, str]:
+        output = declared_output(import_class(_BACKBONES[self.backbone]))
+        assert output is not None
+        objective, metrics = _DEFAULTS[output]
+        if self.backbone == "biasnet":
+            objective, metrics = "mse_multinomial", "pomeranian"
+        if self.task_structure == "stranded":
+            objective = "mse_multinomial"
+        if self.objective == "profile_jsd":
+            metrics = "default"
+        return (
+            output,
+            objective if self.objective == "auto" else self.objective,
+            metrics if self.metrics == "auto" else self.metrics,
+        )
+
+    @model_validator(mode="after")
+    def _check_choices(self) -> ModelSelection:
+        if self.backbone not in _SITES:
+            if self.task_structure == "film":
+                raise ValueError(
+                    f"backbone={self.backbone} does not support task_structure=film"
+                )
+            if self.bias != "none":
+                raise ValueError(
+                    f"backbone={self.backbone} requires bias=none (no external bias branch)"
+                )
+        output, objective, metrics = self._choices()
+        if self.task_structure == "stranded":
+            if self.backbone not in ("bpnet", "bpnet_1024") or self.bias != "none":
+                raise ValueError("task_structure=stranded requires standalone BPNet")
+            compatible = objective in _MULTINOMIAL
+        elif output is ProfileCountOutput:
+            compatible = objective in _PROFILE_OBJECTIVES or objective in _MULTINOMIAL
+            if objective == "profile_jsd":
+                compatible = (
+                    self.backbone in ("bpnet", "bpnet_1024")
+                    and self.task_structure == "single"
+                    and self.bias == "none"
+                )
+            if (
+                self.task_structure == "single"
+                and objective in _PROFILE_OBJECTIVES
+                and objective != "profile_count"
+            ):
+                raise ValueError(f"objective={objective} requires multiple targets")
+        else:
+            compatible = objective == _DEFAULTS[output][0]
+        if not compatible:
+            raise ValueError(
+                f"objective={objective} is incompatible with backbone={self.backbone}, task_structure={self.task_structure} ({output.__name__})"
+            )
+        if objective == "profile_jsd" and metrics != "default":
+            raise ValueError(
+                "objective=profile_jsd needs metrics=auto or default to score only profile shape"
+            )
+        if output not in (accepted_outputs(import_class(_METRICS[metrics])) or ()):
+            raise ValueError(
+                f"metrics={metrics} is incompatible with backbone={self.backbone} ({output.__name__})"
+            )
+        if self.bias == "frozen" and self.bias_weights is None:
+            raise ValueError("bias=frozen requires model_config.bias_weights")
+        if self.objective == "composed" and not self.loss_args.terms:
+            raise ValueError(
+                "objective=composed requires non-empty model_config.loss_args.terms"
+            )
+
+        _check_branch_args(
+            f"backbone_args.{self.backbone}",
+            _BACKBONES[self.backbone],
+            self.backbone_args.get(self.backbone, {}),
+        )
+        if self.backbone == "dalmatian":
+            args = self.backbone_args.get("dalmatian", {})
+            for key, branch in (
+                ("bias_args", "biasnet"),
+                ("signal_args", "pomeranian"),
+            ):
+                if key in args:
+                    _check_branch_args(
+                        f"backbone_args.dalmatian.{key}", _BACKBONES[branch], args[key]
+                    )
+        if self.bias != "none":
+            _check_branch_args("bias_args", _BACKBONES["bpnet"], self.bias_args)
+        return self
+
+    def _conditioning_sites(self, args: dict[str, Any]) -> list[str]:
+        if self.backbone in self.film_sites:
+            return self.film_sites[self.backbone]
+        kernels = args.get("conv_kernel_size")
+        if self.backbone not in ("pomeranian", "pomeranian_k5") or kernels is None:
+            return _SITES[self.backbone]
+        # Pomeranian builds a single module for an integer, a Sequential for a list.
+        if isinstance(kernels, int):
+            return ["stem", "layers"]
+        return [*(f"stem.{i}" for i in range(len(kernels))), "layers"]
+
+    def _accessibility(self) -> tuple[str, dict[str, Any]]:
+        cls = _BACKBONES[self.backbone]
+        args = dict(self.backbone_args.get(self.backbone, {}))
+        if self.backbone == "bpnet":
+            # ChromBPNet and standalone BPNet have different constructor defaults.
+            # Keep the backbone fixed when adding a wrapper or switching to FiLM.
+            args.setdefault("filters", 512)
+            args.setdefault("residual_architecture", "residual_post-activation_conv")
+        elif self.backbone == "bpnet_1024":
+            # ChromBPNet applies its BPNet defaults to subclasses too.
+            args.setdefault("filters", 77)
+            args.setdefault("profile_kernel_size", 49)
+            args.setdefault("residual_architecture", "residual_pre-activation_conv")
+        if self.task_structure == "film":
+            return "cerberus.models.film.MultitaskFiLM", {
+                "trunk_cls": cls,
+                "trunk_args": args,
+                "sites": self._conditioning_sites(args),
+                "embedding_dim": self.film_embedding_dim,
+            }
+        # Wrappers set the head themselves. Bare BPNet and Pomeranian otherwise
+        # default to predicting one count summed over every task.
+        if (
+            self.task_structure == "multitask"
+            and self.bias == "none"
+            and self.backbone
+            in ("bpnet", "bpnet_1024", "pomeranian", "pomeranian_k5", "biasnet")
+        ):
+            args["predict_total_count"] = False
+        return cls, args
+
+    def _loss(
+        self, objective: str, num_tasks: int, log_transform: bool
+    ) -> tuple[str, dict[str, Any]]:
+        options = self.loss_args
+        if objective in _PROFILE_OBJECTIVES:
+            cls, fields = _PROFILE_OBJECTIVES[objective]
+            args = options.model_dump(
+                include={"alpha", "beta", "noise_floor"} | fields, exclude_none=True
+            )
+            if self.task_structure == "single":
+                cls = "cerberus.models.bpnet.BPNetLoss"
+            elif objective == "one_vs_rest":
+                args["num_tasks"] = num_tasks
+            return cls, args
+        if objective in _MULTINOMIAL:
+            stranded = self.task_structure == "stranded"
+            args = {
+                "count_weight": options.alpha,
+                "profile_weight": options.beta,
+                "count_per_channel": not stranded,
+                "flatten_channels": stranded,
+            }
+            if objective == "negative_binomial":
+                args["total_count"] = options.total_count
+            return _MULTINOMIAL[objective], args
+        if objective == "profile_jsd":
+            return "cerberus.loss.ProfileJSDLoss", {
+                "flatten_channels": False,
+                "average_channels": True,
+            }
+        if objective == "poisson":
+            return "cerberus.loss.ProfilePoissonNLLLoss", {
+                "log_input": True,
+                "log1p_targets": log_transform,
+            }
+        if objective == "dalmatian":
+            return "cerberus.loss.DalmatianLoss", {
+                "base_loss_cls": _MULTINOMIAL[options.base_loss],
+                "base_loss_args": {"count_per_channel": True},
+                "bias_weight": options.bias_weight,
+            }
+        if objective == "log_count_softmax_kl":
+            return "cerberus.loss.LogCountSoftmaxKLLoss", {
+                "classification_weight": options.classification_weight,
+                "temperature": options.temperature,
+            }
+        assert objective == "cosine_mse_log"
+        return "cerberus.loss.CosineMSELogLoss", {
+            "multiplier": options.multiplier,
+            "max_weight": options.max_weight,
+        }
+
+    def for_data(
+        self, data: DataConfig, sampler: SamplerConfig | None = None
+    ) -> ModelConfig:
+        """Resolve selectors and check the protocol without creating models or loading weights."""
+        if data.inputs or not data.use_sequence:
+            raise ValueError(
+                "model_config.backbone requires DNA sequence input only (use_sequence: true, inputs: {})"
+            )
+        config = self.expand(data.targets, log_transform=data.log_transform)
+        if self.task_structure == "stranded" and data.reverse_complement:
+            pairs = data.reverse_complement_target_channel_pairs
+            if len(pairs) != 1 or set(pairs[0]) != set(data.targets):
+                raise ValueError(
+                    "task_structure=stranded requires reverse_complement_target_channel_pairs matching both targets when reverse_complement=true"
+                )
+        if (
+            sampler is not None
+            and self.bias != "none"
+            and self.bias_count_mode != "profile_only"
+            and self.bias_logcount_offset == "adaptive"
+            and sampler.sampler_type
+            not in ("peak", "peak_fixed_background", "negative_peak")
+        ):
+            raise ValueError(
+                "adaptive bias calibration requires peak, peak_fixed_background or negative_peak sampling"
+            )
+        name = self.backbone
+        args = self.backbone_args.get(name, {})
+        length, output, bin_size = data.input_len, data.output_len, data.output_bin_size
+        if output > length or output % bin_size:
+            raise ValueError(
+                "output_len must be <= input_len and divisible by output_bin_size"
+            )
+        if name == "asap":
+            if length != output or bin_size % 2:
+                raise ValueError(
+                    "asap requires output_len=input_len and even output_bin_size >= 2"
+                )
+        elif name == "gopher":
+            if length < 128:
+                raise ValueError(
+                    "gopher requires input_len >= 128 for its pooling layers"
+                )
+        elif name == "alphagenome":
+            from .models.alphagenome import INPUT_MULTIPLE, PRECISIONS
+
+            if length % INPUT_MULTIPLE or data.encoding.upper() != "ACGT":
+                raise ValueError(
+                    f"alphagenome requires input_len a multiple of {INPUT_MULTIPLE} and encoding=ACGT"
+                )
+            if args.get("precision", "bf16") not in PRECISIONS or args.get(
+                "organism_index", 0
+            ) not in (0, 1):
+                raise ValueError(
+                    "alphagenome requires precision=bf16 or fp32 and organism_index=0 or 1"
+                )
+        elif name == "deeppbmc":
+            shrinkage = (2 ** (args.get("n_dilated_layers", 8) + 1) - 2) * (
+                args.get("dilated_filter_size", 3) - 1
+            )
+            if length <= shrinkage or args.get("first_conv_filters", 512) != args.get(
+                "filters", 512
+            ):
+                raise ValueError(
+                    f"deeppbmc requires input_len > {shrinkage} and first_conv_filters=filters"
+                )
+        elif name == "cherimoya":
+            if (
+                bin_size != 1
+                or (length - output) % 2
+                or data.encoding.upper() != "ACGT"
+            ):
+                raise ValueError(
+                    "cherimoya requires output_bin_size=1, symmetric trimming and encoding=ACGT"
+                )
+        elif name == "dalmatian":
+            # Dalmatian detaches its bias prediction from the combined loss.
+            # Only background examples train its BiasNet.
+            if sampler is not None and not any(
+                rule.pattern == "bias_model" for rule in self.freeze
+            ):
+                if (
+                    sampler.sampler_type in ("interval", "sliding_window")
+                    or (
+                        sampler.sampler_type == "peak"
+                        and sampler.sampler_args.get("background_ratio", 0) <= 0
+                    )
+                    or self.loss_args.bias_weight == 0
+                ):
+                    raise ValueError(
+                        "dalmatian needs background examples and positive bias_weight to train its bias_model (use peak with background_ratio > 0 or freeze the pretrained branch)"
+                    )
+            signal = _shrinkage("pomeranian", args.get("signal_args", {}))
+            bias = _shrinkage("biasnet", args.get("bias_args", {}))
+            if bin_size != 1 or length - output != signal or length - output < bias:
+                raise ValueError(
+                    f"dalmatian requires output_bin_size=1, input_len=output_len+{signal} and room for its bias branch ({bias} bp)"
+                )
+        else:
+            shrinkage = _shrinkage(name, args)
+            if name == "biasnet":
+                if bin_size != 1 or length - output != shrinkage:
+                    raise ValueError(
+                        f"biasnet requires output_bin_size=1 and input_len=output_len+{shrinkage}"
+                    )
+            elif length - output < shrinkage:
+                raise ValueError(
+                    f"{name} requires input_len >= output_len + {shrinkage}"
+                )
+        if self.bias != "none":
+            bias = _shrinkage("bpnet", {"n_dilated_layers": 4, **self.bias_args})
+            if length - output < bias:
+                raise ValueError(
+                    f"bias branch requires input_len >= output_len + {bias}"
+                )
+        return config
+
+    def expand(
+        self, targets: Mapping[str, Any], *, log_transform: bool = False
+    ) -> ModelConfig:
+        """Resolve the selected components for sorted targets and their training scale."""
+        tasks = sorted(targets)
+        single = self.task_structure == "single"
+        if single and len(tasks) != 1:
+            raise ValueError("task_structure=single requires exactly one target")
+        if self.task_structure == "stranded" and len(tasks) != 2:
+            raise ValueError("task_structure=stranded requires exactly two targets")
+        if not single and len(tasks) < 2:
+            raise ValueError(
+                f"task_structure={self.task_structure} requires at least two targets"
+            )
+        _, objective, metrics = self._choices()
+        if log_transform and objective != "poisson":
+            raise ValueError(
+                f"objective={objective} requires data_config.log_transform=false"
+            )
+        cls, args = self._accessibility()
+        pretrained = list(self.pretrained)
+        freeze = list(self.freeze)
+        if self.bias != "none":
+            args = {
+                "accessibility_cls": cls,
+                "accessibility_args": args,
+                "bias_args": self.bias_args,
+                "bias_count_mode": self.bias_count_mode,
+            }
+            cls = (
+                "cerberus.models.chrombpnet.ChromBPNet"
+                if single
+                else "cerberus.models.chrombpnet.MultitaskChromBPNet"
+            )
+            if self.bias_logcount_offset is not None:
+                args["bias_logcount_offset"] = self.bias_logcount_offset
+            if self.bias_calibration_max_batches is not None:
+                args["bias_calibration_max_batches"] = self.bias_calibration_max_batches
+            if self.bias_weights is not None:
+                pretrained.append(
+                    PretrainedConfig(
+                        weights_path=self.bias_weights, source=None, target="bias_model"
+                    )
+                )
+            if self.bias == "frozen":
+                freeze.append(FreezeSpec(pattern="bias_model"))
+            elif self.bias_count_mode == "profile_only":
+                # This head has no path to the loss. DDP expects a gradient for
+                # every trainable parameter, including those in a bias branch.
+                freeze.append(FreezeSpec(pattern="bias_model.count_dense"))
+
+        loss_cls, loss_args = self._loss(objective, len(tasks), log_transform)
+        metrics_args: dict[str, Any] = {}
+        if metrics == "log_count" and not single:
+            metrics_args["num_tasks"] = len(tasks)
+        elif metrics == "deeppbmc":
+            metrics_args["multiplier"] = self.loss_args.multiplier
+        elif log_transform:
+            metrics_args["log1p_targets"] = True
+        if objective in ("poisson", "poisson_multinomial", "negative_binomial") or (
+            objective == "dalmatian"
+            and self.loss_args.base_loss == "poisson_multinomial"
+        ):
+            metrics_args["add_prediction_pseudocount"] = True
+        if self.task_structure == "stranded":
+            metrics_args["flatten_channels"] = True
+        if objective == "profile_jsd":
+            metrics_args["profile_only"] = True
+            freeze.append(FreezeSpec(pattern="count_dense"))
+        return ModelConfig(
+            name=f"{self.backbone}-{self.task_structure}-{self.bias}-{objective}",
+            model_cls=cls,
+            model_args={**args, "output_channels": tasks},
+            pretrained=pretrained,
+            freeze=freeze,
+            loss_cls=loss_cls,
+            loss_args=loss_args,
+            metrics_cls=_METRICS[metrics],
+            metrics_args=metrics_args,
+            count_pseudocount=self.count_pseudocount,
+        )
 
 ## src/cerberus/interval.py
 
@@ -16562,7 +17293,7 @@ class OneVsRestLogCountsMetrics(WrapperMetric):
 class DefaultMetricCollection(MetricCollection):
     """Profile probabilities and log counts, or just shape for a profile-only fit.
 
-    Set ``add_prediction_pseudocount`` for raw Poisson/NB outputs.
+    The selector sets ``add_prediction_pseudocount`` for raw Poisson/NB outputs.
     Legacy configurations keep their original metric inputs. Stranded heads
     normalize one distribution over both strands, just like the joint loss.
     """
@@ -23701,6 +24432,19 @@ class _BasenjiCoreBlock(nn.Module):
 
 
 class ConvNeXtDCNN(nn.Module):
+    DEFAULTS = {
+        "residual_blocks": 11,
+        "dilation_mult": 1.5,
+        "filters0": 256,
+        "filters1": 128,
+        "filters3": 2048,
+        "kernel0": 15,
+        "kernel1": 3,
+        "kernel2": 1,
+        "dropout": 0.3,
+        "final_dropout": 0.05,
+    }
+
     def __init__(
         self,
         input_len: int,
@@ -23719,20 +24463,7 @@ class ConvNeXtDCNN(nn.Module):
         # Default config from original model
         self.input_len = input_len
 
-        config = {
-            "window_size": input_len,
-            "bin_size": output_bin_size,
-            "residual_blocks": 11,
-            "dilation_mult": 1.5,
-            "filters0": 256,
-            "filters1": 128,
-            "filters3": 2048,
-            "kernel0": 15,
-            "kernel1": 3,
-            "kernel2": 1,
-            "dropout": 0.3,
-            "final_dropout": 0.05,
-        }
+        config = {"window_size": input_len, "bin_size": output_bin_size, **self.DEFAULTS}
         unknown = set(kwargs) - set(config)
         if unknown:
             raise ValueError(

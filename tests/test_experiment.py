@@ -32,7 +32,7 @@ import pytest
 import torch
 import yaml
 
-from cerberus import components
+from cerberus import ModelSelection, apply_freeze, components
 from cerberus.config import DataConfig, GenomeConfig, ModelConfig
 from cerberus.contrast import ContrastBasis
 from cerberus.experiment import (
@@ -219,6 +219,243 @@ def _one_step(model_block_: dict[str, Any], data_config: DataConfig) -> torch.Te
     return loss
 
 
+# ---------------------------------------------------------------- swap matrix
+
+
+def _selection(trunk: str, bias: str, objective: str, structure: str) -> dict[str, Any]:
+    """Select a small model from the same file as a real experiment."""
+    backbone = trunk.split("_")[0]
+    model = load_experiment([EXAMPLES / "model.yaml"])["model_config"]
+    model.update(
+        backbone=backbone,
+        task_structure=structure,
+        bias="none" if bias == "none" else "trainable",
+        bias_count_mode="profile_only"
+        if bias == "profile_only"
+        else "profile_and_counts",
+        bias_args=_SMALL_BPNET,
+        objective=objective,
+    )
+    model["backbone_args"][backbone] = TRUNKS[trunk][1]
+    model["loss_args"]["alpha"] = 1.0
+    return model
+
+
+# Every built-in predictor is selected from the same file. AlphaGenome's
+# head is exercised even on machines without its optional pretrained port.
+_AUTO = {
+    "bpnet": ("BPNet", "MultitaskBPNetLoss", "BPNetMetricCollection"),
+    "bpnet_1024": ("BPNet1024", "MultitaskBPNetLoss", "BPNetMetricCollection"),
+    "pomeranian": ("Pomeranian", "MultitaskBPNetLoss", "BPNetMetricCollection"),
+    "pomeranian_k5": ("PomeranianK5", "MultitaskBPNetLoss", "BPNetMetricCollection"),
+    "cherimoya": ("CherimoyaNative", "MultitaskBPNetLoss", "BPNetMetricCollection"),
+    "biasnet": ("BiasNet", "MSEMultinomialLoss", "PomeranianMetricCollection"),
+    "dalmatian": ("Dalmatian", "DalmatianLoss", "PomeranianMetricCollection"),
+    "asap": ("ConvNeXtDCNN", "ProfilePoissonNLLLoss", "DefaultMetricCollection"),
+    "gopher": ("GlobalProfileCNN", "ProfilePoissonNLLLoss", "DefaultMetricCollection"),
+    "alphagenome": (
+        "AlphaGenomeFinetune",
+        "LogCountSoftmaxKLLoss",
+        "LogCountRegressionMetricCollection",
+    ),
+    "deeppbmc": ("DeepPBMC", "CosineMSELogLoss", "DeepPBMCMetricCollection"),
+}
+
+
+@pytest.mark.parametrize("backbone", sorted(_AUTO))
+@pytest.mark.parametrize("single", [True, False])
+def test_auto_model_matrix(tiny: dict[str, Any], backbone: str, single: bool):
+    from cerberus.output import LogCountOutput, check_output_contract
+    from cerberus.utils import import_class
+
+    raw = load_experiment([tiny["config"]])
+    raw["model_config"] = model = load_experiment([EXAMPLES / "model.yaml"])[
+        "model_config"
+    ]
+    assert set(model["backbone_args"]) == set(_AUTO)
+    assert model["objective"] == model["metrics"] == "auto"
+    model.update(backbone=backbone, task_structure="single" if single else "multitask")
+    model["loss_args"]["alpha"] = 1.0
+    data = raw["data_config"]
+    if single:
+        data["targets"] = {"a": "a.bw"}
+    args = model["backbone_args"][backbone]
+    if backbone in ("bpnet", "bpnet_1024"):
+        args.update(_SMALL_BPNET)
+    elif backbone in ("pomeranian", "pomeranian_k5"):
+        args.update(filters=8, n_dilated_layers=2, dilations=[1, 2])
+    elif backbone == "cherimoya":
+        args.update(n_filters=8, n_layers=2)
+    elif backbone == "biasnet":
+        data["input_len"] = OUTPUT_LEN + 104
+    elif backbone == "dalmatian":
+        raw["sampler_config"]["sampler_args"]["background_ratio"] = 1.0
+        args["signal_args"].update(filters=8, n_dilated_layers=2, dilations=[1, 7])
+        args["shared_bias"] = not single
+    elif backbone == "asap":
+        data.update(output_len=INPUT_LEN, output_bin_size=4, log_transform=True)
+        args.update(residual_blocks=2, filters0=8, filters1=8, filters3=16)
+    elif backbone == "gopher":
+        data.update(output_bin_size=4, log_transform=True)
+    elif backbone == "alphagenome":
+        data["input_len"] = raw["sampler_config"]["padded_size"] = 2048
+        args["weights"] = "local.safetensors"
+    elif backbone == "deeppbmc":
+        args.update(first_conv_filters=8, filters=8, n_dilated_layers=2)
+        model["loss_args"]["multiplier"] = 12.0
+    assert components.unmapped(raw) == []
+    config = experiment_config(raw)
+    block = config.model_config_
+    expected_model, expected_loss, expected_metrics = _AUTO[backbone]
+    if single and expected_loss == "MultitaskBPNetLoss":
+        expected_loss = "BPNetLoss"
+    assert block.model_cls.endswith("." + expected_model)
+    assert block.loss_cls.endswith("." + expected_loss)
+    assert block.metrics_cls.endswith("." + expected_metrics)
+    assert block.model_args["output_channels"] == sorted(data["targets"])
+    assert experiment_config(config.model_dump(mode="json", by_alias=True)) == config
+    assert config.data_config.model_dump(mode="json", include=set(data)) == data
+    assert config.sampler_config.model_dump(mode="json") == raw["sampler_config"]
+    metrics, criterion = instantiate_metrics_and_loss(block)
+    check_output_contract(import_class(block.model_cls), criterion, metrics)
+    n = len(data["targets"])
+    if backbone == "alphagenome":
+        assert block.model_args["weights"] == "local.safetensors"
+        assert block.metrics_args == ({} if single else {"num_tasks": n})
+        outputs = LogCountOutput(predictions=torch.randn(4, n, requires_grad=True))
+    else:
+        net = instantiate_model(block, config.data_config)
+        outputs = net(torch.randn(4, 4, data["input_len"]))
+    if backbone == "deeppbmc":
+        assert block.metrics_args == {"multiplier": 12.0}
+    targets = torch.rand(4, n, data["output_len"] // data["output_bin_size"]) * 4
+    context = {"interval_source": ["ListSampler", "RandomSampler"] * 2}
+    loss = criterion(outputs, targets, **context)
+    assert torch.isfinite(loss)
+    loss.backward()
+    metrics.update(outputs.detach(), targets)
+    assert metrics.compute()
+    if data["log_transform"]:
+        # The very same linear data should produce the same loss and metrics
+        # regardless of the protocol's log1p transform.
+        data["log_transform"] = False
+        linear_metrics, linear_loss = instantiate_metrics_and_loss(
+            experiment_config(raw).model_config_
+        )
+        linear_metrics.update(outputs.detach(), targets.expm1())
+        torch.testing.assert_close(
+            linear_metrics.compute(), metrics.compute(), equal_nan=True
+        )
+        torch.testing.assert_close(linear_loss(outputs, targets.expm1()), loss)
+
+
+@pytest.mark.parametrize("backbone", ["bpnet_1024", "pomeranian_k5"])
+@pytest.mark.parametrize("structure", ["multitask", "film"])
+def test_variants_keep_their_heads_under_wrappers(backbone: str, structure: str):
+    raw = load_experiment([EXAMPLES / "model.yaml"])["model_config"]
+    raw.update(
+        backbone=backbone,
+        task_structure=structure,
+        bias="trainable",
+        metrics="pomeranian",
+    )
+    raw["loss_args"]["alpha"] = 1.0
+    raw["backbone_args"][backbone]["filters"] = 8
+    block = ModelSelection.model_validate(raw).expand(dict.fromkeys(TASKS))
+    assert block.metrics_cls.endswith(".PomeranianMetricCollection")
+    assert torch.isfinite(
+        _one_step(block.model_dump(mode="json"), _data_config(2112, 1024))
+    )
+
+
+@pytest.mark.parametrize(
+    "backbone, setting, message",
+    [
+        ("gopher", "objective=profile_count", "objective=profile_count"),
+        ("asap", "metrics=bpnet", "metrics=bpnet"),
+        ("deeppbmc", "metrics=log_count", "metrics=log_count"),
+        ("alphagenome", "objective=cosine_mse_log", "objective=cosine_mse_log"),
+        ("alphagenome", "metrics=deeppbmc", "metrics=deeppbmc"),
+        ("alphagenome", "objective=softmax_kl", "objective=softmax_kl"),
+        ("dalmatian", "bias=trainable", "bias=none"),
+        ("biasnet", "task_structure=film", "task_structure=film"),
+        ("pomeranian", "objective=dalmatian", "objective=dalmatian"),
+        ("bpnet", "metrics=unknown", "metrics"),
+        ("asap", "backbone_args.asap.bin_size=4", "bin_size"),
+        (
+            "dalmatian",
+            "backbone_args.dalmatian.signal_args.output_channels=[]",
+            "output_channels",
+        ),
+        ("gopher", "backbone_args.gopher.filters=1", "filters"),
+        ("bpnet", "task_structure=stranded", "exactly two"),
+    ],
+)
+def test_model_component_mismatches(backbone: str, setting: str, message: str):
+    raw = load_experiment(
+        [EXAMPLES / "model.yaml"],
+        [f"model_config.backbone={backbone}", f"model_config.{setting}"],
+    )
+    with pytest.raises(ValueError, match=message):
+        ModelSelection.model_validate(raw["model_config"]).expand(dict.fromkeys(TASKS))
+
+
+@pytest.mark.parametrize(
+    "backbone, changes, message",
+    [
+        ("alphagenome", {}, "2048"),
+        ("gopher", {"output_bin_size": 3}, "divisible"),
+        ("asap", {"output_bin_size": 4}, "output_len=input_len"),
+        ("asap", {"output_len": INPUT_LEN}, "even output_bin_size"),
+        ("deeppbmc", {}, "input_len"),
+        ("deeppbmc", {"log_transform": True}, "log_transform=false"),
+        ("cherimoya", {"output_bin_size": 2}, "output_bin_size=1"),
+        ("biasnet", {}, "output_len"),
+        ("bpnet", {}, "input_len"),
+        ("dalmatian", {}, "background_ratio"),
+    ],
+)
+def test_dry_run_validates_selected_protocol(
+    tiny: dict[str, Any],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    backbone: str,
+    changes: dict[str, Any],
+    message: str,
+):
+    raw = load_experiment([tiny["config"]])
+    raw["data_config"].update(changes)
+    raw["model_config"] = {"backbone": backbone}
+    with pytest.raises(SystemExit):
+        tool.main(
+            [
+                str(_write(tmp_path / "invalid.yaml", raw)),
+                "--dry-run",
+                "--set",
+                f"run.dir={tmp_path}/check",
+            ]
+        )
+    assert message in capsys.readouterr().err
+
+
+def test_dry_run_shows_auto_choices_and_replays(
+    tiny: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    raw = load_experiment([tiny["config"]])
+    raw["model_config"] = {"backbone": "gopher", "metrics": "auto", "objective": "auto"}
+    tool.main(
+        [
+            str(_write(tmp_path / "example.yaml", raw)),
+            "--dry-run",
+            "--set",
+            f"run.dir={tmp_path}/check",
+        ]
+    )
+    printed = capsys.readouterr().out
+    assert "ProfilePoissonNLLLoss" in printed and "DefaultMetricCollection" in printed
+    assert yaml.safe_load(printed)["model_config"] == raw["model_config"]
+
+
 @pytest.mark.parametrize(
     "backbone, structure, objective",
     [
@@ -234,9 +471,6 @@ def _one_step(model_block_: dict[str, Any], data_config: DataConfig) -> torch.Te
 def test_metrics_score_exact_counts_on_the_training_scale(
     backbone: str, structure: str, objective: str
 ):
-    from cerberus.metrics import DefaultMetricCollection
-    from cerberus.models.bpnet import BPNetMetricCollection
-    from cerberus.models.pomeranian import PomeranianMetricCollection
     from cerberus.output import (
         FactorizedProfileCountOutput,
         ProfileCountOutput,
@@ -244,31 +478,26 @@ def test_metrics_score_exact_counts_on_the_training_scale(
         get_log_count_params,
     )
 
+    selection = ModelSelection.model_validate(
+        {
+            "backbone": backbone,
+            "task_structure": structure,
+            "objective": objective,
+            "count_pseudocount": 3.0,
+            "loss_args": {"alpha": 1.0, "base_loss": "poisson_multinomial"},
+        }
+    )
     targets = torch.tensor([[[1.0, 2.0], [3.0, 4.0]], [[2.0, 4.0], [6.0, 8.0]]])
     if structure == "single":
         targets = targets[:, :1]
     rates = backbone in ("gopher", "asap")
-    if backbone == "dalmatian":
-        block = ModelConfig.model_construct(
-            loss_cls="cerberus.loss.DalmatianLoss",
-            loss_args={"base_loss_cls": "cerberus.loss.PoissonMultinomialLoss"},
-            count_pseudocount=3.0,
-        )
-        assert get_log_count_params(block) == (False, 0.0)
-    if rates:
-        collection = DefaultMetricCollection
-    elif backbone == "bpnet":
-        collection = BPNetMetricCollection
-    else:
-        collection = PomeranianMetricCollection
-    includes_offset = not rates and objective == "auto"
-    scores = collection(
-        log1p_targets=rates,
-        count_pseudocount=3.0,
-        log_counts_include_pseudocount=includes_offset,
-        add_prediction_pseudocount=not includes_offset,
-        flatten_channels=structure == "stranded",
+    block = selection.expand(
+        {"a": None} if structure == "single" else {"a": None, "b": None},
+        log_transform=rates,
     )
+    if backbone == "dalmatian":
+        assert get_log_count_params(block) == (False, 0.0)
+    scores, _ = instantiate_metrics_and_loss(block)
     if rates:
         outputs = ProfileLogRates(log_rates=targets.log())
         targets = targets.log1p()
@@ -299,10 +528,11 @@ def test_metrics_score_exact_counts_on_the_training_scale(
 
 
 def test_profile_only_fit_never_scores_the_untrained_count_head():
-    from cerberus.metrics import DefaultMetricCollection
     from cerberus.output import ProfileCountOutput
 
-    scores = DefaultMetricCollection(profile_only=True)
+    options = dict(backbone="bpnet", task_structure="single", objective="profile_jsd")
+    block = ModelSelection.model_validate(options).expand({"signal": None})
+    scores, _ = instantiate_metrics_and_loss(block)
     target = torch.tensor([[[1.0, 2.0]], [[3.0, 4.0]]])
     preds = ProfileCountOutput(
         logits=target.log(), log_counts=torch.full((2, 1), float("nan"))
@@ -311,24 +541,255 @@ def test_profile_only_fit_never_scores_the_untrained_count_head():
     values = scores.compute()
     assert set(values) == {"mse_profile", "pearson"}
     assert values["mse_profile"].item() == pytest.approx(0.0, abs=1e-10)
+    with pytest.raises(ValueError, match="profile_jsd"):
+        ModelSelection.model_validate({**options, "metrics": "bpnet"})
 
 
-# ---------------------------------------------------------------- swap matrix
+def test_model_data_and_sampler_dependencies(tiny: dict[str, Any]):
+    raw = load_experiment([tiny["config"]])
+    raw["model_config"] = {"backbone": "dalmatian"}
+    raw["sampler_config"]["sampler_type"] = "sliding_window"
+    with pytest.raises(ValueError, match="background"):
+        experiment_config(raw)
+    raw["model_config"] = {
+        "backbone": "cherimoya",
+        "bias": "trainable",
+        "bias_logcount_offset": "adaptive",
+        "bias_args": _SMALL_BPNET,
+    }
+    raw["sampler_config"]["sampler_type"] = "interval"
+    with pytest.raises(ValueError, match="adaptive bias calibration"):
+        experiment_config(raw)
+    raw["model_config"]["bias_count_mode"] = "profile_only"
+    experiment_config(raw)  # No count calibration with profile-only bias.
+    with pytest.raises(ValueError, match="ACGT"):
+        experiment_config(load_experiment(raw, ["data_config.encoding=AGCT"]))
+    raw["model_config"] = {
+        "backbone": "bpnet",
+        "task_structure": "stranded",
+        "backbone_args": {"bpnet": _SMALL_BPNET},
+    }
+    raw["data_config"]["targets"] = {"plus": "p.bw", "minus": "m.bw"}
+    for pairs in ([], [["a", "b"]]):
+        raw["data_config"]["reverse_complement_target_channel_pairs"] = pairs
+        with pytest.raises(ValueError, match="reverse_complement_target_channel_pairs"):
+            experiment_config(raw)
+    raw["data_config"]["reverse_complement_target_channel_pairs"] = [["minus", "plus"]]
+    experiment_config(raw)
 
 
-@pytest.mark.parametrize("objective", sorted(OBJECTIVES))
+@pytest.mark.parametrize("objective", [*sorted(OBJECTIVES), "composed"])
 @pytest.mark.parametrize("bias", BIAS_MODES)
 @pytest.mark.parametrize("task_structure", TASK_STRUCTURES)
 @pytest.mark.parametrize("trunk", sorted(TRUNKS))
 def test_swap_matrix_builds_and_steps(
-    trunk: str, task_structure: str, bias: str, objective: str
+    tiny: dict[str, Any], trunk: str, task_structure: str, bias: str, objective: str
 ):
-    """trunk x task structure x Tn5 bias x objective: each cell is a configuration, not a
-    script."""
-    block = model_block(trunk, bias, objective, task_structure)
+    """Every combination comes from one YAML and runs a forward and backward pass."""
+    raw = load_experiment([tiny["config"]])
+    raw["model_config"] = _selection(
+        trunk, bias, objective, "multitask" if task_structure == "heads" else "film"
+    )
+    assert components.unmapped(raw) == []
+    config = experiment_config(raw)
+    block = config.model_config_.model_dump(mode="json")
     assert components.unmapped({"model_config": block}) == []
-    loss = _one_step(block, _data_config())
-    assert torch.isfinite(loss)
+    assert block["model_args"]["output_channels"] == TASKS
+    if objective == "composed":
+        assert block["loss_cls"] == "cerberus.loss.ComposedLoss"
+        assert len(block["loss_args"]["terms"]) == 2
+    else:
+        expected = model_block(trunk, bias, objective, task_structure)
+        if trunk == "bpnet" and bias == "none" and task_structure == "heads":
+            assert block["model_cls"] == TRUNKS["bpnet"][0]
+            assert block["model_args"]["predict_total_count"] is False
+        else:
+            assert block["model_cls"] == expected["model_cls"]
+        assert block["loss_cls"] == expected["loss_cls"]
+        assert block["loss_args"] == {
+            **expected["loss_args"],
+            **({"huber_delta": 1.0} if objective == "one_vs_rest" else {}),
+        }
+    assert torch.isfinite(_one_step(block, config.data_config))
+
+
+@pytest.mark.parametrize("trunk", ["bpnet", "pomeranian_group", "cherimoya"])
+@pytest.mark.parametrize("bias", BIAS_MODES)
+def test_single_selection(tiny: dict[str, Any], trunk: str, bias: str):
+    raw = load_experiment([tiny["config"]], ["data_config.targets={signal: signal.bw}"])
+    raw["model_config"] = _selection(trunk, bias, "profile_count", "single")
+    config = experiment_config(raw)
+    model = instantiate_model(config.model_config_, config.data_config)
+    _, loss = instantiate_metrics_and_loss(config.model_config_)
+    outputs = model(torch.randn(2, 4, INPUT_LEN))
+    assert outputs.log_counts.shape == (2, 1)
+    assert torch.isfinite(loss(outputs, torch.rand(2, 1, OUTPUT_LEN)))
+
+
+@pytest.mark.parametrize(
+    "setting, message",
+    [
+        ("backbone=unknown", "backbone"),
+        ("objective=unknown", "objective"),
+        ("task_structure=independent", "task_structure"),
+        ("task_structure=single", "exactly one target"),
+        ("bias=unknown", "bias"),
+        ("bias=frozen", "bias_weights"),
+        ("bias_logcount_offset=true", "bias_logcount_offset"),
+        ("film_embedding_dim=true", "film_embedding_dim"),
+        ("loss_args.alpha=false", "alpha"),
+        ("bias_count_mode=both", "bias_count_mode"),
+        ("backbone_args.unknown={}", "backbone_args"),
+        ("backbone_args.bpnet.norm=group", "backbone_args.bpnet"),
+        ("backbone_args.bpnet.output_channels=[a]", "output_channels"),
+        ("model_cls=other.Model", "model_cls"),
+        ("model_args={}", "model_args"),
+        ("loss_cls=other.Loss", "loss_cls"),
+        ("loss_args.num_tasks=4", "num_tasks"),
+    ],
+)
+def test_incompatible_selections(tiny: dict[str, Any], setting: str, message: str):
+    raw = load_experiment([tiny["config"]])
+    raw["model_config"] = {"backbone": "bpnet"}
+    with pytest.raises(ValueError, match=message):
+        experiment_config(load_experiment(raw, [f"model_config.{setting}"]))
+
+
+def test_short_form_accepts_only_sequence_inputs(tiny: dict[str, Any]):
+    raw = load_experiment([tiny["config"]])
+    raw["model_config"] = {"backbone": "bpnet"}
+    raw["data_config"]["reverse_complement"] = False
+    for override in (
+        "data_config.use_sequence=false",
+        "data_config.inputs.track=in.bw",
+    ):
+        with pytest.raises(ValueError, match="DNA sequence input only"):
+            experiment_config(load_experiment(raw, [override]))
+
+
+@pytest.mark.parametrize("mode", ["profile_only", "profile_and_counts"])
+def test_trainable_bias_has_no_unused_parameters(mode: str):
+    config = ModelSelection.model_validate(
+        _selection("bpnet", mode, "profile_count", "multitask")
+    ).expand(_data_config().targets)
+    model = instantiate_model(config, _data_config())
+    apply_freeze(model, config.freeze)
+    _, loss = instantiate_metrics_and_loss(config)
+    outputs = model(torch.randn(2, 4, INPUT_LEN))
+    loss(outputs, torch.rand(2, len(TASKS), OUTPUT_LEN)).backward()
+    for name, parameter in model.named_parameters():
+        used = mode != "profile_only" or not name.startswith("bias_model.count_dense.")
+        assert parameter.requires_grad == used, name
+        assert (parameter.grad is not None) == used, name
+
+
+@pytest.mark.parametrize(
+    "kernel, sites", [(11, ["stem", "layers"]), ([7], ["stem.0", "layers"])]
+)
+def test_film_sites_follow_pomeranian_stem(kernel: int | list[int], sites: list[str]):
+    raw = _selection("pomeranian_group", "none", "profile_count", "film")
+    raw["backbone_args"]["pomeranian"] = {
+        **TRUNKS["pomeranian_group"][1],
+        "conv_kernel_size": kernel,
+    }
+    config = ModelSelection.model_validate(raw).expand({"z": "z.bw", "a": "a.bw"})
+    assert config.model_args["output_channels"] == ["a", "z"]
+    assert config.model_args["sites"] == sites
+    model = instantiate_model(config, _data_config())
+    assert model(torch.randn(2, 4, INPUT_LEN)).log_counts.shape == (2, 2)
+
+
+def test_selection_checks_tasks_and_composed_terms(tiny: dict[str, Any]):
+    raw = load_experiment([tiny["config"]], ["data_config.targets={a: a.bw}"])
+    raw["model_config"] = {"backbone": "bpnet"}
+    with pytest.raises(ValueError, match="at least two targets"):
+        experiment_config(raw)
+    raw["model_config"].update(task_structure="single", objective="softmax_kl")
+    with pytest.raises(ValueError, match="requires multiple targets"):
+        experiment_config(raw)
+    raw["data_config"]["targets"]["b"] = "b.bw"
+    raw["model_config"].update(task_structure="film", objective="composed")
+    with pytest.raises(ValueError, match="loss_args.terms"):
+        experiment_config(raw)
+
+
+def test_bpnet_options_survive_switching_bias_and_task_structure(tiny: dict[str, Any]):
+    raw = load_experiment([tiny["config"]])
+    selection = _selection("bpnet", "none", "profile_count", "multitask")
+    selection["backbone_args"]["bpnet"] = {
+        **_SMALL_BPNET,
+        "batch_norm": True,
+        "stem_dropout": 0.1,
+        "dropout": 0.2,
+    }
+    raw["model_config"] = selection
+    for structure in ("multitask", "film"):
+        for bias in ("none", "trainable"):
+            selection.update(task_structure=structure, bias=bias)
+            config = experiment_config(raw)
+            model = instantiate_model(config.model_config_, config.data_config).eval()
+            trunk = (
+                model if bias == "none" else model.get_submodule("accessibility_model")
+            )
+            if structure == "film":
+                trunk = trunk.get_submodule("trunk")
+            assert isinstance(trunk.iconv_batch_norm, torch.nn.BatchNorm1d)
+            assert isinstance(trunk.iconv_dropout, torch.nn.Dropout)
+            assert trunk.iconv_dropout.p == 0.1
+            assert trunk.residual_architecture == "residual_post-activation_conv"
+            assert model(torch.randn(2, 4, INPUT_LEN)).log_counts.shape == (
+                2,
+                len(TASKS),
+            )
+
+
+def test_switching_selectors_routes_only_active_arguments(tiny: dict[str, Any]):
+    raw = load_experiment([tiny["config"]])
+    raw["model_config"] = load_experiment([EXAMPLES / "model.yaml"])["model_config"]
+    raw["data_config"].update(input_len=2114, output_len=1000)
+    raw["sampler_config"]["padded_size"] = 2626
+    raw["model_config"].update(
+        bias_weights="bias.pt",
+        bias_logcount_offset="adaptive",
+        bias_calibration_max_batches=8,
+        film_sites={"bpnet": ["res_layers"]},
+    )
+    plain = experiment_config(raw).model_config_
+    assert not plain.pretrained and not plain.freeze
+    assert plain.model_args == {
+        "output_channels": TASKS,
+        "norm": "group",
+        "gate": True,
+        "predict_total_count": False,
+    }
+    assert plain.loss_args == {"alpha": "adaptive", "beta": 1.0}
+
+    def select(**choices: str) -> ModelConfig:
+        overrides = [f"model_config.{key}={value}" for key, value in choices.items()]
+        return experiment_config(load_experiment(raw, overrides)).model_config_
+
+    frozen = select(backbone="bpnet", bias="frozen", task_structure="film")
+    assert frozen.pretrained[0].target == frozen.freeze[0].pattern == "bias_model"
+    assert frozen.freeze[0].eval_mode
+    assert frozen.model_args["bias_logcount_offset"] == "adaptive"
+    assert frozen.model_args["bias_calibration_max_batches"] == 8
+    film = frozen.model_args["accessibility_args"]
+    assert film["sites"] == ["res_layers"]
+    assert film["trunk_cls"] == TRUNKS["bpnet"][0]
+    assert film["trunk_args"] == raw["model_config"]["backbone_args"]["bpnet"]
+    trainable = select(bias="trainable")
+    assert trainable.pretrained == frozen.pretrained and not trainable.freeze
+    for backbone in ("bpnet", "cherimoya", "pomeranian"):
+        unwrapped = select(backbone=backbone)
+        wrapped = select(backbone=backbone, bias="trainable")
+        assert (
+            wrapped.model_args["accessibility_cls"]
+            == TRUNKS["pomeranian_group" if backbone == "pomeranian" else backbone][0]
+        )
+        args = wrapped.model_args["accessibility_args"]
+        assert args == raw["model_config"]["backbone_args"][backbone]
+        assert args.items() <= unwrapped.model_args.items()
+    assert experiment_config(raw).model_config_ == plain
 
 
 @pytest.mark.parametrize("trunk", sorted(TRUNKS))
@@ -1034,7 +1495,8 @@ def test_example_stages_compose_into_tool_commands():
     component, and every step is a command its tool's own parser accepts."""
     files = [
         "protocol_atac_multitask.yaml",
-        *MODELS["pomeranian_bias_softmax_kl"],
+        "recipe_adam.yaml",
+        "model.yaml",
         *STAGE_FILES,
     ]
     assert {
@@ -1084,6 +1546,15 @@ def test_example_stages_compose_into_tool_commands():
 @pytest.mark.parametrize(
     "override, expected",
     [
+        ("model_config.backbone=cherimoya", "single component: architecture"),
+        ("model_config.task_structure=film", "single component: task_structure"),
+        ("model_config.bias=trainable", "single component: tn5_bias"),
+        ("model_config.bias_weights=weights.pt", "confounded: tn5_bias + pretraining"),
+        ("model_config.objective=one_vs_rest", "single component: objective"),
+        (
+            "model_config.film_sites.bpnet=[res_layers]",
+            "single component: task_structure",
+        ),
         ("run.dir=elsewhere", "identical"),
         ("run.stages=interpret", "identical"),
         ("run.train.num_workers=2", "identical"),
@@ -1140,7 +1611,8 @@ def test_one_changed_key_of_an_experiment_gets_its_label(override: str, expected
         EXAMPLES / f
         for f in (
             "protocol_atac_multitask.yaml",
-            *MODELS["bpnet"],
+            "recipe_adam.yaml",
+            "model.yaml",
             *STAGE_FILES,
         )
     ]
@@ -1736,6 +2208,140 @@ def test_end_to_end_trunk_bias_objective_pretraining(
     assert any(key.startswith("accessibility_model.") for key in trained)
     record = yaml.safe_load((out / "train.yaml").read_text())
     assert record["model_config"]["loss_cls"].endswith("MultitaskBPNetSoftmaxKLLoss")
+
+
+@pytest.mark.filterwarnings("ignore")
+def test_model_yaml_trains_freezes_reloads_and_resumes(
+    tiny: dict[str, Any], tmp_path: Path
+):
+    from cerberus.model_ensemble import load_fold_config
+
+    # Use the actual shared YAML with a tiny protocol, replacing only model sizes.
+    protocol = load_experiment([tiny["config"]])
+    del protocol["model_config"]
+    base = _write(tmp_path / "protocol.yaml", protocol)
+    weights = tmp_path / "bias.pt"
+    bias = instantiate_model(
+        ModelConfig.model_validate(model_block("bpnet", "profile_and_counts")),
+        _data_config(),
+    ).get_submodule("bias_model")
+    torch.save(bias.state_dict(), weights)
+    out = tmp_path / "film"
+    args = [
+        str(base),
+        str(EXAMPLES / "model.yaml"),
+        "--set",
+        f"run.dir={out}",
+        "--set",
+        f"run.train={json.dumps(_CPU)}",
+        "--set",
+        "model_config.task_structure=film",
+        "--set",
+        "model_config.bias=frozen",
+        "--set",
+        f"model_config.bias_weights={weights}",
+        "--set",
+        f"model_config.bias_args={json.dumps(_SMALL_BPNET)}",
+        "--set",
+        f"model_config.backbone_args.pomeranian={json.dumps(TRUNKS['pomeranian_group'][1])}",
+        "--set",
+        "model_config.objective=one_vs_rest",
+    ]
+    tool.main(args)
+    saved = _weights(out)
+    assert all(
+        torch.equal(saved[f"bias_model.{key}"], value)
+        for key, value in bias.state_dict().items()
+    )
+    record = load_experiment([out / "train.yaml"])
+    assert record["model_config"]["task_structure"] == "film"
+    assert "model_cls" not in record["model_config"]
+    expanded = experiment_config(record).model_config_
+    assert expanded.loss_args["num_tasks"] == len(TASKS)
+    built = load_fold_config(out / "fold_0")
+    assert built.model_config_.model_args == expanded.model_args
+    assert built.model_config_.loss_cls == expanded.loss_cls
+    assert isinstance(built.model_config_.loss_args["alpha"], float)
+    instantiate_model(built.model_config_, built.data_config).load_state_dict(
+        saved, strict=True
+    )
+    tool.main(
+        [
+            str(out / "train.yaml"),
+            "--set",
+            "run.train.resume=true",
+            "--set",
+            "train_config.max_epochs=2",
+        ]
+    )
+    assert load_experiment([out / "train.yaml"])["train_config"]["max_epochs"] == 2
+    resumed = _weights(out)
+    assert all(
+        torch.equal(resumed[f"bias_model.{key}"], value)
+        for key, value in bias.state_dict().items()
+    )
+
+
+@pytest.mark.filterwarnings("ignore")
+@pytest.mark.parametrize(
+    "backbone, settings",
+    [
+        ("gopher", ["data_config.output_bin_size=4", "data_config.log_transform=true"]),
+        (
+            "asap",
+            [
+                "data_config.output_len=256",
+                "data_config.output_bin_size=4",
+                "model_config.backbone_args.asap={residual_blocks: 2, filters0: 8, filters1: 8, filters3: 16}",
+            ],
+        ),
+        (
+            "deeppbmc",
+            [
+                "model_config.backbone_args.deeppbmc={first_conv_filters: 8, filters: 8, n_dilated_layers: 2}"
+            ],
+        ),
+        (
+            "dalmatian",
+            [
+                "sampler_config.sampler_args.background_ratio=1.0",
+                "model_config.backbone_args.dalmatian.signal_args={filters: 8, n_dilated_layers: 2, dilations: [1, 7]}",
+            ],
+        ),
+    ],
+)
+def test_auto_training_and_checkpoint_reload(
+    tiny: dict[str, Any], tmp_path: Path, backbone: str, settings: list[str]
+):
+    """Train through the common entry with real data transforms, batching and logging."""
+    from cerberus.model_ensemble import load_fold_config
+
+    protocol = load_experiment([tiny["config"]])
+    del protocol["model_config"]
+    out = tmp_path / backbone
+    tool.main(
+        [
+            str(_write(tmp_path / "protocol.yaml", protocol)),
+            str(EXAMPLES / "model.yaml"),
+            "--set",
+            f"run.dir={out}",
+            "--set",
+            f"run.train={json.dumps(_CPU)}",
+            "--set",
+            f"model_config.backbone={backbone}",
+            *(item for setting in settings for item in ("--set", setting)),
+        ]
+    )
+    request = load_experiment([out / "train.yaml"])
+    assert (
+        request["model_config"]["objective"]
+        == request["model_config"]["metrics"]
+        == "auto"
+    )
+    fitted = load_fold_config(out / "fold_0")
+    assert fitted.model_config_ == experiment_config(request).model_config_
+    net = instantiate_model(fitted.model_config_, fitted.data_config)
+    net.load_state_dict(_weights(out), strict=True)
 
 
 def _normalize_step(tiny: dict[str, Any], output: Path) -> dict[str, Any]:

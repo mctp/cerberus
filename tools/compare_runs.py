@@ -117,6 +117,24 @@ def configuration(run_dir: Path, fold: int | None = None) -> tuple[dict[str, Any
     return yaml.safe_load(built.read_text()), str(built)
 
 
+def _class_path_record(record: Mapping[str, Any]) -> dict[str, Any]:
+    """Align model fields without reading a genome or changing stage references."""
+    resolved = cerberus.resolve_references(record)
+    model = resolved["model_config"]
+    targets = resolved["data_config"]["targets"]
+    if "backbone" in model:
+        config = cerberus.ModelSelection.model_validate(model).expand(
+            targets, log_transform=resolved["data_config"].get("log_transform", False)
+        )
+    else:
+        # A class-path train.yaml may leave channel order and empty freeze
+        # and pretraining lists to the defaults recorded in hparams.yaml.
+        if model["model_args"].get("output_channels") is None:
+            model["model_args"]["output_channels"] = sorted(targets)
+        config = cerberus.ModelConfig.model_validate(model)
+    return {**record, "model_config": config.model_dump(mode="json")}
+
+
 def shared_components(
     a: Mapping[str, Any], b: Mapping[str, Any], *, shared_keys: bool = False
 ) -> dict[str, Any]:
@@ -132,6 +150,12 @@ def shared_components(
             that only one of them has **is** a difference — a value written in one run and
             left to its default in the other — and is reported.
     """
+    # A short train.yaml and a class-path record share no architecture keys.
+    # Expand only mixed forms so two selector runs retain single-component labels.
+    if ("backbone" in a.get("model_config", {})) != (
+        "backbone" in b.get("model_config", {})
+    ):
+        a, b = _class_path_record(a), _class_path_record(b)
     flat_a, flat_b = components.flatten(a), components.flatten(b)
     kept = set(flat_a) & set(flat_b) if shared_keys else set(flat_a) | set(flat_b)
     changed = components.diff(

@@ -1,6 +1,8 @@
 # Models
 
-Cerberus provides implementations of standard deep learning architectures for genomic sequence modeling.
+Select any built-in model through [`model.yaml`](configuration.md#model-configuration).
+The compatibility table lists its training window, output type, automatic objective
+and metrics. This page describes the implementations and their Python parameters.
 
 For CREsted-compatible scalar peak regression, see
 [DeepPBMC peak regression](deeppbmc.md).
@@ -512,8 +514,9 @@ The classes above are the named combinations:
 | `MultitaskBPNetSoftmaxKLLoss(classification_weight=w, temperature=T)` | `{basis: absolute, distance: kl, weight: w, temperature: T}` |
 | `MultitaskBPNetCosineLoss(cosine_weight=w)` | `{basis: absolute, space: linear, distance: cosine, weight: w, scale: absolute}` |
 
-`tests/test_composed_loss.py` holds the composed objective to each class's number. As an
-overlay on a model file (`examples/configs/objective_composed.yaml`):
+`tests/test_composed_loss.py` holds the composed objective to each class's number. In
+[`examples/configs/model.yaml`](configuration.md#model-configuration), select `objective: composed`
+and edit `loss_args.terms`. The equivalent full loss configuration is
 
 ```yaml
 model_config:
@@ -653,27 +656,17 @@ A large-capacity architecture combining a ConvNeXtV2 stem with a Basenji-style d
 
 ### Loss: ProfilePoissonNLLLoss
 
-ASAP outputs log-rates and is trained with Poisson NLL directly on the profile (no separate count head). The data config sets `log_transform=True` so targets are log1p-transformed before computing the loss:
+In [`model.yaml`](configuration.md#model-configuration), select `backbone: asap`
+with `objective: auto` and `metrics: auto`. The following protocol settings
+reproduce the example window. The loss and metrics convert the targets back to
+linear units before comparing them with the predicted rates.
 
-```python
-from cerberus.config import ModelConfig
-
-model_config = ModelConfig(
-    name="ConvNeXtDCNN",
-    model_cls="cerberus.models.asap.ConvNeXtDCNN",
-    loss_cls="cerberus.loss.ProfilePoissonNLLLoss",
-    loss_args={"log_input": True, "log1p_targets": True},
-    metrics_cls="cerberus.metrics.DefaultMetricCollection",
-    metrics_args={},
-    model_args={
-        "input_channels": ["A", "C", "G", "T"],
-        "output_channels": ["signal"],
-        "residual_blocks": 11,
-        "filters0": 256,
-        "filters1": 128,
-        "dropout": 0.3,
-    },
-)
+```yaml
+data_config:
+  input_len: 2048
+  output_len: 2048
+  output_bin_size: 4
+  log_transform: true
 ```
 
 ### Usage
@@ -1128,6 +1121,10 @@ out.predictions                # (B, 2) float32
 model.trunk_parameters()       # everything but the head
 ```
 
+For the experiment runner use `backbone: alphagenome` and set
+`backbone_args.alphagenome.weights` in [`model.yaml`](configuration.md#model-configuration).
+`auto` derives both the loss and the per-task metric count from the final targets.
+
 The constructor takes the shared `input_len`/`output_len`/`output_bin_size`/
 `input_channels`/`output_channels` arguments first, like the other Cerberus
 models, so `ModelConfig.model_cls="cerberus.models.AlphaGenomeFinetune"` names
@@ -1232,7 +1229,8 @@ Both sub-BPNets apply Xavier/Glorot uniform initialisation (`BPNet._tf_style_rei
 
 ### `bias_logcount_offset` calibration
 
-Use the same setting on `ChromBPNet` and `MultitaskChromBPNet`. It belongs to the
+In [`model.yaml`](configuration.md#model-configuration) use `model_config.bias_logcount_offset`.
+The full form below applies to `ChromBPNet` and `MultitaskChromBPNet`. It belongs to the
 wrapper, so changing `accessibility_cls` between BPNet, Pomeranian, CherimoyaNative
 and compatible FiLM trunks keeps the calibration rule. A standalone trunk has no
 bias contribution to calibrate.
@@ -1434,8 +1432,9 @@ channel runs once per task, and a learned task embedding scales and shifts its r
 
 ### Usage
 
-As the model, or as the accessibility branch behind the frozen Tn5 bias
-(`examples/configs/model_pomeranian_film.yaml`):
+Set `task_structure: film` in [`model.yaml`](configuration.md#model-configuration).
+To use a frozen branch, set `bias: frozen` and supply `bias_weights`.
+For Pomeranian the expanded model arguments look like this.
 
 ```yaml
 model_config:
@@ -1466,8 +1465,8 @@ gamma, beta = model.modulations()[0]   # (3, C) each, at the first site
 ```
 
 In `cerberus.components` the sites and `embedding_dim` are the task structure, and `trunk_cls`
-and `trunk_args` are the architecture. Per-task heads against FiLM changes the class that is
-built, so that comparison is labelled as a change of both.
+and `trunk_args` are the architecture. Changing only `task_structure` in the short form
+is labelled as one change. Comparing the expanded classes can also flag architecture.
 
 ## PWMBiasModel (experimental)
 
@@ -1542,24 +1541,17 @@ A baseline architecture corresponding to the "Baseline CNN" from the Gopher manu
 
 ### Loss: ProfilePoissonNLLLoss
 
-Gopher outputs log-rates and is trained with Poisson NLL directly on the profile (no separate count head). The data config should set `log_transform=True` so targets are log1p-transformed before computing the loss:
+In [`model.yaml`](configuration.md#model-configuration), select `backbone: gopher`
+with `objective: auto` and `metrics: auto`. The following protocol settings
+reproduce the example window. The loss and metrics convert the targets back to
+linear units before comparing them with the predicted rates.
 
-```python
-from cerberus.config import ModelConfig
-
-model_config = ModelConfig(
-    name="GlobalProfileCNN",
-    model_cls="cerberus.models.gopher.GlobalProfileCNN",
-    loss_cls="cerberus.loss.ProfilePoissonNLLLoss",
-    loss_args={"log_input": True, "log1p_targets": True},
-    metrics_cls="cerberus.metrics.DefaultMetricCollection",
-    metrics_args={},
-    model_args={
-        "input_channels": ["A", "C", "G", "T"],
-        "output_channels": ["signal"],
-        "bottleneck_channels": 8,
-    },
-)
+```yaml
+data_config:
+  input_len: 2048
+  output_len: 1024
+  output_bin_size: 4
+  log_transform: true
 ```
 
 ### Usage

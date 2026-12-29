@@ -35,6 +35,10 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 - **`class ModelConfig(BaseModel)`** — Configuration for the model architecture.
 - **`class CerberusConfig(BaseModel)`** — Combined configuration for Cerberus.
 
+### `cerberus._model_selection`
+
+- **`class ModelSelection(BaseModel)`** — Model choices for the experiment's single model_config block.
+
 ### `cerberus.interval`
 
 - **`class Interval`** — Represents a genomic interval.

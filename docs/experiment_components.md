@@ -22,20 +22,21 @@ start from a saved run independently.
 ## The configuration
 
 The training blocks are `genome_config`, `data_config`, `sampler_config`, `model_config`
-and `train_config`. They use the [same schemas](configuration.md) as a saved
-`hparams.yaml`. The runner sets the top-level `seed` (default 42) once before the
-first fold. Each stage outside training runs its named steps in declaration order.
+and `train_config`. The [short model form](configuration.md#model-configuration) in
+`examples/configs/model.yaml` expands to the same `ModelConfig` schema used by
+`hparams.yaml` after overrides, references and any training hand-off. The runner sets
+the top-level `seed` (default 42) once before the first fold. Each stage outside training runs its named steps in declaration order.
 
-- **Merge order.** YAML files merge in command-line order, key by key. Replace a
-  model preset in the command to avoid inheriting arguments from the previous model.
+- **Merge order.** YAML files merge in command-line order, key by key. In `model.yaml`,
+  switch selectors in place. Use only one model form per experiment.
   `--set dotted.key=value` replaces the entire value, including a mapping.
 - **References.** `${dotted.key}` resolves an explicit configuration value. A reference
   on its own keeps the value's type. Write out any default a step needs to reference.
 - **Execution.** `run.dir` identifies the run. `run.multi` selects all folds.
   `run.train` supplies runtime settings such as precision and devices. It cannot
   override the training blocks, seed, run directory or folds.
-- **Validation.** Before execution, the runner checks the selected stages, references
-  and Python step arguments. `--dry-run` prints the configuration and resolved commands.
+- **Validation.** Before execution, the runner checks the selected stages, references, training
+  configuration and Python step arguments. `--dry-run` prints the configuration and resolved commands.
   Checks that depend on a stage's future output wait until that output exists.
 
 See [Usage](usage.md) for a runnable example and [single-task presets](usage.md#single-task-training).
@@ -123,8 +124,9 @@ interfaces (✓), limited support (◐) and planned features (○).
 
 | Interface | Status and boundary |
 |---|---|
+| [Model configuration](configuration.md#model-configuration) | ✓ All built-in predictors and both architecture variants share `model.yaml`. The runner resolves `objective: auto` and `metrics: auto` from the output, checks compatibility with the protocol, and records the selected classes. |
 | [Training](workflow_map.html#all/train) | ✓ Select a class by dotted path and arguments, e.g. `model_cls` and `model_args`. Wrappers follow the same pattern for `accessibility_cls`, `trunk_cls` and `base_loss_cls`. |
-| [Task structure](workflow_map.html#all/film) | ◐ Independent tasks train as separate runs. ○ Combining them into one multi-output model is planned. |
+| [Task structure](workflow_map.html#all/film) | ✓ Select `multitask` heads, `film` conditioning, `single` for one target or `stranded` for two BPNet strands. FiLM and external bias support BPNet, Pomeranian, their variants and Cherimoya. ◐ Independent tasks train as separate runs. ○ Combining them into one multi-output model is planned. |
 | [Readout](workflow_map.html#all/quantity) | ✓ `Quantity` selects the per-task value and branch. `ContrastBasis` combines tasks. ◐ Custom bases are built in Python and passed to steps as saved files. |
 | [Attribution](workflow_map.html#all/attr) | ◐ Estimators depend on the model and readout. Use the existing [interpretation backends](interpret.md#models-outside-pytorch) for model access. |
 

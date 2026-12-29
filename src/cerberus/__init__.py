@@ -1,3 +1,4 @@
+from ._model_selection import ModelSelection
 from .components import COMPONENTS, Component, Part
 from .config import (
     CerberusConfig,
@@ -168,6 +169,7 @@ __all__ = [
     "SamplerConfig",
     "TrainConfig",
     "ModelConfig",
+    "ModelSelection",
     "PretrainedConfig",
     "FreezeSpec",
     "CerberusConfig",

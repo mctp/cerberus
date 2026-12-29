@@ -42,8 +42,9 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from cerberus._model_selection import ModelSelection
 from cerberus.components import flatten
-from cerberus.config import CerberusConfig, TrainConfig
+from cerberus.config import CerberusConfig, DataConfig, SamplerConfig, TrainConfig
 from cerberus.genome import create_genome_config
 
 logger = logging.getLogger(__name__)
@@ -370,7 +371,7 @@ def resolve_references(experiment: Mapping[str, Any]) -> dict[str, Any]:
 
     ``${run.dir}/interpret`` follows the run directory, so one ``--set run.dir=...`` moves every
     path that is written this way. A string that is one reference and nothing else takes the
-    value with its type (a number, a list, ``null``); inside a longer string the value must be
+    value with its type (a number, list, mapping or ``null``); inside a longer string the value must be
     a string or a number. A referenced value may hold references itself.
 
     Raises:
@@ -379,14 +380,24 @@ def resolve_references(experiment: Mapping[str, Any]) -> dict[str, Any]:
     """
     values = flatten(experiment)
 
-    def lookup(key: str, seen: tuple[str, ...]) -> Any:
+    def lookup(key: str, seen: tuple[str, ...], *, whole: bool = False) -> Any:
         if key in seen:
             raise ValueError(f"Cannot resolve ${{{key}}}: it refers to itself")
-        if key not in values:
-            raise ValueError(
-                f"Cannot resolve ${{{key}}}: the configuration has no value at {key!r}"
-            )
-        return resolve(values[key], (*seen, key))
+        if key in values:
+            return resolve(values[key], (*seen, key))
+        # A whole reference can also share a block, e.g. the BPNet arguments
+        # used both to train a bias model and to load it into a wrapper.
+        if whole:
+            node: Any = experiment
+            for part in key.split("."):
+                if not isinstance(node, Mapping) or part not in node:
+                    break
+                node = node[part]
+            else:
+                return resolve(node, (*seen, key))
+        raise ValueError(
+            f"Cannot resolve ${{{key}}}: the configuration has no value at {key!r}"
+        )
 
     def resolve(node: Any, seen: tuple[str, ...]) -> Any:
         if isinstance(node, Mapping):
@@ -397,7 +408,7 @@ def resolve_references(experiment: Mapping[str, Any]) -> dict[str, Any]:
             return node
         whole = _REFERENCE.fullmatch(node)
         if whole:
-            return lookup(whole.group(1), seen)
+            return lookup(whole.group(1), seen, whole=True)
 
         def as_text(match: re.Match[str]) -> str:
             value = lookup(match.group(1), seen)
@@ -415,11 +426,14 @@ def resolve_references(experiment: Mapping[str, Any]) -> dict[str, Any]:
 def experiment_config(experiment: Mapping[str, Any]) -> CerberusConfig:
     """The validated five blocks of an experiment (the ``hparams.yaml`` of its run).
 
-    Two things may be left to this function:
+    The experiment can use short forms for the genome and model:
 
     - ``genome_config`` is either the full block of ``hparams.yaml`` or, with a ``species``
       key, the arguments of :func:`cerberus.genome.create_genome_config`: chromosome names
       and sizes are then read from the FASTA index.
+    - With ``model_config.backbone``, expand the selected model components after merging
+      files, applying overrides and learning the target names. The full class-path form
+      remains the format for saved hyperparameters.
     - ``model_config.model_args.output_channels``, when not written (or ``null``), is the
       sorted names of ``data_config.targets``, the order of the target channels. The tasks
       are then named in one place, and a model is swapped without repeating them. A written
@@ -440,7 +454,16 @@ def experiment_config(experiment: Mapping[str, Any]) -> CerberusConfig:
     model, data = blocks.get("model_config"), blocks.get("data_config")
     if isinstance(model, Mapping) and isinstance(data, Mapping):
         model_args, targets = model.get("model_args"), data.get("targets")
-        if isinstance(model_args, Mapping) and isinstance(targets, Mapping):
+        if "backbone" in model and isinstance(targets, Mapping):
+            selection = ModelSelection.model_validate(model)
+            blocks["data_config"] = DataConfig.model_validate(data)
+            blocks["sampler_config"] = SamplerConfig.model_validate(
+                blocks.get("sampler_config")
+            )
+            blocks["model_config"] = selection.for_data(
+                blocks["data_config"], blocks["sampler_config"]
+            )
+        elif isinstance(model_args, Mapping) and isinstance(targets, Mapping):
             tasks = sorted(targets)
             written = model_args.get("output_channels")
             if written is None:

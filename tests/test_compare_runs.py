@@ -188,6 +188,50 @@ def test_the_verdict_names_the_component_that_differs():
     assert shared_components(_CONFIG, _CONFIG)["label"] == "identical"
 
 
+def test_short_and_full_models_compare_the_selected_components():
+    from cerberus import ModelSelection
+
+    targets = {"b": "b.bw", "a": "a.bw"}
+    short = {
+        "data_config": {"targets": targets},
+        "model_config": {"backbone": "pomeranian", "loss_args": {"alpha": 1.0}},
+        "interpret": {
+            "attributions": {"quantity": "log_counts"},
+            "checks": {"quantity": "${interpret.attributions.quantity}"},
+        },
+    }
+    other = ModelSelection(
+        backbone="cherimoya",
+        task_structure="film",
+        bias="trainable",
+        objective="cosine",
+    ).expand(targets)
+    full = {**short, "model_config": other.model_dump(mode="json")}
+    for first, second in ((short, full), (full, short)):
+        result = shared_components(first, second, shared_keys=True)
+        assert set(result["changed"]) == {
+            "architecture",
+            "task_structure",
+            "tn5_bias",
+            "objective",
+        }
+        assert "model_config.model_cls" not in result["uncompared_keys"]
+    same = ModelSelection.model_validate(short["model_config"]).expand(targets)
+    full["model_config"] = same.model_dump(mode="json")
+    assert (
+        shared_components(short, full, shared_keys=True)["label"]
+        == "identical on shared keys"
+    )
+    assert shared_components(full, short)["label"] == "identical"
+    # Older class-path train.yaml files commonly omit derived channels and
+    # the empty lists. Comparing their design must leave the inputs intact.
+    legacy = full["model_config"]
+    del legacy["model_args"]["output_channels"], legacy["freeze"], legacy["pretrained"]
+    assert shared_components(short, full)["label"] == "identical"
+    assert "output_channels" not in legacy["model_args"]
+    assert short["model_config"]["backbone"] == "pomeranian"
+
+
 def test_a_key_only_one_run_wrote_is_a_difference():
     """Two runs recorded the same way: a value one of them wrote and the other left to its
     default is a difference of design, and is reported."""

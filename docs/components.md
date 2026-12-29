@@ -145,18 +145,16 @@ The training step passes batch metadata to the loss and logs the components.
 
 ## Metrics
 
+Use [`metrics: auto`](configuration.md#backbones-and-automatic-choices) in
+`model.yaml` to match the model output and objective. For example, a
+`profile_jsd` fit reports shape metrics only. Stranded BPNet scores both
+strands together because they share one total count.
+
 `cerberus.metrics.DefaultMetricCollection` reports Pearson correlation and MSE
 for profile probabilities and log counts. `ProfilePearsonCorrCoef` measures
 shape along the sequence. `LogCountsPearsonCorrCoef` compares totals across
 examples. For reconstructed counts per bin from `ProfileCountOutput`, use
 `CountProfilePearsonCorrCoef` or `CountProfileMeanSquaredError`.
-
-For raw Poisson or negative binomial counts, set
-`metrics_args.add_prediction_pseudocount: true` to add the same pseudocount to
-predictions and observations before comparing log counts. For stranded BPNet,
-set `metrics_args.flatten_channels: true` to normalize both strands together.
-For a profile-only objective, set `metrics_args.profile_only: true` to skip the
-untrained count head. All three options default to `false`.
 
 For `LogCountOutput`, `LogCountRegressionMetricCollection` pools examples and
 tasks. Set `metrics_args={"num_tasks": T}` to also average per-task correlations.

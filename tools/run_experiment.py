@@ -487,6 +487,11 @@ def main(argv: list[str] | None = None) -> None:
         # output can be passed back with another run.dir. The commands show them resolved.
         print(dump_experiment(record), end="")
         print(f"# stages: {', '.join(stages)}")
+        if config is not None:
+            model = config.model_config_
+            print(
+                f"# model: {model.model_cls}  loss: {model.loss_cls}  metrics: {model.metrics_cls}"
+            )
         for stage, steps in commands.items():
             for name, command in steps.items():
                 print(f"# {stage}, step {name}: {shlex.join(command)}")

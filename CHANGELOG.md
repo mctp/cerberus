@@ -8,10 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
-- Log-count metrics can align predicted and observed pseudocounts for raw
-  count losses. Stranded BPNet can normalize both strands jointly, and
-  profile-only bias fits can skip count metrics. Dalmatian prediction uses
-  the count convention of its configured base loss.
+- Selector-based log-count metrics align predicted and observed pseudocounts
+  for raw count losses. Stranded BPNet metrics normalize both strands jointly.
+  Profile-only bias fits skip count metrics. Dalmatian prediction uses the
+  count convention of its configured base loss.
 - Training and held-out scoring verify normalized task names, files and
   fit identity after YAML merging, including when using a custom region set.
 - Differential BPNet restores the saved model and B minus A direction on
@@ -26,6 +26,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   adapter is introduced.
 
 ### Added
+- Choose any built-in backbone, task structure, external bias, objective and metrics
+  in [`model.yaml`](examples/configs/model.yaml). Objective and metrics default to
+  `auto`. Dry runs report the selected classes and reject incompatible combinations,
+  targets and windows. Gopher and ASAP metrics follow the protocol's log1p setting.
+  [Migration examples](docs/configuration.md#migrating-existing-experiments) cover
+  the former combination files and bias pretraining. Saved class paths and
+  checkpoints remain readable. Whole YAML references can reuse argument mappings.
 - ChromBPNet wrappers accept `model_args.bias_logcount_offset` as `none`, a
   fixed number or `adaptive` in the model preset. Calibration is off by
   default. Adaptive fitting uses the training background once per fold,

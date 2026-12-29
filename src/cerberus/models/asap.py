@@ -130,6 +130,19 @@ class _BasenjiCoreBlock(nn.Module):
 
 
 class ConvNeXtDCNN(nn.Module):
+    DEFAULTS = {
+        "residual_blocks": 11,
+        "dilation_mult": 1.5,
+        "filters0": 256,
+        "filters1": 128,
+        "filters3": 2048,
+        "kernel0": 15,
+        "kernel1": 3,
+        "kernel2": 1,
+        "dropout": 0.3,
+        "final_dropout": 0.05,
+    }
+
     def __init__(
         self,
         input_len: int,
@@ -148,20 +161,7 @@ class ConvNeXtDCNN(nn.Module):
         # Default config from original model
         self.input_len = input_len
 
-        config = {
-            "window_size": input_len,
-            "bin_size": output_bin_size,
-            "residual_blocks": 11,
-            "dilation_mult": 1.5,
-            "filters0": 256,
-            "filters1": 128,
-            "filters3": 2048,
-            "kernel0": 15,
-            "kernel1": 3,
-            "kernel2": 1,
-            "dropout": 0.3,
-            "final_dropout": 0.05,
-        }
+        config = {"window_size": input_len, "bin_size": output_bin_size, **self.DEFAULTS}
         unknown = set(kwargs) - set(config)
         if unknown:
             raise ValueError(

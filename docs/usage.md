@@ -1,24 +1,37 @@
 # Usage
 
-An experiment in cerberus is **one configuration run by one entry**. That is the path this
-guide takes, and the one to use:
+Set the genome, peak and track paths in `examples/configs/protocol_atac_multitask.yaml`.
+Choose the model in [`examples/configs/model.yaml`](https://github.com/mctp/cerberus/blob/main/examples/configs/model.yaml).
+This example trains Pomeranian with one output per task and a composed objective.
 
 ```bash
 python tools/run_experiment.py \
     examples/configs/protocol_atac_multitask.yaml \
-    examples/configs/model_pomeranian_bias.yaml \
-    examples/configs/objective_composed.yaml \
+    examples/configs/model.yaml \
     examples/configs/recipe_adam.yaml \
-    examples/configs/evaluate_metrics.yaml \
-    examples/configs/interpret_tfmodisco.yaml \
     examples/configs/run_gpu.yaml \
-    --set run.dir=runs/pomeranian_kl10
+    --set model_config.objective=composed \
+    --set run.dir=runs/pomeranian_composed
 ```
 
 The files merge key by key, `--set key=value` overrides single values, `--dry-run` prints
 the configuration and checks every step without running anything, and `run.stages` picks
-which of preprocess, train, evaluate and interpret to run. Swapping a component is swapping a
-file or a value: another trunk, another objective, another readout for the attribution step.
+which of preprocess, train, evaluate and interpret to run.
+
+Change any of the five [model settings](configuration.md#model-configuration) in the file
+or override them for a new run. For example, train BPNet with FiLM on the same data.
+
+```bash
+python tools/run_experiment.py runs/pomeranian_composed/train.yaml \
+    --set model_config.backbone=bpnet --set model_config.task_structure=film \
+    --set run.stages=train --set run.dir=runs/bpnet_film
+```
+
+Add evaluation and interpretation steps once the required inputs exist.
+For example, `evaluate_metrics.yaml` includes a comparison that requires a
+baseline at `runs/pomeranian_nokl`. Set the baseline path to an existing run
+or omit that step for standalone scores.
+
 Use the [workflow map](workflow_map.html) to find the corresponding files in
 `examples/configs/`. Check the [output contracts](experiment_components.md#output-contracts)
 when a model change also affects the loss, metrics or readout.
@@ -32,29 +45,40 @@ configuration is the one the plan, the records (`<stage>.yaml`), the component c
 
 ## Calibrate a pretrained bias branch
 
-Fill in the protocol paths and the matching bias checkpoint in the model file.
-Uncomment `bias_logcount_offset: adaptive` in that file or set it for one run.
+First train a small BPNet on one background track. Use a bulk signal and
+matching regions for your dataset. Single quotes keep Bash from expanding the
+reference to `bias_args`. The runner resolves it after applying overrides.
+
+```bash
+cfg=examples/configs
+python tools/run_experiment.py "$cfg/protocol_atac_multitask.yaml" \
+    "$cfg/model.yaml" "$cfg/recipe_adam.yaml" \
+    --set 'data_config.targets={bulk: /path/to/bulk.bw}' \
+    --set model_config.backbone=bpnet --set model_config.task_structure=single \
+    --set 'model_config.backbone_args.bpnet=${model_config.bias_args}' \
+    --set sampler_config.sampler_type=negative_peak \
+    --set sampler_config.sampler_args.background_ratio=1.0 --set run.dir=runs/bias
+```
+
+Then set `bias_weights` to the resulting checkpoint.
 
 ```bash
 python tools/run_experiment.py \
     examples/configs/protocol_atac_multitask.yaml \
-    examples/configs/recipe_adam.yaml \
-    examples/configs/model_pomeranian_bias.yaml \
-    --set model_config.model_args.bias_logcount_offset=adaptive \
+    examples/configs/recipe_adam.yaml examples/configs/model.yaml \
+    --set model_config.bias=frozen \
+    --set model_config.bias_weights=runs/bias/fold_0/model.pt \
+    --set model_config.bias_logcount_offset=adaptive \
     --set run.dir=runs/pomeranian_calibrated
 ```
 
-For BPNet, use `model_chrombpnet.yaml` in place of `model_pomeranian_bias.yaml`.
-For Cherimoya, keep the same wrapper and set both
-`--set model_config.model_args.accessibility_cls=cerberus.models.cherimoya_native.CherimoyaNative`
-and `--set 'model_config.model_args.accessibility_args={}'` to clear the previous
-trunk's arguments. Use input and output lengths supported by both branches.
-Leave the setting out to skip calibration, or use
-`--set model_config.model_args.bias_logcount_offset=-0.35` for a fixed value.
+For BPNet or Cherimoya, set `model_config.backbone` to `bpnet` or `cherimoya`.
+Use input and output lengths supported by both branches. Omit the offset to skip
+calibration, or use `--set model_config.bias_logcount_offset=-0.35` for a fixed shift.
 See [how the scalar is fitted](models.md#bias_logcount_offset-calibration).
 
 **Match the pretrained split.** `run.multi` refits the shift for each fold but
-uses the same `pretrained` path for all folds. If the bias model was trained
+uses the same `bias_weights` path for all folds. If the bias model was trained
 on this dataset, run each fold separately with the matching test and validation
 split and its own `fold_k/model.pt`. A single external checkpoint is appropriate
 when its training data are independent of the held-out regions.

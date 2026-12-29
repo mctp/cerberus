@@ -4,6 +4,11 @@
 released DeepPBMC architecture. It predicts one non-negative scalar per cell
 type from a 2,114 bp one-hot sequence.
 
+Select `backbone: deeppbmc` in [`model.yaml`](configuration.md#model-configuration).
+With `objective: auto` and `metrics: auto`, the runner sets up `CosineMSELogLoss`
+and `DeepPBMCMetricCollection` with the same `loss_args.multiplier`. Keep
+`data_config.log_transform: false` for these linear targets.
+
 ## Architecture
 
 For the released seven-cell-type model, the network is:

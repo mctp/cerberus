@@ -33,20 +33,23 @@ pip install -e .
 
 ## Running an experiment
 
-An experiment is one configuration run by one entry: the files merge key by key, `--set`
-overrides single values, and the stages (preprocess, train, evaluate, interpret) run in
-order.
+Set the data paths in `examples/configs/protocol_atac_multitask.yaml`. In
+[`model.yaml`](examples/configs/model.yaml), choose the backbone, task structure,
+bias, objective and metrics. Leave `objective` and `metrics` on `auto` to match the output type. For example, this command uses the default
+Pomeranian backbone with a composed objective.
 
 ```bash
 python tools/run_experiment.py \
     examples/configs/protocol_atac_multitask.yaml \
-    examples/configs/model_pomeranian_bias.yaml \
-    examples/configs/objective_composed.yaml \
+    examples/configs/model.yaml \
     examples/configs/recipe_adam.yaml \
     examples/configs/run_gpu.yaml \
-    --set run.dir=runs/pomeranian_kl10
+    --set model_config.objective=composed \
+    --set run.dir=runs/pomeranian_composed
 ```
 
+Use `--set model_config.backbone=bpnet` and a fresh `run.dir` to switch backbones.
+[Model configuration](docs/configuration.md#model-configuration) lists the options.
 `--dry-run` prints the configuration and checks the flags of each Python step.
 Use the [workflow map](docs/workflow_map.html) to find components, example configurations
 and source files. The [architecture plan](docs/experiment_components.md) defines how

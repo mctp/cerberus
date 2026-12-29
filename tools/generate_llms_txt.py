@@ -38,6 +38,7 @@ NAV_PAGES = [
 SRC_FILES = [
     "__init__.py",
     "config.py",
+    "_model_selection.py",
     "interval.py",
     "genome.py",
     "sequence.py",

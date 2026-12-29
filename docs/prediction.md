@@ -217,8 +217,8 @@ The `predicted_log_count` and `observed_log_count` columns are placed in the sam
 
 `get_log_count_params` reads `uses_count_pseudocount` from the loss class.
 For Dalmatian it checks the selected base loss, so switching from
-`MSEMultinomialLoss` to `PoissonMultinomialLoss` also changes the exported count scale.
-The pseudocount added to both sides for [log-count metrics](components.md#metrics)
+`mse_multinomial` to `poisson_multinomial` also changes the exported count scale.
+The pseudocount added to both sides for [log-count metrics](configuration.md#override-the-objective-or-metrics)
 with Poisson or negative binomial objectives does not change these TSV columns.
 
 The observed total is computed from raw BigWig signal (bypassing transforms) and then multiplied by `data_config.target_scale` before the log transform, matching what the loss was trained against.
