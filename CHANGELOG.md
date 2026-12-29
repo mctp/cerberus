@@ -18,9 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Added `prepare_multitask` to prepare named tracks and persistent BEDs through
-  `run.handoff`.
+  `run.handoff`. Multi-task trainers share the same input preparation.
 - Added `cerberus.fold_pairs` and `model_config.loss_args.noise_floor` for
   split-specific training statistics.
+  ChromBPNet calibrates its optional bias offset separately per fold.
 - Train-fitted normalization
   records the split and checks cache inputs.
 - Added seven single-task training presets for `tools/run_experiment.py` under

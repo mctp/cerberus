@@ -230,3 +230,10 @@ def test_get_precision_kwargs_rejects_unknown_precision(bad):
     through to the bf16 branch."""
     with pytest.raises(ValueError, match="must be one of"):
         get_precision_kwargs(bad, "gpu", 1)
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"), [("auto", "auto"), ("2", 2), ("-1", -1), ("0,1", "0,1")]
+)
+def test_cli_device_counts_and_lists(raw: str, expected: int | str):
+    assert get_precision_kwargs("full", "gpu", raw)["devices"] == expected

@@ -476,9 +476,11 @@ Outputs per group:
 
 Use `data_config.yaml` directly with the runner when the sampling regions
 are already configured. If you also want to prepare regions, pass the
-generated `targets.json` to `prepare_multitask`. The preparer and runner
-check the tracks against the linked YAML and use its
+generated `targets.json` to `prepare_multitask`. The multi-task ChromBPNet,
+parallel differential ChromBPNet and Dalmatian scripts read the same JSON.
+All four paths check the tracks against the linked YAML and use its
 `target_scale` when known, `target_fit` and `target_fit_id` for both fit modes.
+An explicit `--target-scale` on these trainers overrides only the scale.
 A single train-fitted set is still restricted to the recorded split.
 With `--fit-peaks all` there is no split restriction.
 
@@ -513,7 +515,7 @@ python tools/prepare_multitask.py --targets-json targets.json --output runs/demo
 
 The fragment sets `data_config.targets` and `sampler_config.sampler_args.intervals_path`.
 Spaces become underscores before names are checked and sorted. The example
-produces channels `A0` and `A_B`. The preparer uses the same
+produces channels `A0` and `A_B`. All multi-task trainers use the same
 consensus rule as bulk ATAC and scATAC preprocessing in `tools/_tracks_cli.py`.
 
 - **Per-task peaks.** The union includes regions unique to one task. Duplicate,

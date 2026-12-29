@@ -11,6 +11,7 @@ from argparse import Namespace
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 import torch
 
 # The trainer uses a sibling ``from _pseudocount_cli import ...`` that
@@ -22,8 +23,11 @@ _TOOLS_DIR = Path(__file__).resolve().parent.parent / "tools"
 if str(_TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(_TOOLS_DIR))
 
+from tools._chrombpnet_cli import (  # noqa: E402
+    export_accessibility_checkpoints,
+    plot_training_curves,
+)
 from tools.train_chrombpnet import (  # noqa: E402
-    _export_accessibility_checkpoints,
     _run_prediction_evaluation,
 )
 
@@ -72,7 +76,7 @@ def test_export_accessibility_checkpoints_strips_to_acc_only(tmp_path: Path):
     }
     torch.save(full_state_dict, fold_dir / "model.pt")
 
-    _export_accessibility_checkpoints(tmp_path)
+    export_accessibility_checkpoints([fold_dir])
 
     out_path = fold_dir / "chrombpnet_wo_bias.pt"
     assert out_path.exists()
@@ -80,3 +84,28 @@ def test_export_accessibility_checkpoints_strips_to_acc_only(tmp_path: Path):
     assert set(acc_state_dict.keys()) == {"iconv.weight", "profile_conv.weight"}
     assert torch.equal(acc_state_dict["iconv.weight"], torch.zeros(2, 4, 3))
     assert torch.equal(acc_state_dict["profile_conv.weight"], torch.ones(1, 2, 3))
+
+
+def test_only_requested_fold_and_completed_version_are_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from importlib import import_module
+    from unittest.mock import Mock
+
+    older, new = tmp_path / "fold_0", tmp_path / "fold_2"
+    for fold in (older, new):
+        fold.mkdir()
+        torch.save({"accessibility_model.x": torch.ones(2)}, fold / "model.pt")
+        (fold / "model.json").write_text('{"version": "version_1"}')
+        for version in range(3):
+            directory = fold / "lightning_logs" / f"version_{version}"
+            directory.mkdir(parents=True)
+            (directory / "metrics.csv").touch()
+    plot = Mock()
+    monkeypatch.setattr(import_module("plot_training_results"), "plot_metrics", plot)
+    export_accessibility_checkpoints([new])
+    plot_training_curves([new])
+    assert (new / "chrombpnet_wo_bias.pt").is_file()
+    assert not (older / "chrombpnet_wo_bias.pt").exists()
+    latest = new / "lightning_logs/version_1"
+    plot.assert_called_once_with(latest / "metrics.csv", latest)

@@ -92,7 +92,8 @@ def _local_rank_cuda_device() -> torch.device | None:
         rank = int(raw)
     except ValueError:
         logger.warning(
-            "LOCAL_RANK=%r is not an integer; defaulting to cuda:0", raw,
+            "LOCAL_RANK=%r is not an integer; defaulting to cuda:0",
+            raw,
         )
         return None
     count = torch.cuda.device_count()
@@ -100,7 +101,8 @@ def _local_rank_cuda_device() -> torch.device | None:
         logger.warning(
             "LOCAL_RANK=%d is out of range for %d visible CUDA device(s); "
             "defaulting to cuda:0",
-            rank, count,
+            rank,
+            count,
         )
         return None
     device = torch.device(f"cuda:{rank}")
@@ -179,6 +181,10 @@ def get_precision_kwargs(
     ``"auto"``; callers can disable the DDP override with
     ``use_ddp_find_unused_parameters_false=False``.
     """
+    # A device count from argparse is numeric. Lightning also accepts "auto"
+    # and comma-separated lists of device indices.
+    if isinstance(devices, str) and (devices.isdecimal() or devices == "-1"):
+        devices = int(devices)
     if precision not in ("full", "mps", "bf16"):
         raise ValueError(
             f"precision must be one of 'full', 'mps', 'bf16'; got {precision!r}"

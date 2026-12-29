@@ -380,6 +380,8 @@ stages around training, and the checks the entry runs before anything starts.
 
 `cerberus.fold_pairs(k)` returns the test and validation indices used by
 `run.multi`. With three folds these are `(0, 1)`, `(1, 2)` and `(2, 0)`.
+ChromBPNet computes its optional bias offset on the negative training
+regions of each split.
 
 Use `cerberus.load_fold_config(Path("runs/demo/fold_0"))` to read the
 configuration of the exported weights during an extension. The runner
@@ -412,6 +414,8 @@ Training and training-only normalization use `cerberus.resolve_folds`. With thre
 selects validation fold 2. Passing `--val-fold 0` explicitly selects fold 0.
 With more than one fold, equal test and validation indices are rejected
 before training or interpretation. Multi-fold mode rotates all pairs.
+Phase 2 plots read only the log version that published the fold's weights.
+Shared post-training files are written by global rank zero.
 
 Region-level folds (AlphaGenome FOLD_1, Borzoi) need `bed_partition`:
 
@@ -523,7 +527,7 @@ are trained.
         --adjust-bias-logcounts --output-dir models/chrombpnet
     ```
 
-*   `tools/train_chrombpnet_multitask.py`: Multi-task ChromBPNet stage 2 — loads a single-channel ChromBPNet bias checkpoint and broadcasts it across N task-specific accessibility heads via [MultitaskChromBPNet](models.md#multitaskchrombpnet). Per-task BigWig + peak paths come from a `targets.json` file.
+*   `tools/train_chrombpnet_multitask.py`: Multi-task ChromBPNet stage 2 — loads a single-channel ChromBPNet bias checkpoint and broadcasts it across N task-specific accessibility heads via [MultitaskChromBPNet](models.md#multitaskchrombpnet). Per-task BigWig and peak paths come from `targets.json`. The [multi-task input step](preprocessing.md#multi-task-bigwigs-and-peak-sets) merges peaks once for sampling. Pass `--peaks` to reuse a shared BED.
     ```bash
     python tools/train_chrombpnet_multitask.py \
         --targets-json targets.json \

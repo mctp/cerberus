@@ -20,34 +20,28 @@ Usage:
 """
 
 import argparse
-import json
 import logging
-import os
-import tempfile
 from pathlib import Path
 from pprint import pformat
 
 import torch
-
-import cerberus
-from cerberus.config import (
-    DataConfig,
-    FreezeSpec,
-    ModelConfig,
-    PretrainedConfig,
-    SamplerConfig,
-    TrainConfig,
-)
-from cerberus.download import download_human_reference
-from cerberus.genome import create_genome_config
-from cerberus.train import train_multi, train_single
-from cerberus.utils import get_precision_kwargs
-
-from _fold_cli import add_fold_cli_args, fold_args_from_args
+from _fold_cli import add_fold_cli_args
+from _multitask_inputs import multitask_inputs
 from _pseudocount_cli import (
     add_pseudocount_cli_args,
     resolve_count_pseudocount_from_args,
 )
+from lightning_fabric.utilities.rank_zero import rank_zero_only
+
+import cerberus
+from cerberus.config import (
+    FreezeSpec,
+    ModelConfig,
+    PretrainedConfig,
+    TrainConfig,
+)
+from cerberus.train import train_multi, train_single
+from cerberus.utils import get_precision_kwargs
 
 
 def get_args():
@@ -67,7 +61,7 @@ def get_args():
         type=str,
         default=None,
         help="Pre-merged peaks BED for the sampler. If omitted, per-channel "
-        "peaks from the JSON are concatenated automatically.",
+        "peaks from the JSON are merged into a consensus.",
     )
 
     # Genome arguments
@@ -149,8 +143,7 @@ def get_args():
     parser.add_argument(
         "--target-scale",
         type=float,
-        default=1.0,
-        help="Multiplicative scaling factor for targets",
+        help="Override the scale from normalized targets. Raw tracks default to 1.0.",
     )
     add_pseudocount_cli_args(parser, default_count_pseudocount=1.0)
 
@@ -267,17 +260,6 @@ def get_args():
     return parser.parse_args()
 
 
-def _merge_peaks(peak_paths: list[str], tmpdir: str) -> str:
-    """Concatenate per-channel peak BED files into a merged file."""
-    merged_path = os.path.join(tmpdir, "merged_peaks.bed")
-    with open(merged_path, "w") as out:
-        for path in peak_paths:
-            with open(path) as f:
-                for line in f:
-                    out.write(line)
-    return merged_path
-
-
 def main():
     cerberus.setup_logging()
     logging.info("Starting multi-task Dalmatian training tool...")
@@ -287,290 +269,174 @@ def main():
     if args.freeze_bias and not args.pretrained_bias:
         raise SystemExit("--freeze-bias requires --pretrained-bias")
 
-    # --- Parse targets JSON ---
-    with open(args.targets_json) as f:
-        targets_spec: dict[str, dict[str, str]] = json.load(f)
+    output_dir = Path(args.output_dir).resolve() / (
+        "multi-fold" if args.multi else "single-fold"
+    )
+    genome_config, data_config, sampler_config = multitask_inputs(
+        args, output_dir
+    )
+    output_channels = list(data_config.targets)
+    target_scale = data_config.target_scale
+    output_bin_size = data_config.output_bin_size
 
-    # Sort channel names alphabetically (matches UniversalExtractor ordering)
-    channel_names = sorted(targets_spec.keys())
-    # Sanitize: replace spaces with underscores
-    sanitized_names = [name.replace(" ", "_") for name in channel_names]
-
-    # Build DataConfig targets dict and collect peak paths
-    targets_dict: dict[str, str] = {}
-    peak_paths: list[str] = []
-    for orig_name, sanitized_name in zip(channel_names, sanitized_names, strict=False):
-        entry = targets_spec[orig_name]
-        targets_dict[sanitized_name] = entry["bigwig"]
-        if "peaks" in entry:
-            peak_paths.append(entry["peaks"])
-
-    output_channels = sanitized_names
-    logging.info(
-        f"Multi-task training with {len(output_channels)} channels: {output_channels}"
+    train_config = TrainConfig(
+        batch_size=args.batch_size,
+        max_epochs=args.max_epochs,
+        learning_rate=args.learning_rate,
+        weight_decay=args.weight_decay,
+        patience=args.patience,
+        optimizer=args.optimizer,
+        filter_bias_and_bn=True,
+        reload_dataloaders_every_n_epochs=0,
+        scheduler_type=args.scheduler_type,
+        scheduler_args={
+            "num_epochs": args.max_epochs,
+            "warmup_epochs": args.warmup_epochs,
+            "min_lr": args.min_lr,
+        },
+        adam_eps=1e-8,
+        gradient_clip_val=None,
     )
 
-    # --- Resolve peaks for sampler ---
-    tmpdir_obj = None
-    if args.peaks:
-        peaks_path = args.peaks
-    elif peak_paths:
-        tmpdir_obj = tempfile.TemporaryDirectory()
-        peaks_path = _merge_peaks(peak_paths, tmpdir_obj.name)
-        logging.info(f"Merged {len(peak_paths)} peak files into {peaks_path}")
+    # Model Config
+    bias_args: dict[str, object] = {
+        "filters": args.bias_filters,
+        "dropout": args.bias_dropout,
+    }
+    signal_args: dict[str, object] = {
+        "dropout": args.signal_dropout,
+    }
+    if args.signal_filters is not None:
+        signal_args["filters"] = args.signal_filters
+
+    model_args: dict[str, object] = {
+        "input_channels": ["A", "C", "G", "T"],
+        "output_channels": output_channels,
+        "signal_preset": args.signal_preset,
+        "bias_args": bias_args,
+        "signal_args": signal_args,
+        "shared_bias": args.shared_bias,
+    }
+
+    if args.base_loss == "poisson":
+        base_loss_cls = "cerberus.loss.PoissonMultinomialLoss"
+        base_loss_args: dict[str, object] = {"count_per_channel": True}
     else:
-        raise SystemExit(
-            "No peaks provided: use --peaks or include 'peaks' entries in targets JSON"
-        )
+        base_loss_cls = "cerberus.loss.MSEMultinomialLoss"
+        base_loss_args = {"count_per_channel": True}
 
-    try:
-        # Setup directories
-        data_dir = Path(args.data_dir).resolve()
-        data_dir.mkdir(parents=True, exist_ok=True)
+    loss_args: dict[str, object] = {
+        # ``count_pseudocount`` is intentionally omitted here:
+        # ``instantiate_metrics_and_loss`` unconditionally overrides
+        # ``loss_args["count_pseudocount"]`` with the scaled
+        # ``ModelConfig.count_pseudocount`` value below, so any entry
+        # here would be silently discarded.
+        "base_loss_cls": base_loss_cls,
+        "base_loss_args": base_loss_args,
+        "bias_weight": args.bias_weight,
+    }
 
-        output_dir = Path(args.output_dir).resolve()
-        if args.multi:
-            output_dir = output_dir / "multi-fold"
-        else:
-            output_dir = output_dir / "single-fold"
-        output_dir.mkdir(parents=True, exist_ok=True)
-
-        logging.info(f"Data Directory: {data_dir}")
-        logging.info(f"Output Directory: {output_dir}")
-
-        # 1. Genome Reference
-        if not args.fasta:
-            if args.genome == "hg38":
-                logging.info("Downloading/Checking Human Reference (hg38)...")
-                genome_files = download_human_reference(
-                    data_dir / "genome", name="hg38"
-                )
-                fasta_path = genome_files["fasta"]
-                blacklist_path = args.blacklist or genome_files["blacklist"]
-                gaps_path = args.gaps or genome_files["gaps"]
-            else:
-                raise ValueError(
-                    f"Fasta path must be provided for genome {args.genome} if not hg38"
-                )
-        else:
-            fasta_path = Path(args.fasta)
-            blacklist_path = Path(args.blacklist) if args.blacklist else None
-            gaps_path = Path(args.gaps) if args.gaps else None
-
-        # 2. Configuration
-        exclude_intervals = {}
-        if blacklist_path:
-            exclude_intervals["blacklist"] = blacklist_path
-        if gaps_path:
-            exclude_intervals["gaps"] = gaps_path
-
-        genome_config = create_genome_config(
-            name=args.genome,
-            fasta_path=fasta_path,
-            species=args.species,
-            fold_type=args.fold_type,
-            fold_args=fold_args_from_args(args),
-            exclude_intervals=exclude_intervals,
-        )
-
-        input_len = args.input_len
-        output_len = args.output_len
-        output_bin_size = 1
-        max_jitter = args.jitter
-        target_scale = args.target_scale
-
-        data_config = DataConfig(
-            inputs={},
-            targets=targets_dict,
-            input_len=input_len,
-            output_len=output_len,
-            max_jitter=max_jitter,
-            output_bin_size=output_bin_size,
-            encoding="ACGT",
-            log_transform=False,
-            reverse_complement=True,
-            use_sequence=True,
-            target_scale=target_scale,
-        )
-
-        padded_size = input_len + 2 * max_jitter
-        sampler_config = SamplerConfig(
-            sampler_type="peak",
-            padded_size=padded_size,
-            sampler_args={
-                "intervals_path": peaks_path,
-                "background_ratio": args.background_ratio,
-            },
-        )
-
-        train_config = TrainConfig(
-            batch_size=args.batch_size,
-            max_epochs=args.max_epochs,
-            learning_rate=args.learning_rate,
-            weight_decay=args.weight_decay,
-            patience=args.patience,
-            optimizer=args.optimizer,
-            filter_bias_and_bn=True,
-            reload_dataloaders_every_n_epochs=0,
-            scheduler_type=args.scheduler_type,
-            scheduler_args={
-                "num_epochs": args.max_epochs,
-                "warmup_epochs": args.warmup_epochs,
-                "min_lr": args.min_lr,
-            },
-            adam_eps=1e-8,
-            gradient_clip_val=None,
-        )
-
-        # Model Config
-        bias_args: dict[str, object] = {
-            "filters": args.bias_filters,
-            "dropout": args.bias_dropout,
-        }
-        signal_args: dict[str, object] = {
-            "dropout": args.signal_dropout,
-        }
-        if args.signal_filters is not None:
-            signal_args["filters"] = args.signal_filters
-
-        model_args: dict[str, object] = {
-            "input_channels": ["A", "C", "G", "T"],
-            "output_channels": output_channels,
-            "signal_preset": args.signal_preset,
-            "bias_args": bias_args,
-            "signal_args": signal_args,
-            "shared_bias": args.shared_bias,
-        }
-
-        if args.base_loss == "poisson":
-            base_loss_cls = "cerberus.loss.PoissonMultinomialLoss"
-            base_loss_args: dict[str, object] = {"count_per_channel": True}
-        else:
-            base_loss_cls = "cerberus.loss.MSEMultinomialLoss"
-            base_loss_args = {"count_per_channel": True}
-
-        loss_args: dict[str, object] = {
-            # ``count_pseudocount`` is intentionally omitted here:
-            # ``instantiate_metrics_and_loss`` unconditionally overrides
-            # ``loss_args["count_pseudocount"]`` with the scaled
-            # ``ModelConfig.count_pseudocount`` value below, so any entry
-            # here would be silently discarded.
-            "base_loss_cls": base_loss_cls,
-            "base_loss_args": base_loss_args,
-            "bias_weight": args.bias_weight,
-        }
-
-        # Freezing the bias branch uses ModelConfig.freeze with eval_mode=True
-        # so Dropout/BatchNorm stop firing inside the frozen subtree.
-        pretrained: list[PretrainedConfig] = []
-        freeze: list[FreezeSpec] = []
-        if args.pretrained_bias:
-            pretrained.append(
-                PretrainedConfig(
-                    weights_path=args.pretrained_bias,
-                    source=None,
-                    target="bias_model",
-                )
+    # Freezing the bias branch uses ModelConfig.freeze with eval_mode=True
+    # so Dropout/BatchNorm stop firing inside the frozen subtree.
+    pretrained: list[PretrainedConfig] = []
+    freeze: list[FreezeSpec] = []
+    if args.pretrained_bias:
+        pretrained.append(
+            PretrainedConfig(
+                weights_path=args.pretrained_bias,
+                source=None,
+                target="bias_model",
             )
-            if args.freeze_bias:
-                freeze.append(FreezeSpec(pattern="bias_model", eval_mode=True))
-
-        model_config = ModelConfig(
-            name="Dalmatian",
-            model_cls="cerberus.models.dalmatian.Dalmatian",
-            loss_cls="cerberus.loss.DalmatianLoss",
-            loss_args=loss_args,
-            metrics_cls="cerberus.models.pomeranian.PomeranianMetricCollection",
-            metrics_args={},
-            model_args=model_args,
-            pretrained=pretrained,
-            freeze=freeze,
-            count_pseudocount=resolve_count_pseudocount_from_args(
-                args, bin_size=output_bin_size, target_scale=target_scale,
-            ),
         )
+        if args.freeze_bias:
+            freeze.append(FreezeSpec(pattern="bias_model", eval_mode=True))
 
-        # 3. Training
-        devices = args.devices
-        if devices != "auto":
-            try:
-                devices = int(devices)
-            except ValueError:
-                pass
+    model_config = ModelConfig(
+        name="Dalmatian",
+        model_cls="cerberus.models.dalmatian.Dalmatian",
+        loss_cls="cerberus.loss.DalmatianLoss",
+        loss_args=loss_args,
+        metrics_cls="cerberus.models.pomeranian.PomeranianMetricCollection",
+        metrics_args={},
+        model_args=model_args,
+        pretrained=pretrained,
+        freeze=freeze,
+        count_pseudocount=resolve_count_pseudocount_from_args(
+            args, bin_size=output_bin_size, target_scale=target_scale,
+        ),
+    )
 
-        accelerator = args.accelerator
-        num_workers = args.num_workers
+    # 3. Training
+    accelerator = args.accelerator
+    num_workers = args.num_workers
 
-        if accelerator == "auto" and torch.backends.mps.is_available():
-            accelerator = "mps"
+    if accelerator == "auto" and torch.backends.mps.is_available():
+        accelerator = "mps"
 
-        if accelerator == "mps":
-            logging.info("Using Apple Silicon (MPS) acceleration.")
-            if num_workers > 0:
-                logging.warning(
-                    "num_workers=%d may cause instability on MPS. "
-                    "Recommend setting --num-workers 0.",
-                    num_workers,
-                )
-
-        precision_args = get_precision_kwargs(args.precision, accelerator, devices)
-
-        logging.info("Configurations:")
-        logging.info("Genome Config:\n%s", pformat(genome_config))
-        logging.info("Data Config:\n%s", pformat(data_config))
-        logging.info("Sampler Config:\n%s", pformat(sampler_config))
-        logging.info("Train Config:\n%s", pformat(train_config))
-        logging.info("Model Config:\n%s", pformat(model_config))
-        logging.info("Precision and Hardware Args:\n%s", pformat(precision_args))
-
-        if args.multi:
-            logging.info("Starting Multi-Fold Training (train_multi)...")
-            train_multi(
-                genome_config=genome_config,
-                data_config=data_config,
-                sampler_config=sampler_config,
-                model_config=model_config,
-                train_config=train_config,
-                num_workers=args.num_workers,
-                in_memory=False,
-                root_dir=str(output_dir),
-                enable_checkpointing=True,
-                log_every_n_steps=10,
-                val_batch_size=args.batch_size * 4,
-                enable_progress_bar=not args.silent,
-                seed=args.seed,
-                **precision_args,
-            )
-        else:
-            logging.info("Starting Single Fold Training (train_single)...")
-            # A single-fold run trains on the folds the flags name; train_multi
-            # walks every fold and takes neither.
-            train_single(
-                genome_config=genome_config,
-                data_config=data_config,
-                sampler_config=sampler_config,
-                model_config=model_config,
-                train_config=train_config,
-                num_workers=args.num_workers,
-                in_memory=False,
-                root_dir=str(output_dir),
-                enable_checkpointing=True,
-                log_every_n_steps=10,
-                val_batch_size=args.batch_size * 4,
-                enable_progress_bar=not args.silent,
-                seed=args.seed,
-                test_fold=args.test_fold,
-                val_fold=args.val_fold,
-                **precision_args,
+    if accelerator == "mps":
+        logging.info("Using Apple Silicon (MPS) acceleration.")
+        if num_workers > 0:
+            logging.warning(
+                "num_workers=%d may cause instability on MPS. "
+                "Recommend setting --num-workers 0.",
+                num_workers,
             )
 
-        if int(os.environ.get("LOCAL_RANK", 0)) == 0:
-            logging.info(
-                f"Training finished. Logs and checkpoints are in subdirectories of {output_dir}"
-            )
-    finally:
-        if tmpdir_obj is not None:
-            tmpdir_obj.cleanup()
+    precision_args = get_precision_kwargs(args.precision, accelerator, args.devices)
+
+    logging.info("Configurations:")
+    logging.info("Genome Config:\n%s", pformat(genome_config))
+    logging.info("Data Config:\n%s", pformat(data_config))
+    logging.info("Sampler Config:\n%s", pformat(sampler_config))
+    logging.info("Train Config:\n%s", pformat(train_config))
+    logging.info("Model Config:\n%s", pformat(model_config))
+    logging.info("Precision and Hardware Args:\n%s", pformat(precision_args))
+
+    if args.multi:
+        logging.info("Starting Multi-Fold Training (train_multi)...")
+        train_multi(
+            genome_config=genome_config,
+            data_config=data_config,
+            sampler_config=sampler_config,
+            model_config=model_config,
+            train_config=train_config,
+            num_workers=args.num_workers,
+            in_memory=False,
+            root_dir=str(output_dir),
+            enable_checkpointing=True,
+            log_every_n_steps=10,
+            val_batch_size=args.batch_size * 4,
+            enable_progress_bar=not args.silent,
+            seed=args.seed,
+            **precision_args,
+        )
+    else:
+        logging.info("Starting Single Fold Training (train_single)...")
+        # A single-fold run trains on the folds the flags name; train_multi
+        # walks every fold and takes neither.
+        train_single(
+            genome_config=genome_config,
+            data_config=data_config,
+            sampler_config=sampler_config,
+            model_config=model_config,
+            train_config=train_config,
+            num_workers=args.num_workers,
+            in_memory=False,
+            root_dir=str(output_dir),
+            enable_checkpointing=True,
+            log_every_n_steps=10,
+            val_batch_size=args.batch_size * 4,
+            enable_progress_bar=not args.silent,
+            seed=args.seed,
+            test_fold=args.test_fold,
+            val_fold=args.val_fold,
+            **precision_args,
+        )
+
+    if rank_zero_only.rank == 0:
+        logging.info(
+            f"Training finished. Logs and checkpoints are in subdirectories of {output_dir}"
+        )
 
 
 if __name__ == "__main__":

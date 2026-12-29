@@ -27,12 +27,16 @@ _TOOLS_DIR = Path(__file__).resolve().parent.parent / "tools"
 if str(_TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(_TOOLS_DIR))
 
+from tools._chrombpnet_cli import export_accessibility_checkpoints  # noqa: E402
+from tools._multitask_inputs import (
+    load_targets_json as _load_targets_json,
+)
+from tools._multitask_inputs import (
+    prepare_peaks,
+    prepare_targets,
+)
 from tools.train_chrombpnet_multitask import (  # noqa: E402
-    _export_accessibility_checkpoints,
-    _load_targets_json,
-    _merge_peaks,
     _resolve_multinomial_objective,
-    _sanitize_channel_name,
     _validate_multinomial_objective_args,
     get_args,
 )
@@ -75,23 +79,22 @@ def test_fixed_cosine_validation_is_centralized(updates, message):
 
 
 def test_load_targets_json_sanitises_and_sorts(tmp_path: Path):
-    """Spec keys sort + whitespace is replaced by underscores; peak paths
-    follow the same order as the (sorted) target keys."""
+    """Replacing spaces changes the order relative to a hyphen."""
     spec_path = tmp_path / "targets.json"
     spec_path.write_text(
         json.dumps(
             {
-                "task two": {"bigwig": "two.bw", "peaks": "two.bed"},
                 "task one": {"bigwig": "one.bw", "peaks": "one.bed"},
+                "task-two": {"bigwig": "two.bw", "peaks": "two.bed"},
             }
         )
     )
 
-    targets, peaks = _load_targets_json(spec_path)
+    data, peaks = _load_targets_json(spec_path)
+    targets = data["targets"]
 
-    assert list(targets) == ["task_one", "task_two"]
-    assert targets == {"task_one": "one.bw", "task_two": "two.bw"}
-    assert peaks == ["one.bed", "two.bed"]
+    assert list(targets.items()) == [("task-two", "two.bw"), ("task_one", "one.bw")]
+    assert peaks == ["two.bed", "one.bed"]
 
 
 def test_load_targets_json_accepts_shorthand_bigwig_string(tmp_path: Path):
@@ -99,9 +102,13 @@ def test_load_targets_json_accepts_shorthand_bigwig_string(tmp_path: Path):
     emitted (caller must supply --peaks)."""
     spec_path = tmp_path / "targets.json"
     spec_path.write_text(json.dumps({"a": "a.bw", "b": "b.bw"}))
-    targets, peaks = _load_targets_json(spec_path)
+    data, peaks = _load_targets_json(spec_path)
+    targets = data["targets"]
     assert targets == {"a": "a.bw", "b": "b.bw"}
     assert peaks == []
+    with pytest.raises(ValueError, match="No peaks provided"):
+        prepare_targets(spec_path, None, tmp_path)
+    assert prepare_targets(spec_path, "shared.bed", tmp_path) == (data, "shared.bed")
 
 
 def test_load_targets_json_requires_two_targets(tmp_path: Path):
@@ -147,11 +154,6 @@ def test_load_targets_json_rejects_entry_without_bigwig(tmp_path: Path):
     )
     with pytest.raises(ValueError, match="'bigwig' key"):
         _load_targets_json(spec_path)
-
-
-def test_sanitize_channel_name_replaces_spaces():
-    assert _sanitize_channel_name("two words") == "two_words"
-    assert _sanitize_channel_name("ok") == "ok"
 
 
 def test_cosine_weight_cli_default_and_override(monkeypatch):
@@ -663,27 +665,74 @@ def test_crested_loss_cli_defaults_and_overrides(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# _merge_peaks -- concatenates BED / BED.gz files
+# Shared consensus used by the multi-task trainers and the preprocess step
 # ---------------------------------------------------------------------------
 
 
-def test_merge_peaks_concatenates_plain_and_gzip_inputs(tmp_path: Path):
-    """Plain ``.bed`` and gzipped ``.bed.gz`` both read cleanly into
-    the merged BED, preserving line order across input files."""
-    peak_a = tmp_path / "a.bed.gz"
-    peak_b = tmp_path / "b.bed"
-    with gzip.open(peak_a, "wt") as handle:
-        handle.write("chr1\t0\t10\n")
-    peak_b.write_text("chr2\t20\t30\n")
-
-    merged = Path(_merge_peaks([str(peak_a), str(peak_b)], str(tmp_path)))
-
-    assert merged.read_text() == "chr1\t0\t10\nchr2\t20\t30\n"
+def test_consensus_merges_duplicates_and_keeps_unique_bed_intervals(tmp_path: Path):
+    a, b = tmp_path / "a.bed.gz", tmp_path / "b.bed"
+    with gzip.open(a, "wt") as handle:
+        handle.write("# comment\nchr2\t50\t60\nchr1\t10\t20\nchr1\t10\t20\n")
+    b.write_text("track name=B\nchr1\t15\t22\nchr1\t22\t40\nchr2\t1\t3")
+    merged = prepare_peaks(None, [str(a), str(b)], tmp_path)
+    assert merged.read_text() == "chr1\t10\t40\nchr2\t1\t3\nchr2\t50\t60\n"
+    written = merged.stat().st_mtime_ns
+    assert prepare_peaks(None, [str(b), str(a)], tmp_path) == merged
+    assert merged.stat().st_mtime_ns == written
 
 
-def test_merge_peaks_raises_on_empty_input_list(tmp_path: Path):
-    with pytest.raises(ValueError, match="No peak paths"):
-        _merge_peaks([], str(tmp_path))
+def test_training_and_indexed_consensus_center_on_known_summits(tmp_path: Path):
+    from cerberus.samplers import PeakSampler
+    from tools._tracks_cli import merge_peaks
+
+    a, b, c = tmp_path / "a.narrowPeak", tmp_path / "b.bed.gz", tmp_path / "c.bed"
+    a.write_text(
+        "chr1\t1000\t1800\tA\t30\t.\t4\t7\t1\t20\n"
+        "chr1\t1100\t1900\tB\t90\t.\t3\t2\t5\t-1\n"
+    )
+    with gzip.open(b, "wt") as handle:
+        handle.write("chr1\t1020\t1500\tC\t10\t.\t2\t4\t3\t20\n")
+    c.write_text(
+        "chr1\t900\t1300\nchr1\t2100\t2300\tD\t0\t+\t2100\t2300\t0\t1\t200\t0\n"
+    )
+    paths = [a, b, c]
+    merged = prepare_peaks(None, list(map(str, paths)), tmp_path)
+    assert merged.name.endswith(".narrowPeak.bed")
+    rows = [row.split("\t") for row in merged.read_text().splitlines()]
+    # Median of coordinates 1020 and 1040, relative to the merged start 900.
+    assert rows[0] == [
+        "chr1",
+        "900",
+        "1900",
+        ".",
+        "90",
+        ".",
+        "4.0",
+        "7.0",
+        "5.0",
+        "130",
+    ]
+    assert rows[1][-1] == "-1"
+    sampler = PeakSampler(
+        merged, tmp_path / "unused.fa", {"chr1": 3000}, 100, background_ratio=0
+    )
+    assert [(iv.start, iv.end) for iv in sampler.positives] == [
+        (980, 1080),
+        (2150, 2250),
+    ]
+
+    pytest.importorskip("pysam")
+    indexed = merge_peaks(paths, tmp_path, out_name="bulk_merge")
+    assert Path(str(indexed) + ".tbi").is_file()
+    with gzip.open(indexed, "rt") as handle:
+        assert handle.read() == merged.read_text()
+
+
+def test_shared_bed_bypasses_merging(tmp_path: Path):
+    bed = tmp_path / "shared.bed"
+    bed.write_text("chr1\t0\t20\nchr1\t5\t10\n")
+    assert prepare_peaks(str(bed), ["missing.bed"], tmp_path / "out") == bed
+    assert not (tmp_path / "out").exists()
 
 
 # ---------------------------------------------------------------------------
@@ -705,7 +754,7 @@ def test_export_accessibility_checkpoints_strips_to_acc_only(tmp_path: Path):
     }
     torch.save(full_state_dict, fold_dir / "model.pt")
 
-    _export_accessibility_checkpoints(tmp_path)
+    export_accessibility_checkpoints([fold_dir])
 
     out_path = fold_dir / "chrombpnet_wo_bias.pt"
     assert out_path.exists()
@@ -719,6 +768,8 @@ def test_val_and_test_folds_reach_train_single(monkeypatch, tmp_path):
     """Regression: the tool defined --val-fold / --test-fold but never passed
     them to train_single, so its defaults (test 0, val 1) silently won and
     every single-fold run trained on a split the user did not ask for."""
+    from unittest.mock import Mock
+
     import tools.train_chrombpnet_multitask as tool
 
     spec = tmp_path / "targets.json"
@@ -735,12 +786,11 @@ def test_val_and_test_folds_reach_train_single(monkeypatch, tmp_path):
 
     captured: dict[str, object] = {}
     monkeypatch.setattr(tool, "train_single", lambda **kw: captured.update(kw))
-    monkeypatch.setattr(tool, "create_genome_config", lambda **kw: kw)
-    monkeypatch.setattr(tool, "DataConfig", lambda **kw: kw)
-    monkeypatch.setattr(tool, "SamplerConfig", lambda **kw: kw)
+    monkeypatch.setattr("_multitask_inputs.create_genome_config", lambda **kw: kw)
     monkeypatch.setattr(tool, "ModelConfig", lambda **kw: kw)
-    monkeypatch.setattr(tool, "_export_accessibility_checkpoints", lambda root: None)
-    monkeypatch.setattr(tool, "_plot_training_curves", lambda root: None)
+    export, plot = Mock(), Mock()
+    monkeypatch.setattr(tool, "export_accessibility_checkpoints", export)
+    monkeypatch.setattr(tool, "plot_training_curves", plot)
     monkeypatch.setattr(
         sys,
         "argv",
@@ -762,6 +812,47 @@ def test_val_and_test_folds_reach_train_single(monkeypatch, tmp_path):
             "4",
         ],
     )
+    # A second node can have its own local rank zero.
+    monkeypatch.setenv("LOCAL_RANK", "0")
+    monkeypatch.setattr(tool.rank_zero_only, "rank", 4)
+    tool.main()
+    export.assert_not_called()
+    plot.assert_not_called()
+    monkeypatch.setattr(tool.rank_zero_only, "rank", 0)
     tool.main()
     assert captured["test_fold"] == 4
     assert captured["val_fold"] == 3
+    fold = tmp_path / "out/single-fold/fold_4"
+    export.assert_called_once_with([fold])
+    plot.assert_called_once_with([fold])
+
+
+def test_prepared_inputs_survive_exit_and_keep_previous_consensus(tmp_path: Path):
+    from cerberus.experiment import load_experiment
+    from tools.prepare_multitask import main
+
+    spec = tmp_path / "spec.json"
+    bed_a, bed_b = tmp_path / "a.bed", tmp_path / "b.bed"
+    bed_a.write_text("chr1\t1\t10")
+    bed_b.write_text("chr1\t2\t11\n")
+    spec.write_text(
+        json.dumps(
+            {
+                "A B": {"bigwig": "a.bw", "peaks": str(bed_a)},
+                "A0": {"bigwig": "b.bw", "peaks": str(bed_b)},
+            }
+        )
+    )
+    out = tmp_path / "run" / "tracks.yaml"
+    args = ["--targets-json", str(spec), "--output", str(out)]
+    main(args)
+    fragment = load_experiment([out])
+    assert list(fragment["data_config"]["targets"]) == ["A0", "A_B"]
+    original = Path(fragment["sampler_config"]["sampler_args"]["intervals_path"])
+    bed_b.write_text("chr1\t9\t23\n")
+    main(args)
+    assert original.read_text() == "chr1\t1\t11\n"
+    changed = Path(
+        load_experiment([out])["sampler_config"]["sampler_args"]["intervals_path"]
+    )
+    assert changed != original and changed.read_text() == "chr1\t1\t23\n"

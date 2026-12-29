@@ -7,7 +7,7 @@ Loads a pre-trained small BPNet bias branch (trained in stage 1 via
 ``ModelConfig.freeze``, optionally calibrates the bias-count scalar
 offset on non-peak regions, and trains the full
 :class:`cerberus.models.ChromBPNet` through the standard
-``train_single`` / ``train_multi`` pipeline.
+``train_single`` for each requested fold.
 
 After training, exports an accessibility-only ``chrombpnet_wo_bias.pt``
 checkpoint next to each ``model.pt`` (matches the reference
@@ -17,13 +17,23 @@ runs a held-out prediction evaluation on the test fold.
 
 import argparse
 import logging
-import os
 import subprocess
 import sys
 from pathlib import Path
 from pprint import pformat
 
 import torch
+from _chrombpnet_cli import (
+    export_accessibility_checkpoints,
+    parse_alpha,
+    plot_training_curves,
+)
+from _fold_cli import add_fold_cli_args, fold_args_from_args
+from _pseudocount_cli import (
+    add_pseudocount_cli_args,
+    resolve_count_pseudocount_from_args,
+)
+from lightning_fabric.utilities.rank_zero import rank_zero_only
 
 import cerberus
 from cerberus.config import (
@@ -39,54 +49,9 @@ from cerberus.download import download_human_reference
 from cerberus.genome import create_genome_config
 from cerberus.models.bpnet import BPNet
 from cerberus.models.chrombpnet import estimate_bias_logcount_offset
-from cerberus.pretrained import extract_prefix, load_pretrained_weights
-from cerberus.train import train_multi, train_single
+from cerberus.pretrained import load_pretrained_weights
+from cerberus.train import fold_pairs, train_single
 from cerberus.utils import get_precision_kwargs, resolve_device
-
-from _fold_cli import add_fold_cli_args, fold_args_from_args
-from _pseudocount_cli import (
-    add_pseudocount_cli_args,
-    resolve_count_pseudocount_from_args,
-)
-
-
-def _parse_alpha(value: str) -> float | str:
-    if value == "adaptive":
-        return "adaptive"
-    try:
-        return float(value)
-    except ValueError as exc:
-        raise argparse.ArgumentTypeError(
-            f"--alpha must be a float or 'adaptive', got {value!r}"
-        ) from exc
-
-
-def _export_accessibility_checkpoints(root_dir: Path) -> None:
-    """Export accessibility-only state dicts next to each full model.pt."""
-    for model_pt in sorted(root_dir.glob("**/model.pt")):
-        state_dict = torch.load(model_pt, map_location="cpu", weights_only=True)
-        acc_sd = extract_prefix(state_dict, "accessibility_model")
-        out_path = model_pt.with_name("chrombpnet_wo_bias.pt")
-        torch.save(acc_sd, out_path)
-        logging.info("Saved accessibility-only checkpoint to %s", out_path)
-
-
-def _plot_training_curves(root_dir: Path) -> None:
-    """Plot every Lightning CSV metrics file under a training root."""
-    try:
-        from plot_training_results import plot_metrics
-    except Exception as exc:  # pragma: no cover - depends on optional plotting deps
-        logging.warning("Skipping training plots: %s", exc)
-        return
-
-    metrics_files = sorted(root_dir.rglob("metrics.csv"))
-    if not metrics_files:
-        logging.warning("No metrics.csv files found under %s; skipping plots.", root_dir)
-        return
-
-    for metrics_path in metrics_files:
-        logging.info("Plotting training metrics from %s", metrics_path)
-        plot_metrics(metrics_path, metrics_path.parent)
 
 
 def _run_prediction_evaluation(args: argparse.Namespace, model_root: Path) -> None:
@@ -125,6 +90,8 @@ def _estimate_bias_offset(
     genome_config,
     data_config: DataConfig,
     count_pseudocount_scaled: float,
+    test_fold: int,
+    val_fold: int,
 ) -> float:
     """Estimate the ChromBPNet bias-count scalar offset on non-peak training data.
 
@@ -207,8 +174,8 @@ def _estimate_bias_offset(
         genome_config=genome_config,
         data_config=data_config,
         sampler_config=negative_sampler_config,
-        test_fold=args.test_fold,
-        val_fold=args.val_fold,
+        test_fold=test_fold,
+        val_fold=val_fold,
         seed=args.seed,
     )
     datamodule.prepare_data()
@@ -405,7 +372,7 @@ def get_args() -> argparse.Namespace:
             "count MSE for shifted Poisson NLL."
         ),
     )
-    parser.add_argument("--alpha", type=_parse_alpha, default="adaptive")
+    parser.add_argument("--alpha", type=parse_alpha, default="adaptive")
     parser.add_argument("--beta", type=float, default=1.0)
 
     # --- Optimisation ---
@@ -583,35 +550,16 @@ def main() -> None:
         model_name = "ChromBPNet"
         metrics_args = {}
 
-    bias_logcount_offset = 0.0
-    if args.adjust_bias_logcounts and args.bias_count_mode == "profile_only":
+    calibrate = args.adjust_bias_logcounts and args.bias_count_mode != "profile_only"
+    if args.adjust_bias_logcounts and not calibrate:
         logging.warning(
-            "--adjust-bias-logcounts has no effect with "
-            "--bias-count-mode=profile_only; skipping offset estimation."
-        )
-    elif args.adjust_bias_logcounts:
-        if args.multi:
-            # TODO: estimate the offset per-fold inside the train_multi loop
-            # instead of once at the top.  Each fold's training set differs
-            # (different non-peak background) so a per-fold offset would be
-            # marginally more accurate.  Acceptable for now -- the offset
-            # captures bulk dataset-level bias scaling that is approximately
-            # fold-invariant.
-            logging.warning(
-                "--adjust-bias-logcounts with --multi estimates a single shared "
-                "offset using the configured val/test folds, then reuses it for all folds."
-            )
-        bias_logcount_offset = _estimate_bias_offset(
-            args=args,
-            genome_config=genome_config,
-            data_config=data_config,
-            count_pseudocount_scaled=count_pseudocount_scaled,
+            "--bias-count-mode=profile_only ignores --adjust-bias-logcounts"
         )
 
     model_args = {
         "input_channels": ["A", "C", "G", "T"],
         "output_channels": ["signal"],
-        "bias_logcount_offset": bias_logcount_offset,
+        "bias_logcount_offset": 0.0,
         "bias_count_mode": args.bias_count_mode,
         "accessibility_args": {
             "filters": args.filters,
@@ -674,18 +622,11 @@ def main() -> None:
         count_pseudocount=count_pseudocount_scaled,
     )
 
-    devices: str | int = args.devices
-    if devices != "auto":
-        try:
-            devices = int(devices)
-        except ValueError:
-            pass
-
     accelerator = args.accelerator
     if accelerator == "auto" and torch.backends.mps.is_available():
         accelerator = "mps"
 
-    precision_args = get_precision_kwargs(args.precision, accelerator, devices)
+    precision_args = get_precision_kwargs(args.precision, accelerator, args.devices)
 
     logging.info("Genome Config:\n%s", pformat(genome_config))
     logging.info("Data Config:\n%s", pformat(data_config))
@@ -694,32 +635,46 @@ def main() -> None:
     logging.info("Model Config:\n%s", pformat(model_config))
     logging.info("Precision and Hardware Args:\n%s", pformat(precision_args))
 
-    train_fn = train_multi if args.multi else train_single
-    fold_kwargs = {} if args.multi else {
-        "test_fold": args.test_fold,
-        "val_fold": args.val_fold,
-    }
-    train_fn(
-        genome_config=genome_config,
-        data_config=data_config,
-        sampler_config=sampler_config,
-        model_config=model_config,
-        train_config=train_config,
-        num_workers=args.num_workers,
-        in_memory=False,
-        root_dir=str(output_dir),
-        enable_checkpointing=True,
-        log_every_n_steps=10,
-        val_batch_size=args.batch_size * 4,
-        enable_progress_bar=not args.silent,
-        seed=args.seed,
-        **fold_kwargs,
-        **precision_args,
+    pairs = (
+        fold_pairs(args.num_folds) if args.multi else [(args.test_fold, args.val_fold)]
     )
+    for test, val in pairs:
+        fold_model = model_config
+        if calibrate:
+            offset = _estimate_bias_offset(
+                args, genome_config, data_config, count_pseudocount_scaled, test, val
+            )
+            fold_model = model_config.model_copy(
+                update={
+                    "model_args": {
+                        **model_config.model_args,
+                        "bias_logcount_offset": offset,
+                    }
+                }
+            )
+        train_single(
+            genome_config=genome_config,
+            data_config=data_config,
+            sampler_config=sampler_config,
+            model_config=fold_model,
+            train_config=train_config,
+            num_workers=args.num_workers,
+            in_memory=False,
+            root_dir=str(output_dir),
+            enable_checkpointing=True,
+            log_every_n_steps=10,
+            val_batch_size=args.batch_size * 4,
+            enable_progress_bar=not args.silent,
+            seed=args.seed,
+            test_fold=test,
+            val_fold=val,
+            **precision_args,
+        )
 
-    if int(os.environ.get("LOCAL_RANK", 0)) == 0:
-        _export_accessibility_checkpoints(output_dir)
-        _plot_training_curves(output_dir)
+    if rank_zero_only.rank == 0:
+        folds = [output_dir / f"fold_{test}" for test, _ in pairs]
+        export_accessibility_checkpoints(folds)
+        plot_training_curves(folds)
         _run_prediction_evaluation(args, output_dir)
         logging.info(
             "Training finished. Logs and checkpoints are in subdirectories of %s",

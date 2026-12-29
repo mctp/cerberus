@@ -22,6 +22,8 @@ from typing import Any
 
 import pytest
 
+from cerberus.config import GenomeConfig
+
 # Sibling-import shim: same pattern as test_train_chrombpnet_multitask.py, so the
 # tools' ``from _fold_cli import ...`` resolves under pytest.
 _TOOLS_DIR = Path(__file__).resolve().parent.parent / "tools"
@@ -46,12 +48,26 @@ def _single_task_argv(tmp_path: Path) -> list[str]:
     ]  # fmt: skip
 
 
+def _condition_peaks(tmp_path: Path) -> tuple[Path, Path]:
+    a, b = tmp_path / "a.bed", tmp_path / "b.bed"
+    a.write_text("chr1\t100\t200\n")
+    b.write_text("chr1\t150\t250\n")
+    return a, b
+
+
 def _targets_json_argv(tmp_path: Path) -> list[str]:
     spec = tmp_path / "targets.json"
-    spec.write_text(json.dumps({"a": {"bigwig": "a.bw"}, "b": {"bigwig": "b.bw"}}))
+    a, b = _condition_peaks(tmp_path)
+    spec.write_text(
+        json.dumps(
+            {
+                "a": {"bigwig": "a.bw", "peaks": str(a)},
+                "b": {"bigwig": "b.bw", "peaks": str(b)},
+            }
+        )
+    )
     return [
         "--targets-json", str(spec),
-        "--peaks", "peaks.bed",
         "--fasta", str(tmp_path / "genome.fa"),
         "--data-dir", str(tmp_path / "data"),
         "--output-dir", str(tmp_path / "out"),
@@ -89,8 +105,8 @@ _TOOLS: dict[str, tuple[Callable[[Path], list[str]], dict[str, Any], int]] = {
     "train_chrombpnet_multitask_differential_parallel": (
         _parallel_argv,
         {
-            "_export_accessibility_checkpoints": _nothing,
-            "_plot_training_curves": _nothing,
+            "export_accessibility_checkpoints": _nothing,
+            "plot_training_curves": _nothing,
         },
         1,
     ),
@@ -121,14 +137,22 @@ def _run_tool(
     genome: dict[str, Any] = {}
     calls: list[tuple[str, dict[str, Any]]] = []
 
-    def fake_genome_config(**kwargs: Any) -> _Fake:
+    def fake_genome_config(**kwargs: Any) -> GenomeConfig:
         genome.update(kwargs)
-        return _Fake(**kwargs)
+        return GenomeConfig.model_construct(**kwargs)
 
     monkeypatch.setattr(tool, "train_single", lambda **kw: calls.append(("single", kw)))
     monkeypatch.setattr(tool, "train_multi", lambda **kw: calls.append(("multi", kw)))
-    monkeypatch.setattr(tool, "create_genome_config", fake_genome_config)
-    for config_cls in ("DataConfig", "SamplerConfig", "ModelConfig", "TrainConfig"):
+    inputs = (
+        importlib.import_module("_multitask_inputs")
+        if hasattr(tool, "multitask_inputs")
+        else tool
+    )
+    monkeypatch.setattr(inputs, "create_genome_config", fake_genome_config)
+    if inputs is tool:
+        monkeypatch.setattr(tool, "DataConfig", _Fake)
+    monkeypatch.setattr(inputs, "SamplerConfig", _Fake)
+    for config_cls in ("ModelConfig", "TrainConfig"):
         monkeypatch.setattr(tool, config_cls, _Fake)
     for attribute, replacement in extra.items():
         monkeypatch.setattr(tool, attribute, replacement)
@@ -257,6 +281,69 @@ def test_differential_phases_read_the_checkpoint_of_the_fold_they_trained(
     assert interpreted[-1] == phase2 / "fold_2" / "model.pt"
 
 
+def test_chrombpnet_calibrates_the_training_split_of_each_fold(monkeypatch, tmp_path):
+    from tools import train_chrombpnet as tool
+
+    calls = []
+    monkeypatch.setattr(tool, "create_genome_config", _Fake)
+    monkeypatch.setattr(
+        tool, "_estimate_bias_offset", lambda *args: 10 * args[-2] + args[-1]
+    )
+    for name in (
+        "export_accessibility_checkpoints",
+        "plot_training_curves",
+        "_run_prediction_evaluation",
+    ):
+        monkeypatch.setattr(tool, name, _nothing)
+    monkeypatch.setattr(tool, "train_single", lambda **kwargs: calls.append(kwargs))
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "train_chrombpnet",
+            *_single_task_argv(tmp_path),
+            "--multi",
+            "--num-folds",
+            "3",
+            "--pretrained-bias",
+            "bias.pt",
+            "--adjust-bias-logcounts",
+        ],
+    )
+    tool.main()
+    assert [kw["model_config"].model_args["bias_logcount_offset"] for kw in calls] == [
+        1,
+        12,
+        20,
+    ]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "train_dalmatian_multitask",
+        "train_chrombpnet_multitask_differential_parallel",
+    ],
+)
+def test_multitask_tools_use_one_consensus_or_the_supplied_bed(
+    name: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    for shared in (False, True):
+        bed = tmp_path / "shared.bed"
+        bed.write_text("chr1\t100\t200\nchr1\t150\t250\n")
+        flags = ["--peaks", str(bed)] if shared else []
+        _, calls = _run_tool(name, flags, monkeypatch, tmp_path)
+        paths = {
+            Path(kw["sampler_config"].kwargs["sampler_args"]["intervals_path"])
+            for _, kw in calls
+        }
+        assert len(paths) == 1
+        if shared:
+            assert paths == {bed}
+        else:
+            assert paths.pop().read_text() == "chr1\t100\t250\n"
+
+
 @pytest.mark.parametrize("name", sorted(_TOOLS))
 def test_validation_follows_test_and_never_overlaps(
     name: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -268,3 +355,34 @@ def test_validation_follows_test_and_never_overlaps(
         ] * _TOOLS[name][2]
     with pytest.raises(ValueError, match="must differ"):
         _run_tool(name, ["--test-fold", "1", "--val-fold", "1"], monkeypatch, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["train_dalmatian_multitask", "train_chrombpnet_multitask_differential_parallel"],
+)
+def test_legacy_trainers_carry_fit_when_overriding_scale(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from tests.test_scatac_normalize_pseudobulk import _normalize
+
+    _normalize(tmp_path, "--num-folds", "3")
+    out = tmp_path / "out"
+    for flags, expected in [([], 0.0014), (["--target-scale", "0.5"], 0.5)]:
+        _, calls = _run_tool(
+            name,
+            [
+                "--targets-json",
+                str(out / "targets.json"),
+                "--peaks",
+                str(tmp_path / "peaks.bed"),
+                *flags,
+            ],
+            monkeypatch,
+            tmp_path,
+        )
+        data = calls[0][1]["data_config"]
+        assert data.target_scale == pytest.approx(expected)
+        assert data.target_fit == out / "normalization_metadata.json"
+        with pytest.raises(ValueError, match="run.multi"):
+            data.validate_target_fit(calls[0][1]["genome_config"], None)

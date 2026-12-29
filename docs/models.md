@@ -930,10 +930,13 @@ Use `tools/train_dalmatian_multitask.py` for multi-task training on multiple Big
 }
 ```
 
+The [shared consensus](preprocessing.md#multi-task-bigwigs-and-peak-sets)
+merges overlapping peaks across tasks. Pass `--peaks shared.bed` to use
+an existing region set unchanged.
+
 ```bash
 python tools/train_dalmatian_multitask.py \
     --targets-json targets.json \
-    --peaks merged_peaks.bed \
     --shared-bias \
     --pretrained-bias bias_model.pt --freeze-bias \
     --bias-weight 0.0 \
