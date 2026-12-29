@@ -2127,3 +2127,147 @@ def test_train_fitted_tracks_rejected_before_an_incompatible_fit(
             "--dry-run",
         )
     assert not out.exists()
+
+
+def test_phase1_reuse_checks_validation_fold_and_partition(
+    tiny: dict[str, Any], tmp_path: Path, caplog: pytest.LogCaptureFixture
+):
+    from cerberus.genome import partition_fingerprint
+    from tools._differential_cli import check_phase_split
+
+    checkpoint = tmp_path / "model.pt"
+    checkpoint.touch()
+    config = experiment_config(load_experiment([tiny["config"]]))
+    genome = config.genome_config.model_copy(
+        update={"fold_args": {"k": 4, "test_fold": 2, "val_fold": 0}}
+    )
+    check_phase_split(checkpoint, genome, 2, 0, multi=False)
+    assert "unverified" in caplog.text
+    with pytest.raises(ValueError, match="Missing Phase 1"):
+        check_phase_split(checkpoint, genome, 2, 0, multi=True)
+    raw = config.model_dump(mode="json", by_alias=True)
+    raw["genome_config"] = genome.model_dump(mode="json")
+    _write(tmp_path / "hparams.yaml", raw)
+    check_phase_split(checkpoint, genome, 2, 0, multi=False)
+    with pytest.raises(ValueError, match="test=2, val=3"):
+        check_phase_split(checkpoint, genome, 2, 3, multi=True)
+    altered = genome.model_copy(update={"chrom_sizes": {**_CHROMS, "chr2": 7000}})
+    with pytest.raises(ValueError, match="partition"):
+        check_phase_split(checkpoint, altered, 2, 0, multi=False)
+    bed = tmp_path / "partitions.bed"
+    bed.write_text("chr1\t0\t2000\t2\nchr2\t0\t3000\t0\n")
+    genome = genome.model_copy(
+        update={
+            "fold_type": "bed_partition",
+            "fold_args": {**genome.fold_args, "path": str(bed)},
+        }
+    )
+    raw["genome_config"] = genome.model_dump(mode="json")
+    _write(tmp_path / "hparams.yaml", raw)
+    path = tmp_path / "lightning_logs/version_1"
+    path.mkdir(parents=True)
+    _write(path / "hparams.yaml", raw)
+    (tmp_path / "model.json").write_text(
+        json.dumps(
+            {
+                "version": "version_1",
+                "partition_fingerprint": partition_fingerprint(
+                    genome.chrom_sizes, genome.fold_type, genome.fold_args
+                ),
+            }
+        )
+    )
+    check_phase_split(checkpoint, genome, 2, 0, multi=True)
+    bed.write_text("chr1\t0\t2000\t0\nchr2\t0\t3000\t2\n")
+    with pytest.raises(ValueError, match="partition"):
+        check_phase_split(checkpoint, genome, 2, 0, multi=True)
+
+
+@pytest.mark.parametrize("multi", [False, True])
+def test_reused_phase2_is_checked_before_any_interpretation(
+    tiny: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, multi: bool
+):
+    from tools import train_multitask_differential_bpnet as bp
+
+    data = tiny["root"]
+    root = tmp_path / "run"
+    saved = root / "phase2" / ("multi-fold" if multi else "single-fold")
+    argv = [
+        "bpnet",
+        "--fasta",
+        str(data / "genome.fa"),
+        "--data-dir",
+        str(data),
+        "--bigwig-a",
+        str(data / "a.bw"),
+        "--bigwig-b",
+        str(data / "b.bw"),
+        "--peaks",
+        str(data / "peaks.bed"),
+        "--output-dir",
+        str(root),
+        "--num-folds",
+        "3",
+        "--skip-phase1",
+        "--phase1-dir",
+        str(root / "phase1"),
+        "--skip-phase2",
+        "--interpret",
+        "--test-fold",
+        "2",
+        "--val-fold",
+        "0",
+    ]
+    if multi:
+        argv.append("--multi")
+    monkeypatch.setattr(sys, "argv", argv)
+    seen = []
+    monkeypatch.setattr(
+        bp,
+        "run_interpretation",
+        lambda args, *_: seen.append((args.test_fold, bp._condition_indices(args))),
+    )
+    raw = experiment_config(load_experiment([tiny["config"]])).model_dump(
+        mode="json", by_alias=True
+    )
+    raw["data_config"]["targets"] = {"Z": str(data / "a.bw"), "A": str(data / "b.bw")}
+    raw["model_config"]["model_args"]["output_channels"] = ["A", "Z"]
+    raw["model_config"]["loss_args"] = {"cond_a_idx": 1, "cond_b_idx": 0}
+    pairs = bp.fold_pairs(3) if multi else [(2, 0)]
+    for test, val in pairs:
+        folder = saved / f"fold_{test}"
+        folder.mkdir(parents=True)
+        (folder / "model.pt").touch()
+        raw["genome_config"]["fold_args"].update(test_fold=test, val_fold=val)
+        _write(folder / "hparams.yaml", raw)
+    last = saved / "fold_2/hparams.yaml"
+    raw["genome_config"]["fold_args"]["val_fold"] = 1
+    _write(last, raw)
+    with pytest.raises(ValueError, match="Phase 2 split"):
+        bp.main()
+    assert not seen
+    raw["genome_config"]["fold_args"]["val_fold"] = 0
+    raw["genome_config"]["chrom_sizes"]["chr2"] += 100
+    _write(last, raw)
+    with pytest.raises(ValueError, match="partition"):
+        bp.main()
+    assert not seen
+    raw["genome_config"]["chrom_sizes"]["chr2"] -= 100
+    _write(last, raw)
+    bp.main()
+    assert seen == [(test, (1, 0)) for test, _ in pairs]
+    seen.clear()
+    if multi:
+        raw["model_config"]["loss_args"] = {"cond_a_idx": 0, "cond_b_idx": 1}
+        _write(last, raw)
+        with pytest.raises(ValueError, match="disagree"):
+            bp.main()
+        assert not seen
+    argv.extend(["--name-a", "A", "--name-b", "Z"])
+    bp.main()
+    assert seen == [(test, (0, 1)) for test, _ in pairs]
+    seen.clear()
+    argv[-1] = "unknown"
+    with pytest.raises(ValueError, match="saved channels"):
+        bp.main()
+    assert not seen

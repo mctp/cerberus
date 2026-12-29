@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Training verifies normalized task names, files and fit identity after YAML merging.
+- Differential BPNet restores the saved model and B minus A direction on
+  Phase 2 reuse. Explicit labels can reverse a contrast deliberately.
 
 ### Internal development notes
 - The uncommitted OVR prototype and its unsupported configurations are
@@ -20,8 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added `prepare_multitask` to prepare named tracks and persistent BEDs through
   `run.handoff`. Multi-task trainers share the same input preparation.
 - Added `cerberus.fold_pairs` and `model_config.loss_args.noise_floor` for
-  split-specific training statistics.
+  split-specific training statistics. Differential training pairs the two
+  phases by fold and preserves B minus A after sorting signal channels.
   ChromBPNet calibrates its optional bias offset separately per fold.
+- Added the `dinucleotide` reference option alongside the differential BPNet
+  script's historical two-base block shuffle.
 - Train-fitted normalization
   records the split and checks cache inputs.
 - Added seven single-task training presets for `tools/run_experiment.py` under
@@ -465,9 +470,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   be read without the Tn5 bias branch.
 
 ### Changed
-- Bulk ATAC and scATAC record the selected peak files in `bulk_merge.inputs.json`
-  and reuse the indexed consensus while those inputs are unchanged. Sampling
-  uses the median known summit or the region midpoint.
+- Differential trainers share the Phase 2 contrast and pseudocount settings.
+  ChromBPNet relies on the bias freeze for DDP strategy selection. BPNet
+  handles the unused profile head in its count-only phase.
+- Multi-task training now merges overlapping and touching per-task peaks into
+  one persistent consensus using the bulk ATAC and scATAC merge rules. A region
+  contributes once, even when several tasks share it. Sampling uses the median
+  known summit or the region midpoint. Supply the original BED with `--peaks`
+  to replay historical sampling. Differential BPNet accepts this option too.
+  Bulk ATAC and scATAC record the selected peak files in `bulk_merge.inputs.json`
+  and reuse the indexed consensus while those inputs are unchanged.
 - Normalization reuses the same fit when only export options, unused library
   sizes or inactive fold settings change. Older caches without input revisions
   need a new output directory or `--overwrite`. Training checks split metadata
@@ -566,6 +578,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   validation split.
 - Training and training-only normalization default to validation after test,
   wrap at the last fold and reject identical folds when `k > 1`.
+- Shared multi-task input preparation, device parsing and global rank-zero
+  output handling replace duplicated trainer code.
+- Differential BPNet checks reused Phase 2 splits before interpretation.
 - Merging, normalization, training and held-out selection now agree on
   summits in unambiguous ten-column MACS files named `.bed` or `.bed.gz`.
   Ordinary BED12 block counts no longer shift normalization windows.

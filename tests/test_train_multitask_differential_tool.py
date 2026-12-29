@@ -1,11 +1,4 @@
-"""Regression guards for tool-private helpers in
-``tools/train_multitask_differential_bpnet.py``.
-
-The tool is not importable as a package symbol, so it is loaded via
-``importlib``. These tests cover invariants that would silently break
-Phase 2 training if regressed — DDP strategy override and checkpoint
-glob semantics.
-"""
+"""Checkpoint selection and contrast direction in differential BPNet."""
 
 from __future__ import annotations
 
@@ -34,64 +27,6 @@ def _load_tool_module():
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
-
-
-# ---------------------------------------------------------------------------
-# _select_phase2_strategy
-# ---------------------------------------------------------------------------
-
-
-def test_select_phase2_strategy_overrides_find_unused_false_to_true():
-    """Phase 2 supervises only the count-head delta; the profile heads
-    receive zero gradient. Under multi-GPU DDP this trips a bucket-rebuild
-    error unless ``find_unused_parameters=True``.
-
-    :func:`get_precision_kwargs` returns ``ddp_find_unused_parameters_false``
-    for multi-GPU bf16 runs by default (the other trainers don't have
-    unused parameters). Phase 2 overrides to ``_true``; regress if anyone
-    drops or renames this override.
-    """
-    tool = _load_tool_module()
-    base = {
-        "precision": "bf16-mixed",
-        "accelerator": "gpu",
-        "devices": 4,
-        "strategy": "ddp_find_unused_parameters_false",
-    }
-    result = tool._select_phase2_strategy(base)
-    assert result["strategy"] == "ddp_find_unused_parameters_true"
-    # Other keys must pass through unchanged.
-    assert result["precision"] == "bf16-mixed"
-    assert result["devices"] == 4
-
-
-def test_select_phase2_strategy_leaves_auto_untouched():
-    """Single-device runs keep ``strategy="auto"``."""
-    tool = _load_tool_module()
-    base = {
-        "precision": "bf16-mixed",
-        "accelerator": "gpu",
-        "devices": 1,
-        "strategy": "auto",
-    }
-    result = tool._select_phase2_strategy(base)
-    assert result["strategy"] == "auto"
-
-
-def test_select_phase2_strategy_leaves_find_unused_true_untouched():
-    """Idempotent: an already-correct strategy must pass through."""
-    tool = _load_tool_module()
-    base = {"strategy": "ddp_find_unused_parameters_true"}
-    result = tool._select_phase2_strategy(base)
-    assert result["strategy"] == "ddp_find_unused_parameters_true"
-
-
-def test_select_phase2_strategy_does_not_mutate_input():
-    """The helper must not mutate the caller's precision_kwargs dict."""
-    tool = _load_tool_module()
-    base = {"strategy": "ddp_find_unused_parameters_false", "precision": "bf16-mixed"}
-    _ = tool._select_phase2_strategy(base)
-    assert base["strategy"] == "ddp_find_unused_parameters_false"
 
 
 # ---------------------------------------------------------------------------
@@ -144,12 +79,47 @@ def test_find_phase1_checkpoint_takes_a_copied_checkpoint_directory(tmp_path: Pa
         tool._find_phase1_checkpoint(link, 1)
 
 
-def test_checkpoint_fold_is_the_test_fold_or_fold_zero_with_multi():
-    """A single-fold run reads the fold it trained; ``--multi`` trains every
-    fold and reads ``fold_0``, whatever ``--test-fold`` says."""
+def test_contrast_follows_names_after_signal_sorting():
     tool = _load_tool_module()
-    assert tool._checkpoint_fold(argparse.Namespace(multi=False, test_fold=3)) == 3
-    assert tool._checkpoint_fold(argparse.Namespace(multi=True, test_fold=3)) == 0
+    args = argparse.Namespace(name_a="LNCAP", name_b="22Rv1")
+    assert tool._condition_indices(args) == (1, 0)
+    args.name_b = "LNCAP"
+    with pytest.raises(ValueError, match="distinct"):
+        tool._condition_indices(args)
+
+
+def test_phase1_reuse_resolves_names_by_track_and_checks_explicit_labels(
+    tmp_path: Path,
+):
+    from types import SimpleNamespace
+
+    tool = _load_tool_module()
+    a, b = tmp_path / "a.bw", tmp_path / "b.bw"
+    args = argparse.Namespace(
+        name_a=None, name_b=None, skip_phase2=False, bigwig_a=a, bigwig_b=b
+    )
+    saved = SimpleNamespace(
+        model_config_=SimpleNamespace(model_args={"output_channels": ["A", "Z"]}),
+        data_config=SimpleNamespace(targets={"Z": a, "A": b}),
+    )
+    with pytest.raises(ValueError, match="without hparams"):
+        tool._reuse_conditions(args, None)
+    tool._reuse_conditions(args, saved)
+    assert (args.name_a, args.name_b) == ("Z", "A")
+    args.name_a, args.name_b = "A", "Z"
+    with pytest.raises(ValueError, match="belongs to"):
+        tool._reuse_conditions(args, saved)
+    args.bigwig_a, args.bigwig_b = b, a
+    tool._reuse_conditions(args, saved)
+    args.bigwig_a, args.bigwig_b = tmp_path / "moved-a.bw", tmp_path / "moved-b.bw"
+    tool._reuse_conditions(args, saved)
+    args.name_b = "X"
+    with pytest.raises(ValueError, match="saved channels"):
+        tool._reuse_conditions(args, saved)
+    args.name_a = args.name_b = None
+    args.bigwig_a = tmp_path / "moved.bw"
+    with pytest.raises(ValueError, match="track paths"):
+        tool._reuse_conditions(args, saved)
 
 
 def test_find_phase1_checkpoint_raises_if_missing(tmp_path: Path):
@@ -157,3 +127,63 @@ def test_find_phase1_checkpoint_raises_if_missing(tmp_path: Path):
     tool = _load_tool_module()
     with pytest.raises(FileNotFoundError, match="No model.pt"):
         tool._find_phase1_checkpoint(tmp_path, 0)
+
+
+def test_interpretation_reads_the_test_fold_and_reverses_with_condition_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from unittest.mock import Mock
+
+    import numpy as np
+    import torch
+
+    captum = pytest.importorskip("captum.attr")
+    tool = _load_tool_module()
+    argv = [
+        "bpnet", "--bigwig-a", "a.bw", "--bigwig-b", "b.bw",
+        "--peaks-a", "a.bed", "--peaks-b", "b.bed", "--output-dir", str(tmp_path),
+        "--multi", "--num-folds", "3", "--test-fold", "2", "--val-fold", "0",
+        "--filters", "8", "--n-layers", "2", "--input-len", "256", "--output-len", "128",
+        "--dls-n-baselines", "3",
+    ]  # fmt: skip
+    monkeypatch.setattr(sys, "argv", argv)
+    args = tool.get_args()
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(7)
+        net = tool.MultitaskBPNet(
+            input_len=256,
+            output_len=128,
+            output_channels=["A", "Z"],
+            filters=8,
+            n_dilated_layers=2,
+            profile_kernel_size=75,
+            residual_architecture=args.residual_architecture,
+        )
+    checkpoint = tmp_path / "model.pt"
+    torch.save(net.state_dict(), checkpoint)
+    dm = Mock()
+    tokens = torch.randint(4, (1, 256), generator=torch.Generator().manual_seed(7))
+    inputs = torch.nn.functional.one_hot(tokens, 4).transpose(1, 2).float()
+    dm.return_value.test_dataloader.return_value = [{"inputs": inputs}]
+    monkeypatch.setattr(tool, "CerberusDataModule", dm)
+    monkeypatch.setattr(tool, "subprocess", Mock())
+    tool.subprocess.run.return_value.returncode = 0
+    original = captum.DeepLiftShap.attribute
+
+    def score(dls, x, baselines):
+        assert x.shape == (1, 4, 256)
+        assert baselines.shape == (3, 4, 256)
+        return original(dls, x, baselines=baselines)
+
+    monkeypatch.setattr(captum.DeepLiftShap, "attribute", score)
+    scores = []
+    for args.name_a, args.name_b in [("Z", "A"), ("A", "Z")]:
+        tool.run_interpretation(
+            args, checkpoint, tmp_path / "peaks.bed", tmp_path, Mock()
+        )
+        assert dm.call_args.kwargs["test_fold"] == 2
+        assert dm.call_args.kwargs["val_fold"] == 0
+        with np.load(tmp_path / "interpretation/fold_2/attr.npz") as result:
+            scores.append(result["arr_0"])
+    assert np.any(scores[0])
+    np.testing.assert_allclose(scores[0], -scores[1], atol=1e-6)

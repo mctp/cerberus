@@ -563,12 +563,12 @@ pattern must equal a name in `named_modules()` (subtree freeze) or
 matches neither raises at `apply_freeze` time so typos can't
 silently become no-ops.  Overlapping specs are idempotent.
 
-**Interaction with DDP.** If any parameter is frozen, cerberus
-automatically promotes `strategy="ddp_find_unused_parameters_false"`
-to `ddp_find_unused_parameters_true` for that run (frozen params
-violate the `_false` assumption that every parameter gets a
-gradient every step).  Tools that never freeze keep the faster
-`_false` default.
+**Interaction with DDP.** A freeze that matches parameters promotes
+`ddp_find_unused_parameters_false` to `ddp_find_unused_parameters_true`.
+In Phase 2, both differential trainers also enable unused-parameter
+detection for a multi-device `auto` strategy. Their count-only loss leaves
+the profile head unused even without a freeze. Single-device `auto` and
+other explicit strategies are unchanged.
 
 **Examples.**
 

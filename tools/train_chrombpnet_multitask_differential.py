@@ -20,38 +20,37 @@ B-minus-A contrast.  For regulatory interpretation, run
 ``tools/export_tfmodisco_inputs.py --target-mode delta_log_counts
 --target-cond-a/--target-cond-b`` against this output directory.
 
-Pseudocount note: ``resolve_noise_floor_pseudocount`` samples the
-training fold before the Lightning Trainer initialises, so under DDP
-every rank repeats this work.  The result is deterministic across
-ranks (fixed seed), so this is wasteful but not incorrect.  Pass
-``--phase2-pseudocount-override`` to bypass when running multi-rank.
+The noise floor comes from the same training datamodule as the loss.
+In multi-fold runs every fold inherits its own Phase 1 weights and split.
 """
 
 from __future__ import annotations
 
 import argparse
 import logging
-import os
 from pathlib import Path
 from pprint import pformat
 
 import pytorch_lightning as pl
 import torch
+from _chrombpnet_cli import (
+    export_accessibility_checkpoints,
+)
+from _differential_cli import check_phase_split, phase2_objective, phase2_precision
+from lightning_fabric.utilities.rank_zero import rank_zero_only
 
 import cerberus
-from cerberus import CerberusDataModule
 from cerberus.config import (
+    CerberusConfig,
     FreezeSpec,
+    GenomeConfig,
     ModelConfig,
     PretrainedConfig,
     SamplerConfig,
     TrainConfig,
 )
-from cerberus.model_ensemble import find_latest_hparams, parse_hparams_config
-from cerberus.pretrained import extract_prefix
-from cerberus.pseudocount import resolve_noise_floor_pseudocount
-from cerberus.train import train_multi, train_single
-from cerberus.utils import get_precision_kwargs
+from cerberus.model_ensemble import load_fold_config
+from cerberus.train import fold_pairs, resolve_folds, train_single
 
 logger = logging.getLogger(__name__)
 
@@ -116,13 +115,6 @@ class AccessibilityCountHeadOnly(pl.Callback):
         self._apply(pl_module)
 
 
-def _parse_devices(value: str) -> str | int:
-    if value == "auto":
-        return value
-    try:
-        return int(value)
-    except ValueError:
-        return value
 
 
 def _find_phase1_fold_dir(checkpoint_dir: Path, fold: int) -> Path:
@@ -146,31 +138,11 @@ def _find_model_pt(fold_dir: Path) -> Path:
     candidates = sorted(fold_dir.glob("**/model.pt"))
     if not candidates:
         raise FileNotFoundError(f"No model.pt found under {fold_dir}")
+    if len(candidates) > 1:
+        raise ValueError(
+            f"Multiple model.pt checkpoints under {fold_dir}. Select a single run."
+        )
     return candidates[0]
-
-
-def _select_phase2_strategy(precision_kwargs: dict) -> dict:
-    """Differential fine-tuning leaves profile-head params unused under DDP.
-
-    :func:`get_precision_kwargs` returns ``ddp_find_unused_parameters_false`` by
-    default; promote to ``_true`` so DDP doesn't trip the bucket-rebuild check
-    on the profile heads that receive no gradient from :class:`DifferentialCountLoss`.
-    Mirrors the BPNet phase-2 trainer's local helper.
-    """
-    strategy = precision_kwargs.get("strategy")
-    if strategy == "ddp_find_unused_parameters_false":
-        return {**precision_kwargs, "strategy": "ddp_find_unused_parameters_true"}
-    return precision_kwargs
-
-
-def _export_accessibility_checkpoints(root_dir: Path) -> None:
-    """Write ``chrombpnet_wo_bias.pt`` next to every full phase-2 ``model.pt``."""
-    for model_pt in sorted(root_dir.glob("**/model.pt")):
-        state_dict = torch.load(model_pt, map_location="cpu", weights_only=True)
-        acc_sd = extract_prefix(state_dict, "accessibility_model")
-        out_path = model_pt.with_name("chrombpnet_wo_bias.pt")
-        torch.save(acc_sd, out_path)
-        logger.info("Saved accessibility-only checkpoint to %s", out_path)
 
 
 def get_args() -> argparse.Namespace:
@@ -258,9 +230,7 @@ def get_args() -> argparse.Namespace:
     hw.add_argument(
         "--devices",
         default="1",
-        help="Devices passed to Lightning. Default is single-GPU because the "
-        "phase-2 pseudocount is sampled before Trainer setup; pass an explicit "
-        "--phase2-pseudocount-override before multi-GPU DDP.",
+        help="Devices passed to Lightning. Defaults to one device.",
     )
     hw.add_argument("--precision", default="full", choices=["bf16", "mps", "full"])
     hw.add_argument("--num-workers", type=int, default=8)
@@ -270,12 +240,13 @@ def get_args() -> argparse.Namespace:
     return p.parse_args()
 
 
-def main() -> None:
-    cerberus.setup_logging()
-    args = get_args()
-
-    phase1_root = args.phase1_checkpoint_dir.resolve()
-    phase1_fold_dir = _find_phase1_fold_dir(phase1_root, args.phase1_fold)
+def _phase1(
+    args: argparse.Namespace, fold: int, genome: GenomeConfig | None = None
+) -> tuple[CerberusConfig, Path]:
+    root = args.phase1_checkpoint_dir.resolve()
+    phase1_fold_dir = _find_phase1_fold_dir(root, fold)
+    if args.multi and phase1_fold_dir == root:
+        raise ValueError("--multi requires a Phase 1 directory for every fold")
     phase1_model = (
         args.phase1_model.resolve()
         if args.phase1_model is not None
@@ -284,18 +255,37 @@ def main() -> None:
     if not phase1_model.exists():
         raise FileNotFoundError(f"Phase-1 model not found: {phase1_model}")
 
-    hparams = find_latest_hparams(phase1_fold_dir)
-    cfg = parse_hparams_config(hparams)
+    cfg = load_fold_config(phase1_fold_dir, expected_genome=genome)
+    if args.phase1_model is not None and phase1_model.parent != phase1_fold_dir:
+        # An explicitly copied weight file can lack run metadata.
+        check_phase_split(
+            phase1_model,
+            cfg.genome_config,
+            *resolve_folds(cfg.genome_config),
+            multi=False,
+        )
+    if resolve_folds(cfg.genome_config)[0] != fold:
+        raise ValueError(
+            f"Phase 1 split in {phase1_fold_dir} does not match test={fold}"
+        )
     if "ChromBPNet" not in cfg.model_config_.name:
         raise ValueError(
             "This tool expects a ChromBPNet phase-1 model; "
             f"got model_config.name={cfg.model_config_.name!r}"
         )
 
-    fold_args = dict(cfg.genome_config.fold_args)
-    test_fold = int(fold_args.get("test_fold", args.phase1_fold) or args.phase1_fold)
-    val_fold = int(fold_args.get("val_fold", 1) or 1)
+    logger.info("Phase-1 fold: %s", phase1_fold_dir)
+    return cfg, phase1_model
 
+
+def _train_fold(
+    args: argparse.Namespace,
+    output_root: Path,
+    cfg: CerberusConfig,
+    phase1_model: Path,
+    test_fold: int,
+    val_fold: int,
+) -> None:
     peaks_path = args.peaks.resolve() if args.peaks is not None else None
     if peaks_path is None:
         raw_intervals = cfg.sampler_config.sampler_args.get("intervals_path")
@@ -306,11 +296,6 @@ def main() -> None:
         peaks_path = Path(raw_intervals).resolve()
     if not peaks_path.exists():
         raise FileNotFoundError(f"Phase-2 peaks not found: {peaks_path}")
-
-    output_root = args.output_dir.resolve() / (
-        "multi-fold" if args.multi else "single-fold"
-    )
-    output_root.mkdir(parents=True, exist_ok=True)
 
     # Phase-2 data: no jitter (stable per-region differential target),
     # everything else inherited from phase 1 so loss / metrics see consistent
@@ -325,41 +310,6 @@ def main() -> None:
         },
     )
 
-    if args.phase2_pseudocount_override is not None:
-        phase2_pseudocount = args.phase2_pseudocount_override
-        logger.info(
-            "Using explicit phase-2 pseudocount %.4f (scaled units)",
-            phase2_pseudocount,
-        )
-    else:
-        # See module docstring: throwaway datamodule for the noise-floor
-        # estimate, deliberately separate from the training datamodule so no
-        # extra setup state leaks into ``train_single``.
-        logger.info(
-            "Deriving noise-floor pseudocount from training data "
-            "(quantile=%.2f, n_samples=%d, seed=%s)",
-            args.phase2_pseudocount_quantile,
-            args.phase2_pseudocount_samples,
-            args.seed,
-        )
-        quantile_dm = CerberusDataModule(
-            genome_config=cfg.genome_config,
-            data_config=data_config,
-            sampler_config=sampler_config,
-            test_fold=test_fold,
-            val_fold=val_fold,
-            seed=args.seed,
-        )
-        quantile_dm.prepare_data()
-        quantile_dm.setup()
-        phase2_pseudocount = resolve_noise_floor_pseudocount(
-            quantile_dm,
-            quantile=args.phase2_pseudocount_quantile,
-            n_samples=args.phase2_pseudocount_samples,
-            seed=args.seed,
-        )
-        del quantile_dm
-
     # Phase-2 ModelConfig: same architecture as phase 1, swap loss + metrics
     # to the differential pair, freeze bias_model via FreezeSpec (the
     # PretrainedConfig.freeze field was removed in the marcin freeze refactor).
@@ -370,17 +320,6 @@ def main() -> None:
     model_config = ModelConfig(
         name=model_name,
         model_cls=cfg.model_config_.model_cls,
-        loss_cls="cerberus.loss.DifferentialCountLoss",
-        loss_args={
-            "cond_a_idx": args.cond_a_idx,
-            "cond_b_idx": args.cond_b_idx,
-            "delta_count_pseudocount": phase2_pseudocount,
-        },
-        metrics_cls="cerberus.models.bpnet.DifferentialBPNetMetricCollection",
-        metrics_args={
-            "cond_a_idx": args.cond_a_idx,
-            "cond_b_idx": args.cond_b_idx,
-        },
         model_args=dict(cfg.model_config_.model_args),
         pretrained=[
             PretrainedConfig(
@@ -395,7 +334,13 @@ def main() -> None:
             ),
         ],
         freeze=[FreezeSpec(pattern="bias_model", eval_mode=True)],
-        count_pseudocount=phase2_pseudocount,
+        **phase2_objective(
+            args.cond_a_idx,
+            args.cond_b_idx,
+            override=args.phase2_pseudocount_override,
+            quantile=args.phase2_pseudocount_quantile,
+            n_samples=args.phase2_pseudocount_samples,
+        ),
     )
 
     train_config = TrainConfig(
@@ -417,14 +362,11 @@ def main() -> None:
         gradient_clip_val=None,
     )
 
-    devices = _parse_devices(args.devices)
     accelerator = args.accelerator
     if accelerator == "auto" and torch.backends.mps.is_available():
         accelerator = "mps"
-    precision_kwargs = get_precision_kwargs(args.precision, accelerator, devices)
-    precision_kwargs = _select_phase2_strategy(precision_kwargs)
+    precision_kwargs = phase2_precision(args.precision, accelerator, args.devices)
 
-    logger.info("Phase-1 hparams: %s", hparams)
     logger.info("Phase-1 model: %s", phase1_model)
     logger.info("Phase-2 peaks: %s", peaks_path)
     logger.info("Phase-2 output: %s", output_root)
@@ -438,8 +380,7 @@ def main() -> None:
     if args.accessibility_count_head_only:
         callbacks.append(AccessibilityCountHeadOnly())
 
-    train_fn = train_multi if args.multi else train_single
-    train_fn(
+    train_single(
         genome_config=cfg.genome_config,
         data_config=data_config,
         sampler_config=sampler_config,
@@ -459,8 +400,44 @@ def main() -> None:
         **precision_kwargs,
     )
 
-    if int(os.environ.get("LOCAL_RANK", 0)) == 0:
-        _export_accessibility_checkpoints(output_root)
+
+def main() -> None:
+    cerberus.setup_logging()
+    args = get_args()
+    if args.multi and args.phase1_model is not None:
+        raise ValueError("--multi cannot share one --phase1-model across folds")
+
+    first = 0 if args.multi else args.phase1_fold
+    cfg, model = _phase1(args, first)
+    fold_args = cfg.genome_config.fold_args
+    if args.multi:
+        pairs = fold_pairs(fold_args["k"])
+        sources = [(cfg, model)] + [
+            _phase1(args, test, cfg.genome_config) for test, _ in pairs[1:]
+        ]
+        for (test, val), (source, path) in zip(pairs, sources, strict=True):
+            genome = source.genome_config
+            if genome.fold_args["k"] != len(pairs) or resolve_folds(genome) != (
+                test,
+                val,
+            ):
+                raise ValueError(
+                    f"Phase 1 split in {path} does not match test={test}, val={val}"
+                )
+    else:
+        pairs = [resolve_folds(cfg.genome_config, fold_args.get("test_fold", first))]
+        sources = [(cfg, model)]
+
+    output_root = args.output_dir.resolve() / (
+        "multi-fold" if args.multi else "single-fold"
+    )
+    for (test, val), (source, path) in zip(pairs, sources, strict=True):
+        _train_fold(args, output_root, source, path, test, val)
+
+    if rank_zero_only.rank == 0:
+        export_accessibility_checkpoints(
+            [output_root / f"fold_{test}" for test, _ in pairs]
+        )
         logger.info("Phase-2 differential ChromBPNet complete: %s", output_root)
 
 

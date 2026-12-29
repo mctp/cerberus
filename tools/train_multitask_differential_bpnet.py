@@ -29,48 +29,48 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import gzip
 import logging
-import os
 import subprocess
 import sys
 from pathlib import Path
 from pprint import pformat
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import torch
+from _differential_cli import check_phase_split, phase2_objective, phase2_precision
+from _fold_cli import add_fold_cli_args, fold_args_from_args
+from _multitask_inputs import prepare_peaks
+from _pseudocount_cli import (
+    add_pseudocount_cli_args,
+    resolve_count_pseudocount_from_args,
+)
+from lightning_fabric.utilities.rank_zero import rank_zero_only
 
-import cerberus
 from cerberus import (
     CerberusDataModule,
     setup_logging,
 )
 from cerberus.config import (
+    CerberusConfig,
     DataConfig,
+    GenomeConfig,
     ModelConfig,
     PretrainedConfig,
     SamplerConfig,
     TrainConfig,
 )
-from cerberus.datamodule import CerberusDataModule
 from cerberus.download import download_human_reference
-from cerberus.config import GenomeConfig
 from cerberus.genome import create_genome_config
-from cerberus.interval import Interval, merge_intervals
+from cerberus.interpret.references import dinucleotide_references
+from cerberus.model_ensemble import fold_log_dir
 from cerberus.models.bpnet import MultitaskBPNet
-from cerberus.pseudocount import resolve_noise_floor_pseudocount
-from cerberus.train import train_multi, train_single
+from cerberus.train import fold_pairs, train_multi, train_single
 from cerberus.utils import get_precision_kwargs
-
-from _fold_cli import add_fold_cli_args, fold_args_from_args
-from _pseudocount_cli import (
-    add_pseudocount_cli_args,
-    resolve_count_pseudocount_from_args,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +80,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 
-def _parse_alpha(value: str) -> "float | str":
+def _parse_alpha(value: str) -> float | str:
     if value == "adaptive":
         return "adaptive"
     try:
@@ -100,11 +100,18 @@ def get_args() -> argparse.Namespace:
     # --- Input data ---
     grp = p.add_argument_group("Input data")
     grp.add_argument("--bigwig-a", required=True, help="Depth-normalised bigwig for condition A")
-    grp.add_argument("--peaks-a", required=True, help="Peaks BED/narrowPeak for condition A")
-    grp.add_argument("--name-a", default="cond_a", help="Label for condition A")
+    grp.add_argument(
+        "--peaks", help="Use this shared BED unchanged for both conditions"
+    )
+    grp.add_argument("--peaks-a", help="Peaks BED/narrowPeak for condition A")
+    grp.add_argument(
+        "--name-a", help="Condition A (default: saved label on reuse, otherwise cond_a)"
+    )
     grp.add_argument("--bigwig-b", required=True, help="Depth-normalised bigwig for condition B")
-    grp.add_argument("--peaks-b", required=True, help="Peaks BED/narrowPeak for condition B")
-    grp.add_argument("--name-b", default="cond_b", help="Label for condition B")
+    grp.add_argument("--peaks-b", help="Peaks BED/narrowPeak for condition B")
+    grp.add_argument(
+        "--name-b", help="Condition B (default: saved label on reuse, otherwise cond_b)"
+    )
 
     # --- Genome ---
     grp = p.add_argument_group("Genome")
@@ -200,11 +207,18 @@ def get_args() -> argparse.Namespace:
     grp = p.add_argument_group("Workflow control")
     grp.add_argument("--skip-phase1", action="store_true",
                      help="Skip Phase 1; load existing model from --phase1-dir")
-    grp.add_argument("--phase1-dir", default=None,
-                     help="Existing Phase 1 directory holding fold_<test-fold>/model.pt "
-                          "(fold_0/model.pt with --multi), or the directory that "
-                          "holds model.pt (used with --skip-phase1)")
-    grp.add_argument("--skip-phase2", action="store_true")
+    grp.add_argument(
+        "--phase1-dir",
+        default=None,
+        help="Existing Phase 1 directory holding fold_<test-fold>/model.pt "
+        "(one checkpoint per fold with --multi), or the directory that "
+        "holds model.pt (used with --skip-phase1)",
+    )
+    grp.add_argument(
+        "--skip-phase2",
+        action="store_true",
+        help="Stop after Phase 1, or reuse the saved Phase 2 model with --interpret",
+    )
 
     # --- Interpretation ---
     grp = p.add_argument_group("Interpretation (DeepLIFTSHAP + TF-MoDISco)")
@@ -212,68 +226,103 @@ def get_args() -> argparse.Namespace:
     grp.add_argument("--n-interp", type=int, default=2000,
                      help="Number of test peaks for attribution")
     grp.add_argument("--interp-batch-size", type=int, default=32)
-    grp.add_argument("--dls-n-baselines", type=int, default=20,
-                     help="Number of dinucleotide-shuffled baselines per sequence")
+    grp.add_argument(
+        "--dls-n-baselines",
+        type=int,
+        default=20,
+        help="Number of baselines per sequence",
+    )
+    grp.add_argument(
+        "--dls-reference",
+        choices=("blocks", "dinucleotide"),
+        default="blocks",
+        help="Shuffle non-overlapping pairs (historical default) or preserve all adjacent dinucleotide counts",
+    )
     grp.add_argument("--meme-db", default=None,
                      help="MEME database for TF-MoDISco motif matching")
     grp.add_argument("--modisco-window", type=int, default=400)
     grp.add_argument("--max-seqlets", type=int, default=2000)
 
-    return p.parse_args()
+    args = p.parse_args()
+    if not args.peaks and not (args.peaks_a and args.peaks_b):
+        p.error("Provide --peaks or both --peaks-a and --peaks-b")
+    return args
 
 
 # ---------------------------------------------------------------------------
 # Utilities
 # ---------------------------------------------------------------------------
 
-# This script accepts two peak files (one per condition), but the existing
-# Cerberus peak sampler API expects a single ``intervals_path``.  Single-task
-# training tools can pass their one peak file straight through to the sampler;
-# the differential workflow cannot.  We therefore read the raw intervals from
-# both inputs, merge them into a union peak set, and write a temporary BED that
-# both Phase 1 and Phase 2 can sample from consistently.
+def _condition_indices(args: argparse.Namespace) -> tuple[int, int]:
+    """Map the requested B - A contrast to the extractor's sorted channel order."""
+    channels = sorted((args.name_a, args.name_b))
+    if not channels[0] or channels[0] == channels[1]:
+        raise ValueError("--name-a and --name-b must be distinct, non-empty labels")
+    return channels.index(args.name_a), channels.index(args.name_b)
 
 
-def _read_bed_intervals(path: "str | Path") -> list[Interval]:
-    """Read chrom/start/end from a BED or narrowPeak file (plain or .gz)."""
-    path = Path(path)
-    open_fn = gzip.open if path.name.endswith(".gz") else open
-    intervals: list[Interval] = []
-    with open_fn(path, "rt") as fh:
-        for line in fh:
-            line = line.strip()
-            if not line or line.startswith("#") or line.startswith("track"):
-                continue
-            cols = line.split("\t")
-            if len(cols) >= 3:
-                try:
-                    intervals.append(Interval(cols[0], int(cols[1]), int(cols[2])))
-                except ValueError:
-                    continue
-    return intervals
+def _model_args(args: argparse.Namespace) -> dict:
+    """Build the same BPNet for both phases and for bare weights."""
+    activation = "gelu" if args.stable else "relu"
+    return {
+        "output_channels": sorted((args.name_a, args.name_b)),
+        "filters": args.filters,
+        "n_dilated_layers": args.n_layers,
+        "conv_kernel_size": 21,
+        "dil_kernel_size": 3,
+        "profile_kernel_size": 75,
+        "activation": activation,
+        "weight_norm": args.stable,
+        "residual_architecture": args.residual_architecture,
+    }
 
 
-def _merge_and_write_peaks(peaks_a: Path, peaks_b: Path, out_bed: Path) -> Path:
-    """Merge peaks from both conditions and write a 3-column BED file."""
-    ivs_a = _read_bed_intervals(peaks_a)
-    ivs_b = _read_bed_intervals(peaks_b)
-    merged = merge_intervals(ivs_a + ivs_b)
-    with open(out_bed, "w") as fh:
-        for iv in merged:
-            fh.write(f"{iv.chrom}\t{iv.start}\t{iv.end}\n")
-    logger.info(
-        "Merged %d + %d peaks → %d non-overlapping regions → %s",
-        len(ivs_a), len(ivs_b), len(merged), out_bed,
-    )
-    return out_bed
+def _reuse_conditions(args: argparse.Namespace, source: CerberusConfig | None) -> None:
+    """Recover the trained B minus A direction before using either head."""
+    if source is None:
+        if args.name_a is None or args.name_b is None:
+            raise ValueError("Weights without hparams require --name-a and --name-b")
+        _condition_indices(args)
+        return
 
+    model = source.model_config_
+    channels = model.model_args["output_channels"]
+    if args.skip_phase2:
+        if args.name_a is None or args.name_b is None:
+            loss = model.loss_args
+            if {loss.get("cond_a_idx"), loss.get("cond_b_idx")} != {0, 1}:
+                raise ValueError(
+                    "Missing Phase 2 contrast. Supply --name-a and --name-b."
+                )
+            if args.name_a is None:
+                args.name_a = channels[loss["cond_a_idx"]]
+            if args.name_b is None:
+                args.name_b = channels[loss["cond_b_idx"]]
+    else:
+        # Phase 1 has no contrast. Preserve the identity of both pretrained heads.
+        names = {
+            path.resolve(): name for name, path in source.data_config.targets.items()
+        }
 
-def _checkpoint_fold(args: argparse.Namespace) -> int:
-    """Fold whose ``model.pt`` the next step reads.
+        def label(track: str, requested: str | None) -> str:
+            saved = names.get(Path(track).resolve())
+            if requested is None:
+                if saved is None:
+                    raise ValueError(
+                        "New Phase 1 track paths require --name-a and --name-b"
+                    )
+                return saved
+            if saved is not None and requested != saved:
+                raise ValueError(
+                    f"{track} belongs to {saved!r} in Phase 1, not {requested!r}"
+                )
+            return requested
 
-    The test fold of a single-fold run; fold 0 of a ``--multi`` run.
-    """
-    return 0 if args.multi else args.test_fold
+        args.name_a = label(args.bigwig_a, args.name_a)
+        args.name_b = label(args.bigwig_b, args.name_b)
+    _condition_indices(args)
+    if sorted((args.name_a, args.name_b)) != channels:
+        raise ValueError(f"Requested conditions do not match saved channels {channels}")
 
 
 def _find_phase1_checkpoint(phase1_dir: Path, fold: int) -> Path:
@@ -290,14 +339,21 @@ def _find_phase1_checkpoint(phase1_dir: Path, fold: int) -> Path:
     fold_name = f"fold_{fold}"
     if (root / "model.pt").is_file() and not root.name.startswith("fold_"):
         return root / "model.pt"
+    direct = root / fold_name / "model.pt"
+    if direct.is_file():
+        return direct
     candidates = [
         path
-        for path in sorted(root.glob("**/model.pt"))
+        for path in root.rglob("model.pt")
         if fold_name in (root.name, *path.relative_to(root).parts)
     ]
     if not candidates:
         raise FileNotFoundError(
             f"No model.pt of test fold {fold} ({fold_name}/) found under {phase1_dir}"
+        )
+    if len(candidates) > 1:
+        raise ValueError(
+            f"Multiple checkpoints for {fold_name} under {root}. Select a single run directory."
         )
     return candidates[0]
 
@@ -383,19 +439,6 @@ def run_phase1(args: argparse.Namespace, merged_peaks: Path, output_dir: Path,
         gradient_clip_val=None,
     )
 
-    activation = "gelu" if args.stable else "relu"
-    model_args: dict = {
-        "output_channels": [args.name_a, args.name_b],
-        "filters": args.filters,
-        "n_dilated_layers": args.n_layers,
-        "conv_kernel_size": 21,
-        "dil_kernel_size": 3,
-        "profile_kernel_size": 75,
-        "activation": activation,
-        "weight_norm": args.stable,
-        "residual_architecture": args.residual_architecture,
-    }
-
     model_config = ModelConfig(
         name="MultitaskBPNet",
         model_cls="cerberus.models.bpnet.MultitaskBPNet",
@@ -403,26 +446,20 @@ def run_phase1(args: argparse.Namespace, merged_peaks: Path, output_dir: Path,
         loss_args={"alpha": args.alpha, "beta": 1.0},
         metrics_cls="cerberus.models.bpnet.BPNetMetricCollection",
         metrics_args={},
-        model_args=model_args,
+        model_args=_model_args(args),
         pretrained=[],
         count_pseudocount=resolve_count_pseudocount_from_args(
-            args, bin_size=1, target_scale=args.target_scale,
+            args,
+            bin_size=1,
+            target_scale=args.target_scale,
         ),
     )
-
-    # Parse devices
-    devices = args.devices
-    if devices != "auto":
-        try:
-            devices = int(devices)
-        except ValueError:
-            pass
 
     accelerator = args.accelerator
     if accelerator == "auto" and torch.backends.mps.is_available():
         accelerator = "mps"
 
-    precision_kwargs = get_precision_kwargs(args.precision, accelerator, devices)
+    precision_kwargs = get_precision_kwargs(args.precision, accelerator, args.devices)
 
     logger.info("Phase 1 config:\n%s", pformat(model_config))
 
@@ -460,23 +497,15 @@ def run_phase1(args: argparse.Namespace, merged_peaks: Path, output_dir: Path,
 # ---------------------------------------------------------------------------
 
 
-def _plot_phase2_losses(phase2_dir: Path) -> None:
-    """Plot Phase 2 train/val delta loss from the CSVLogger metrics file.
-
-    The standard ``train_single`` / ``train_multi`` path logs metrics via a
-    CSVLogger under ``<phase2_dir>/<name>/version_<n>/metrics.csv``. We pick
-    the newest ``metrics.csv`` under ``phase2_dir`` to stay agnostic to the
-    exact nested layout (single-fold vs. multi-fold).
-    """
-    metrics_paths = sorted(
-        phase2_dir.glob("**/metrics.csv"),
-        key=lambda p: p.stat().st_mtime,
-        reverse=True,
-    )
-    if not metrics_paths:
-        logger.warning("Phase 2 metrics not found under %s — skipping plot.", phase2_dir)
+def _plot_phase2_losses(fold_dir: Path, plots_dir: Path) -> None:
+    """Plot only the Lightning version that produced this fold's weights."""
+    if not (fold_dir / "model.json").is_file():
+        logger.warning("No published Phase 2 model at %s", fold_dir)
         return
-    csv_path = metrics_paths[0]
+    csv_path = fold_log_dir(fold_dir) / "metrics.csv"
+    if not csv_path.is_file():
+        logger.warning("Phase 2 metrics not found at %s", csv_path)
+        return
     df = pd.read_csv(csv_path)
     fig, axes = plt.subplots(1, 2, figsize=(12, 4))
 
@@ -498,22 +527,11 @@ def _plot_phase2_losses(phase2_dir: Path) -> None:
     fig.suptitle("Phase 2: Differential fine-tuning losses", fontsize=12)
     fig.tight_layout()
 
-    plots_dir = phase2_dir / "plots"
     plots_dir.mkdir(exist_ok=True)
     out_path = plots_dir / "phase2_losses.png"
     fig.savefig(out_path, dpi=150, bbox_inches="tight")
     plt.close(fig)
     logger.info("Phase 2 loss plot saved to %s", out_path)
-
-
-def _select_phase2_strategy(precision_kwargs: dict) -> dict:
-    """Phase 2 supervises only the count-head delta — the profile heads
-    receive no gradient. DDP therefore needs ``find_unused_parameters=True``;
-    override the single-GPU default from :func:`get_precision_kwargs`."""
-    strategy = precision_kwargs.get("strategy")
-    if strategy == "ddp_find_unused_parameters_false":
-        return {**precision_kwargs, "strategy": "ddp_find_unused_parameters_true"}
-    return precision_kwargs
 
 
 def run_phase2(
@@ -525,7 +543,7 @@ def run_phase2(
 ) -> Path:
     """Fine-tune with DifferentialCountLoss via the standard cerberus pipeline.
 
-    Phase 2 is a regular ``train_single`` / ``train_multi`` call with a
+    Phase 2 calls ``train_single`` for each matching Phase 1 fold with a
     :class:`DifferentialCountLoss` ``ModelConfig`` that lists the Phase 1
     checkpoint under ``pretrained=[PretrainedConfig(...)]``. The per-peak
     log fold-change target is derived inline inside the loss from the two-channel
@@ -565,86 +583,14 @@ def run_phase2(
         },
     )
 
-    # 2. Resolve Phase 2 pseudocount.  Unlike Phase 1's log(0)-avoidance offset,
-    # this is an empirical-Bayes shrinkage prior: per-channel quantile of
-    # training-region length-summed counts (max across channels so the deeper
-    # condition's noise floor still gets shrunk).  The override flag is a
-    # debugging / reproducibility escape hatch.
-    if args.phase2_pseudocount_override is not None:
-        phase2_pseudocount = args.phase2_pseudocount_override
-        logger.info(
-            "Phase 2: using pseudocount override %.4f (scaled units)",
-            phase2_pseudocount,
-        )
-    else:
-        logger.info(
-            "Phase 2: deriving noise-floor pseudocount from training data "
-            "(quantile=%.2f, n_samples=%d, seed=%s)",
-            args.phase2_pseudocount_quantile,
-            args.phase2_pseudocount_samples,
-            args.seed,
-        )
-        # Throwaway datamodule: ``resolve_noise_floor_pseudocount`` only reads
-        # the training fold's per-channel count distribution.  Keeping this
-        # separate from the datamodule ``train_single`` builds avoids leaking
-        # extra setup/state into the training call below.
-        #
-        # TODO(ddp-waste): under DDP every rank repeats this sampling
-        # independently.  The result is deterministic across ranks (fixed
-        # ``seed``), so this is wasteful but not incorrect.  ``prepare_data``
-        # also runs once per rank, which risks a write race on any cache files
-        # it produces.  A cleaner pattern would be: compute on rank 0, then
-        # broadcast the scalar -- but torch.distributed is not initialised yet
-        # at this point in the tool.  Use --phase2-pseudocount-override to
-        # bypass the redundant work when running multi-rank.
-        quantile_datamodule = CerberusDataModule(
-            genome_config=genome_config,
-            data_config=data_config,
-            sampler_config=sampler_config,
-            seed=args.seed,
-        )
-        quantile_datamodule.prepare_data()
-        # ``setup()`` is called with no overrides: ``compute_count_quantile_-
-        # samples`` reads the train dataset's sampler directly without
-        # iterating a DataLoader, so batch_size / num_workers / in_memory
-        # are irrelevant here.  The defaults (batch_size=1, num_workers=0,
-        # in_memory=False) avoid both worker forking and any RAM caching.
-        quantile_datamodule.setup()
-        phase2_pseudocount = resolve_noise_floor_pseudocount(
-            quantile_datamodule,
-            quantile=args.phase2_pseudocount_quantile,
-            n_samples=args.phase2_pseudocount_samples,
-            seed=args.seed,
-        )
-        del quantile_datamodule
+    a, b = _condition_indices(args)
 
-    # 3. Phase 2 model: same architecture as Phase 1, loaded from the Phase 1
+    # Phase 2 model: same architecture as Phase 1, loaded from the Phase 1
     #    checkpoint via ``pretrained=[PretrainedConfig(...)]``.
-    activation = "gelu" if args.stable else "relu"
-    model_args: dict = {
-        "output_channels": [args.name_a, args.name_b],
-        "filters": args.filters,
-        "n_dilated_layers": args.n_layers,
-        "conv_kernel_size": 21,
-        "dil_kernel_size": 3,
-        "profile_kernel_size": 75,
-        "activation": activation,
-        "weight_norm": args.stable,
-        "residual_architecture": args.residual_architecture,
-    }
-
     model_config = ModelConfig(
         name="MultitaskBPNet_Phase2",
         model_cls="cerberus.models.bpnet.MultitaskBPNet",
-        loss_cls="cerberus.loss.DifferentialCountLoss",
-        loss_args={
-            "cond_a_idx": 0,
-            "cond_b_idx": 1,
-            "delta_count_pseudocount": phase2_pseudocount,
-        },
-        metrics_cls="cerberus.models.bpnet.DifferentialBPNetMetricCollection",
-        metrics_args={"cond_a_idx": 0, "cond_b_idx": 1},
-        model_args=model_args,
+        model_args=_model_args(args),
         pretrained=[
             PretrainedConfig(
                 weights_path=str(phase1_model_path),
@@ -652,7 +598,13 @@ def run_phase2(
                 target=None,
             )
         ],
-        count_pseudocount=phase2_pseudocount,
+        **phase2_objective(
+            a,
+            b,
+            override=args.phase2_pseudocount_override,
+            quantile=args.phase2_pseudocount_quantile,
+            n_samples=args.phase2_pseudocount_samples,
+        ),
     )
 
     # 4. Phase 2 training hyperparameters.
@@ -682,31 +634,17 @@ def run_phase2(
         gradient_clip_val=None,
     )
 
-    # 5. Parse devices / accelerator / precision.
-    devices = args.devices
-    if devices != "auto":
-        try:
-            devices = int(devices)
-        except ValueError:
-            pass
     accelerator = args.accelerator
     if accelerator == "auto" and torch.backends.mps.is_available():
         accelerator = "mps"
 
-    precision_kwargs = get_precision_kwargs(args.precision, accelerator, devices)
-    precision_kwargs = _select_phase2_strategy(precision_kwargs)
+    precision_kwargs = phase2_precision(args.precision, accelerator, args.devices)
 
     logger.info("Phase 2 config:\n%s", pformat(model_config))
 
-    train_fn = train_multi if args.multi else train_single
-    # A single-fold run trains on the folds the flags name; train_multi
-    # walks every fold and takes neither.
-    fold_kwargs = (
-        {}
-        if args.multi
-        else {"test_fold": args.test_fold, "val_fold": args.val_fold}
-    )
-    train_fn(
+    train_single(
+        test_fold=args.test_fold,
+        val_fold=args.val_fold,
         genome_config=genome_config,
         data_config=data_config,
         sampler_config=sampler_config,
@@ -720,15 +658,14 @@ def run_phase2(
         val_batch_size=args.phase2_batch_size * 4,
         enable_progress_bar=not args.silent,
         seed=args.seed,
-        **fold_kwargs,
         **precision_kwargs,
     )
 
-    # 6. Plot losses (rank 0 only — avoid NFS read races).
-    if int(os.environ.get("LOCAL_RANK", 0)) == 0:
-        _plot_phase2_losses(phase2_dir)
+    if rank_zero_only.rank == 0:
+        fold_dir = phase2_dir / f"fold_{args.test_fold}"
+        _plot_phase2_losses(fold_dir, (fold_dir if args.multi else phase2_dir) / "plots")
 
-    return _find_phase1_checkpoint(phase2_dir, _checkpoint_fold(args))
+    return _find_phase1_checkpoint(phase2_dir, args.test_fold)
 
 
 # ---------------------------------------------------------------------------
@@ -736,8 +673,10 @@ def run_phase2(
 # ---------------------------------------------------------------------------
 
 
-def _dinuc_shuffle(seq_1hot: np.ndarray, n: int, rng: np.random.Generator) -> np.ndarray:
-    """Dinucleotide-shuffle a (4, L) one-hot array *n* times.
+def _block_shuffle(
+    seq_1hot: np.ndarray, n: int, rng: np.random.Generator
+) -> np.ndarray:
+    """Shuffle disjoint two-base blocks, preserving the historical baseline.
 
     Returns (n, 4, L) shuffled sequences.
     """
@@ -765,6 +704,7 @@ def run_interpretation(
     merged_peaks: Path,
     output_dir: Path,
     genome_config: GenomeConfig,
+    source: CerberusConfig | None = None,
 ) -> None:
     """Compute DeepLIFTSHAP attributions and run TF-MoDISco."""
     try:
@@ -779,6 +719,8 @@ def run_interpretation(
     from cerberus.interpret import AttributionTarget
 
     interp_dir = output_dir / "interpretation"
+    if args.multi:
+        interp_dir /= f"fold_{args.test_fold}"
     interp_dir.mkdir(parents=True, exist_ok=True)
 
     device = torch.device(
@@ -788,21 +730,17 @@ def run_interpretation(
     )
     logger.info("Interpretation device: %s", device)
 
-    # 1. Load Phase 2 model
-    activation = "gelu" if args.stable else "relu"
-    model = MultitaskBPNet(
-        output_channels=[args.name_a, args.name_b],
-        input_len=args.input_len,
-        output_len=args.output_len,
-        filters=args.filters,
-        n_dilated_layers=args.n_layers,
-        conv_kernel_size=21,
-        dil_kernel_size=3,
-        profile_kernel_size=75,
-        activation=activation,
-        weight_norm=args.stable,
-        residual_architecture=args.residual_architecture,
-    )
+    # Reuse the saved architecture as well as its channel order.
+    if source is not None:
+        model_args = source.model_config_.model_args
+        input_len, output_len = (
+            source.data_config.input_len,
+            source.data_config.output_len,
+        )
+    else:
+        model_args = _model_args(args)
+        input_len, output_len = args.input_len, args.output_len
+    model = MultitaskBPNet(input_len=input_len, output_len=output_len, **model_args)
     state_dict = torch.load(phase2_model_path, map_location="cpu")
     model.load_state_dict(state_dict)
     model.eval().to(device)
@@ -811,7 +749,7 @@ def run_interpretation(
     diff_target = AttributionTarget(
         model=model,
         reduction="delta_log_counts",
-        channels=(0, 1),
+        channels=_condition_indices(args),
     )
     diff_target.eval().to(device)
 
@@ -825,19 +763,19 @@ def run_interpretation(
             args.name_a: args.bigwig_a,
             args.name_b: args.bigwig_b,
         },
-        input_len=args.input_len,
-        output_len=args.output_len,
+        input_len=input_len,
+        output_len=output_len,
         max_jitter=0,
         output_bin_size=1,
         encoding="ACGT",
         log_transform=False,
-        reverse_complement=False,   # no RC augmentation for attribution
+        reverse_complement=False,  # no RC augmentation for attribution
         use_sequence=True,
         target_scale=args.target_scale,
     )
     sampler_config = SamplerConfig(
         sampler_type="peak",
-        padded_size=args.input_len,
+        padded_size=input_len,
         sampler_args={
             "intervals_path": str(merged_peaks),
             "background_ratio": 0.0,
@@ -847,12 +785,14 @@ def run_interpretation(
         genome_config=genome_config,
         data_config=data_config,
         sampler_config=sampler_config,
+        test_fold=args.test_fold,
+        val_fold=args.val_fold,
         seed=args.seed,
     )
-    datamodule.batch_size = args.interp_batch_size
-    datamodule.num_workers = args.num_workers
     datamodule.prepare_data()
-    datamodule.setup("test")
+    datamodule.setup(
+        "test", val_batch_size=args.interp_batch_size, num_workers=args.num_workers
+    )
 
     # 5. Collect attributions
     rng = np.random.default_rng(args.seed)
@@ -872,18 +812,22 @@ def run_interpretation(
         for i in range(ohe.shape[0]):
             if n_done >= args.n_interp:
                 break
-            seq_np = ohe[i].cpu().numpy()           # (4, L)
-            baselines_np = _dinuc_shuffle(seq_np, args.dls_n_baselines, rng)  # (N, 4, L)
+            seq_np = ohe[i].cpu().numpy()  # (4, L)
+            if args.dls_reference == "dinucleotide":
+                baselines_np = dinucleotide_references(
+                    seq_np, n=args.dls_n_baselines, seed=args.seed + n_done
+                )
+            else:
+                baselines_np = _block_shuffle(seq_np, args.dls_n_baselines, rng)
 
-            seq_t = ohe[i : i + 1].expand(args.dls_n_baselines, -1, -1).to(device)  # (N, 4, L)
-            baselines_t = torch.from_numpy(baselines_np).to(device)
-
+            # DeepLiftShap pairs each input with every baseline and averages
+            # the results. Expanding the input here repeats that work n times.
             with torch.enable_grad():
-                attr = dls.attribute(seq_t, baselines=baselines_t)  # (N, 4, L)
-
-            attr_mean = attr.mean(dim=0, keepdim=True)  # (1, 4, L)
-            batch_attrs.append(attr_mean)
-            all_ohe.append(seq_np[np.newaxis])          # (1, 4, L)
+                attr = dls.attribute(
+                    ohe[i : i + 1], baselines=torch.from_numpy(baselines_np).to(device)
+                )
+            batch_attrs.append(attr.detach())
+            all_ohe.append(seq_np[np.newaxis])
             n_done += 1
 
         if batch_attrs:
@@ -936,10 +880,11 @@ def run_interpretation(
 def main() -> None:
     setup_logging()
     args = get_args()
-
-    logger.info("=== Multitask-Differential BPNet ===")
-    logger.info("Condition A: %s  bw=%s  peaks=%s", args.name_a, args.bigwig_a, args.peaks_a)
-    logger.info("Condition B: %s  bw=%s  peaks=%s", args.name_b, args.bigwig_b, args.peaks_b)
+    reuse_phase2 = args.skip_phase2 and args.interpret
+    if not (args.skip_phase1 or reuse_phase2):
+        args.name_a = "cond_a" if args.name_a is None else args.name_a
+        args.name_b = "cond_b" if args.name_b is None else args.name_b
+        _condition_indices(args)
 
     data_dir = Path(args.data_dir).resolve()
     data_dir.mkdir(parents=True, exist_ok=True)
@@ -975,51 +920,57 @@ def main() -> None:
         exclude_intervals=exclude_intervals,
     )
 
-    # --- Merge peaks ---
-    merged_bed = output_dir / "merged_peaks.bed"
-    if not merged_bed.exists():
-        _merge_and_write_peaks(Path(args.peaks_a), Path(args.peaks_b), merged_bed)
-    else:
-        logger.info("Using existing merged peaks: %s", merged_bed)
+    merged_bed = prepare_peaks(args.peaks, [args.peaks_a, args.peaks_b], output_dir)
+    logger.info("Shared regions: %s", merged_bed)
 
-    # --- Phase 1 ---
-    if args.skip_phase1:
+    if reuse_phase2:
+        source = output_dir / "phase2" / ("multi-fold" if args.multi else "single-fold")
+    elif args.skip_phase1:
         if not args.phase1_dir:
             raise ValueError("--phase1-dir required when --skip-phase1 is set")
-        phase1_dir = Path(args.phase1_dir)
+        source = Path(args.phase1_dir)
     else:
-        phase1_dir = run_phase1(args, merged_bed, output_dir, genome_config, data_dir)
+        source = run_phase1(args, merged_bed, output_dir, genome_config, data_dir)
 
-    # Phase 2 reads rank-0-only outputs (``model.pt``) from Phase 1.
-    # ``_train`` ends with a ``torch.distributed`` barrier so every rank
-    # observes the checkpoint before this glob runs.
-    phase1_model_path = _find_phase1_checkpoint(phase1_dir, _checkpoint_fold(args))
-    logger.info("Phase 1 model: %s", phase1_model_path)
-
-    # --- Phase 2 ---
-    phase2_root = output_dir / "phase2" / ("multi-fold" if args.multi else "single-fold")
-    if not args.skip_phase2:
-        phase2_model_path = run_phase2(
-            args, phase1_model_path, merged_bed, output_dir, genome_config
+    if args.skip_phase2 and not args.interpret:
+        return
+    pairs = (
+        fold_pairs(args.num_folds) if args.multi else [(args.test_fold, args.val_fold)]
+    )
+    phase = 2 if args.skip_phase2 else 1
+    if args.multi and (source / "model.pt").is_file():
+        raise ValueError(
+            f"--multi needs a separate Phase {phase} checkpoint in each fold directory"
         )
-    else:
-        if not phase2_root.exists():
-            raise FileNotFoundError(
-                f"--skip-phase2 set but {phase2_root} not found"
+    folds = []
+    for test, val in pairs:
+        fold = argparse.Namespace(**vars(args))
+        fold.test_fold, fold.val_fold = test, val
+        path = _find_phase1_checkpoint(source, test)
+        saved = None
+        if reuse_phase2 or args.skip_phase1:
+            saved = check_phase_split(
+                path, genome_config, test, val, multi=args.multi, phase=phase
             )
-        phase2_model_path = _find_phase1_checkpoint(
-            phase2_root, _checkpoint_fold(args)
+            _reuse_conditions(fold, saved)
+        folds.append((fold, path, saved))
+    if len({(fold.name_a, fold.name_b) for fold, _, _ in folds}) != 1:
+        raise ValueError("The requested folds disagree on the B minus A contrast")
+    for fold, path, saved in folds:
+        logger.info(
+            "Fold %d contrast: %s minus %s", fold.test_fold, fold.name_b, fold.name_a
         )
-        logger.info("Skipping Phase 2; using existing %s", phase2_model_path)
-
-    # --- Interpretation ---
-    # DDP re-runs main() on every rank after trainer.fit().  Guard single-rank
-    # work (attribution + TF-MoDISco) to LOCAL_RANK 0 to avoid NFS lock races.
-    local_rank = int(os.environ.get("LOCAL_RANK", 0))
-    if args.interpret and local_rank == 0:
-        run_interpretation(
-            args, phase2_model_path, merged_bed, output_dir, genome_config
-        )
+        if not reuse_phase2:
+            path = run_phase2(fold, path, merged_bed, output_dir, genome_config)
+        if args.interpret and rank_zero_only.rank == 0:
+            run_interpretation(
+                fold,
+                path,
+                merged_bed,
+                output_dir,
+                genome_config,
+                saved if reuse_phase2 else None,
+            )
 
     logger.info("=== Pipeline complete. Output: %s ===", output_dir)
 

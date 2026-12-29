@@ -381,7 +381,20 @@ stages around training, and the checks the entry runs before anything starts.
 `cerberus.fold_pairs(k)` returns the test and validation indices used by
 `run.multi`. With three folds these are `(0, 1)`, `(1, 2)` and `(2, 0)`.
 ChromBPNet computes its optional bias offset on the negative training
-regions of each split.
+regions of each split. Each differential trainer reads the matching
+Phase 1 checkpoint for that split. A single `--phase1-model` cannot be
+shared across a multi-fold run.
+
+Differential BPNet checks the weights it will actually use. With
+`--skip-phase1` it checks Phase 1 before fitting Phase 2. With
+`--skip-phase2 --interpret` it checks Phase 2 before interpretation.
+Every requested test fold, validation fold and partition must match before
+the first fold runs. Multi-fold reuse requires metadata for every model.
+A standalone single-fold model without metadata requires both condition
+names and the original architecture settings. Its split cannot be verified.
+The tool warns about this before using the weights.
+Older hparams can identify partition settings but cannot prove the
+original contents of a BED that was subsequently replaced.
 
 Use `cerberus.load_fold_config(Path("runs/demo/fold_0"))` to read the
 configuration of the exported weights during an extension. The runner
@@ -618,13 +631,42 @@ All tools support `--multi` (cross-validation), `--seed` (sampler seed), `--prec
 
 - **Phase 1 — multi-task absolute model.** Jointly trains a shared BPNet trunk on condition A and condition B with `MultitaskBPNetLoss` (per-condition profile + count heads). The trunk learns sequence features that matter for *both* conditions, not the confound of separately-trained solo models.
 - **Phase 2 — differential fine-tuning.** Reloads the Phase 1 checkpoint via `ModelConfig.pretrained=[PretrainedConfig(...)]` and fine-tunes with `DifferentialCountLoss`, which supervises the `delta_count_pseudocount`-shrunk predicted fold-change against the per-peak natural-log fold-change derived inline from the two-channel targets tensor. No offline precompute, no external log-fold-change table.
-- **Optional interpretation.** With `--interpret`, runs DeepLIFTSHAP on the fine-tuned model through `AttributionTarget(reduction="delta_log_counts", channels=(0, 1))` and pipes the result into TF-MoDISco.
+- **Optional interpretation.** With `--interpret`, runs DeepLIFTSHAP on the fine-tuned model through `AttributionTarget(reduction="delta_log_counts", channels=(a_idx, b_idx))` and pipes the result into TF-MoDISco.
 
 Both phases run on the standard `train_single` / `train_multi` pipeline. The companion library primitives are [MultitaskBPNet](models.md#multitaskbpnet), [MultitaskBPNetLoss](models.md#loss-multitaskbpnetloss), and [DifferentialCountLoss](models.md#differentialcountloss).
 
+Both phases and interpretation read the same regions. Give `--peaks-a` and
+`--peaks-b` to build a [consensus with summit positions](preprocessing.md#multi-task-bigwigs-and-peak-sets),
+or `--peaks shared.bed` to reuse an existing set unchanged.
+
+Signal tracks are sorted by name. For `--name-a LNCAP --name-b 22Rv1`
+the channel order is `[22Rv1, LNCAP]`. Loss, metrics and attribution all
+use channel 0 minus channel 1. In multi-fold mode, interpretation reads
+the test peaks of each model and writes `interpretation/fold_<i>/`.
+
+The original DeepLIFT-SHAP reference (`--dls-reference blocks`) permutes
+non-overlapping two-base blocks. Use `--dls-reference dinucleotide` to
+preserve the counts of all adjacent pairs with the shared reference generator.
+
 Phase 2 logs differential metrics via `DifferentialBPNetMetricCollection`: `mse_delta_log_counts`, `rmse_delta_log_counts`, and `pearson_delta_log_counts`. These score predictions in the same space `DifferentialCountLoss` optimises (the per-peak log fold-change), not the absolute log-counts. The val-end scatter is emitted as `val_delta_log_counts_scatter_epoch_NNN.png` accordingly.
 
-Phase 2's `delta_count_pseudocount` is derived from the training data by default (10th-percentile-per-channel of length-summed counts), via `cerberus.pseudocount.resolve_noise_floor_pseudocount`. Override with `--phase2-pseudocount-override SCALED_VALUE`.
+Both differential trainers use the same B minus A channel indices for loss
+and metrics. By default each fold estimates its own pseudocount from the
+training split. `--phase2-pseudocount-quantile` (default `0.10`) and
+`--phase2-pseudocount-samples` (default `2000`) control that estimate.
+`--phase2-pseudocount-override` sets a fixed value in scaled units.
+An explicit `0` skips estimation too.
+
+For `--skip-phase2 --interpret`, the saved Phase 2 model determines its
+architecture, window sizes and default contrast. If A was `LNCAP` and B
+was `22Rv1`, omitting the names still reads `22Rv1 − LNCAP`, even though
+the saved channels are sorted. Supply both saved labels in reverse order
+to reverse the contrast. Unknown labels and inconsistent directions across
+folds stop the run before interpretation. Reusing Phase 1 alone infers
+omitted names from the original BigWig paths. If the paths changed, give
+both names explicitly and keep each track paired with its label.
+A known Phase 1 file cannot be assigned to the other head. To reverse
+the Phase 2 training contrast, swap both names and their input tracks.
 
 ```bash
 # Single-fold two-condition training + interpretation in one call.
@@ -639,7 +681,7 @@ python tools/train_multitask_differential_bpnet.py \
 Output layout:
 ```
 models/foxa1_differential/
-├── merged_peaks.bed            # union of peaks-a + peaks-b
+├── merged_peaks.<hash>.narrowPeak.bed  # or .bed for plain BED inputs, omitted with --peaks
 ├── phase1/single-fold/         # standard train_single output
 │   └── fold_.../model.pt       # Phase 1 weights
 ├── phase2/single-fold/         # standard train_single output
@@ -654,12 +696,13 @@ Key flags (see `--help` for the full list):
 
 | Flag | Purpose |
 |---|---|
+| `--peaks` | Shared BED or narrowPeak, takes precedence over both per-condition files |
 | `--bigwig-a` / `--peaks-a` / `--name-a` | Condition A inputs and label |
 | `--bigwig-b` / `--peaks-b` / `--name-b` | Condition B inputs and label |
 | `--stable` | Phase 1 stable-mode overrides (AdamW + cosine + weight-norm + GELU) |
-| `--multi` | Cross-validation (both phases run `train_multi`) |
+| `--multi` | Use each Phase 1 fold for its matching Phase 2 fit and interpretation |
 | `--skip-phase1 --phase1-dir <path>` | Reuse an existing Phase 1 output |
-| `--skip-phase2` | Phase 1 + interpretation only |
+| `--skip-phase2` | Train Phase 1 only. With `--interpret`, read the existing Phase 2 model without retraining either phase. |
 | `--count-pseudocount` / `--pseudocount-reads` | Phase 1 pseudocount for `MultitaskBPNetLoss` (`log(count + pc)`-style offset, scaled units). Phase 2 derives its own noise-floor pseudocount from training data — see `--phase2-pseudocount-quantile` / `--phase2-pseudocount-override` |
 | `--phase2-pseudocount-override` | Bypass the data-derived Phase 2 noise-floor and pass an explicit scaled pseudocount to `DifferentialCountLoss` |
 | `--interpret` | Run DeepLIFTSHAP + TF-MoDISco on the Phase 2 model |

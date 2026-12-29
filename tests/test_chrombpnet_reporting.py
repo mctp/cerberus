@@ -109,3 +109,10 @@ def test_only_requested_fold_and_completed_version_are_reported(
     assert not (older / "chrombpnet_wo_bias.pt").exists()
     latest = new / "lightning_logs/version_1"
     plot.assert_called_once_with(latest / "metrics.csv", latest)
+
+    # Phase 2 uses the same receipt. Only its published version has a readable CSV.
+    from tools.train_multitask_differential_bpnet import _plot_phase2_losses
+
+    (latest / "metrics.csv").write_text("step,train_delta_loss,val_delta_loss\n1,0.2,0.4\n")
+    _plot_phase2_losses(new, tmp_path / "plots")
+    assert (tmp_path / "plots/phase2_losses.png").stat().st_size > 0

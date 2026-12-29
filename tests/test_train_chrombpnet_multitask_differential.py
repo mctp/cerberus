@@ -1,7 +1,7 @@
 """Tests for the ChromBPNet multi-task differential phase-2 trainer.
 
-Pins the small helpers (fold-dir resolution, model.pt discovery, DDP
-strategy promotion, accessibility-only export).  The end-to-end
+Pins the small helpers (fold-dir resolution, model.pt discovery, bias
+freezing, accessibility-only export).  The end-to-end
 ``train_single`` call is not exercised here -- it needs a real
 DataModule.
 """
@@ -18,35 +18,13 @@ _TOOLS_DIR = Path(__file__).resolve().parent.parent / "tools"
 if str(_TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(_TOOLS_DIR))
 
+from tools._chrombpnet_cli import export_accessibility_checkpoints  # noqa: E402
 from tools.train_chrombpnet_multitask_differential import (  # noqa: E402
-    _export_accessibility_checkpoints,
     _find_model_pt,
     _find_phase1_fold_dir,
     _freeze_accessibility_except_count_dense,
-    _parse_devices,
-    _select_phase2_strategy,
     _unwrap_compiled,
 )
-
-
-# ---------------------------------------------------------------------------
-# _parse_devices
-# ---------------------------------------------------------------------------
-
-
-def test_parse_devices_auto_passthrough():
-    assert _parse_devices("auto") == "auto"
-
-
-def test_parse_devices_int_string():
-    assert _parse_devices("2") == 2
-
-
-def test_parse_devices_passes_non_int_through():
-    """Lightning accepts comma-separated GPU lists like '0,1'; the parser
-    leaves anything non-integer as-is so Lightning can validate."""
-    assert _parse_devices("0,1") == "0,1"
-
 
 # ---------------------------------------------------------------------------
 # _find_phase1_fold_dir + _find_model_pt
@@ -87,33 +65,6 @@ def test_find_model_pt_falls_back_to_nested(tmp_path: Path):
 def test_find_model_pt_raises_when_absent(tmp_path: Path):
     with pytest.raises(FileNotFoundError):
         _find_model_pt(tmp_path)
-
-
-# ---------------------------------------------------------------------------
-# _select_phase2_strategy -- the DDP strategy promotion
-# ---------------------------------------------------------------------------
-
-
-def test_select_phase2_strategy_overrides_false_to_true():
-    """``DifferentialCountLoss`` leaves the profile heads unused under DDP,
-    which trips bucket rebuild errors unless find_unused_parameters=True."""
-    out = _select_phase2_strategy({"strategy": "ddp_find_unused_parameters_false"})
-    assert out["strategy"] == "ddp_find_unused_parameters_true"
-
-
-def test_select_phase2_strategy_passthrough_for_other_strategies():
-    """Single-GPU runs (strategy=auto) and explicitly-true configs
-    pass through unchanged."""
-    auto = {"strategy": "auto", "precision": "bf16-mixed"}
-    assert _select_phase2_strategy(auto) == auto
-    explicit_true = {"strategy": "ddp_find_unused_parameters_true"}
-    assert _select_phase2_strategy(explicit_true) == explicit_true
-
-
-def test_select_phase2_strategy_does_not_mutate_input():
-    base = {"strategy": "ddp_find_unused_parameters_false"}
-    _ = _select_phase2_strategy(base)
-    assert base["strategy"] == "ddp_find_unused_parameters_false"
 
 
 # ---------------------------------------------------------------------------
@@ -189,9 +140,87 @@ def test_export_accessibility_checkpoints_writes_chrombpnet_wo_bias(tmp_path: Pa
     }
     torch.save(full_state_dict, fold_dir / "model.pt")
 
-    _export_accessibility_checkpoints(tmp_path)
+    export_accessibility_checkpoints([fold_dir])
 
     out = fold_dir / "chrombpnet_wo_bias.pt"
     assert out.exists()
     acc_sd = torch.load(out, map_location="cpu", weights_only=True)
     assert set(acc_sd.keys()) == {"x"}
+
+
+def test_phase2_uses_matching_models_and_preserves_zero(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from cerberus.config import DataConfig
+    from tools import train_chrombpnet_multitask_differential as tool
+
+    peaks = tmp_path / "peaks.bed"
+    peaks.touch()
+    for i in range(3):
+        folder = tmp_path / f"fold_{i}"
+        folder.mkdir()
+        (folder / "hparams.yaml").touch()
+        (folder / "model.pt").touch()
+
+    def configuration(path, *, expected_genome: object = None):
+        i = int(path.name[-1])
+        return SimpleNamespace(
+            genome_config=SimpleNamespace(
+                fold_args={"k": 3, "test_fold": i, "val_fold": (i + 1) % 3}
+            ),
+            model_config_=SimpleNamespace(
+                name="MultitaskChromBPNet",
+                model_cls="cerberus.models.MultitaskChromBPNet",
+                model_args={},
+            ),
+            data_config=DataConfig.model_construct(input_len=256),
+        )
+
+    calls = []
+    monkeypatch.setattr(tool, "load_fold_config", configuration)
+    monkeypatch.setattr(tool, "export_accessibility_checkpoints", lambda out: None)
+    monkeypatch.setattr(tool, "train_single", lambda **kwargs: calls.append(kwargs))
+    argv = [
+        "phase2",
+        "--phase1-checkpoint-dir",
+        str(tmp_path),
+        "--output-dir",
+        str(tmp_path / "out"),
+        "--peaks",
+        str(peaks),
+        "--phase2-pseudocount-quantile",
+        "0.25",
+        "--phase2-pseudocount-samples",
+        "37",
+        "--cond-a-idx",
+        "1",
+        "--cond-b-idx",
+        "0",
+    ]
+    monkeypatch.setattr(sys, "argv", [*argv, "--multi"])
+    tool.main()
+    assert [(c["test_fold"], c["val_fold"]) for c in calls] == [(0, 1), (1, 2), (2, 0)]
+    for i, call in enumerate(calls):
+        config = call["model_config"]
+        assert config.loss_args["noise_floor"] == {"quantile": 0.25, "n_samples": 37}
+        for settings in (config.loss_args, config.metrics_args):
+            assert (settings["cond_a_idx"], settings["cond_b_idx"]) == (1, 0)
+        assert [spec.pattern for spec in config.freeze] == ["bias_model"]
+        assert {str(p.weights_path) for p in config.pretrained} == {
+            str(tmp_path / f"fold_{i}/model.pt")
+        }
+    monkeypatch.setattr(
+        sys, "argv", [*argv, "--phase1-fold", "2", "--phase2-pseudocount-override", "0"]
+    )
+    tool.main()
+    assert calls[-1]["val_fold"] == 0
+    assert calls[-1]["model_config"].count_pseudocount == 0.0
+    assert "noise_floor" not in calls[-1]["model_config"].loss_args
+    monkeypatch.setattr(sys, "argv", [*argv, "--multi", "--phase1-model", "single.pt"])
+    with pytest.raises(ValueError, match="cannot share"):
+        tool.main()
+    (tmp_path / "fold_2/model.pt").unlink()
+    with pytest.raises(FileNotFoundError):
+        monkeypatch.setattr(sys, "argv", [*argv, "--multi"])
+        tool.main()
+    assert len(calls) == 4

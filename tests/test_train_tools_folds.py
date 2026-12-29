@@ -79,14 +79,13 @@ def _parallel_argv(tmp_path: Path) -> list[str]:
 
 
 def _differential_argv(tmp_path: Path) -> list[str]:
+    a, b = _condition_peaks(tmp_path)
     return [
-        "--bigwig-a", "a.bw", "--peaks-a", "a.bed",
-        "--bigwig-b", "b.bw", "--peaks-b", "b.bed",
+        "--bigwig-a", "a.bw", "--peaks-a", str(a),
+        "--bigwig-b", "b.bw", "--peaks-b", str(b),
         "--fasta", str(tmp_path / "genome.fa"),
         "--data-dir", str(tmp_path / "data"),
         "--output-dir", str(tmp_path / "out"),
-        # Skips the datamodule that estimates the Phase 2 pseudocount from data.
-        "--phase2-pseudocount-override", "1.0",
     ]  # fmt: skip
 
 
@@ -114,7 +113,6 @@ _TOOLS: dict[str, tuple[Callable[[Path], list[str]], dict[str, Any], int]] = {
     "train_multitask_differential_bpnet": (
         _differential_argv,
         {
-            "_merge_and_write_peaks": _nothing,
             "_find_phase1_checkpoint": lambda directory, fold: (
                 Path(directory) / f"fold_{fold}" / "model.pt"
             ),
@@ -212,10 +210,27 @@ def test_multi_fold_runs_take_no_single_fold(
         name, ["--multi", "--num-folds", "4"], monkeypatch, tmp_path
     )
     assert genome["fold_args"]["k"] == 4
-    assert [kind for kind, _ in calls] == ["multi"] * _TOOLS[name][2]
+    if name == "train_multitask_differential_bpnet":
+        assert [kind for kind, _ in calls] == ["multi"] + ["single"] * 4
+        for test, (_, kwargs) in enumerate(calls[1:]):
+            assert (kwargs["test_fold"], kwargs["val_fold"]) == (test, (test + 1) % 4)
+            weights = kwargs["model_config"].kwargs["pretrained"][0].weights_path
+            assert weights.endswith(f"phase1/multi-fold/fold_{test}/model.pt")
+        calls = calls[:1]
+    assert [kind for kind, _ in calls] == ["multi"]
     for _, kwargs in calls:
         assert "test_fold" not in kwargs
         assert "val_fold" not in kwargs
+
+
+def test_phase1_only_does_not_require_a_phase2_model(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    _, calls = _run_tool(
+        "train_multitask_differential_bpnet", ["--skip-phase2"], monkeypatch, tmp_path
+    )
+    assert len(calls) == 1
+    assert not calls[0][1]["model_config"].kwargs["pretrained"]
 
 
 def test_differential_phases_read_the_checkpoint_of_the_fold_they_trained(
@@ -237,10 +252,11 @@ def test_differential_phases_read_the_checkpoint_of_the_fold_they_trained(
         (fold_dir / "model.pt").write_bytes(b"")
 
     monkeypatch.setattr(tool, "train_single", fake_train_single)
-    monkeypatch.setattr(tool, "create_genome_config", lambda **kw: _Fake(**kw))
+    monkeypatch.setattr(
+        tool, "create_genome_config", lambda **kw: GenomeConfig.model_construct(**kw)
+    )
     for config_cls in ("DataConfig", "SamplerConfig", "ModelConfig", "TrainConfig"):
         monkeypatch.setattr(tool, config_cls, _Fake)
-    monkeypatch.setattr(tool, "_merge_and_write_peaks", _nothing)
     monkeypatch.setattr(tool, "_plot_phase2_losses", _nothing)
     monkeypatch.setattr(
         tool,
@@ -276,9 +292,84 @@ def test_differential_phases_read_the_checkpoint_of_the_fold_they_trained(
         "--phase1-dir",
         str(phase1),
         "--skip-phase2",
+        "--name-a",
+        "cond_a",
+        "--name-b",
+        "cond_b",
     )
     assert len(phase2_starts) == 2
     assert interpreted[-1] == phase2 / "fold_2" / "model.pt"
+
+
+@pytest.mark.parametrize(
+    ("devices", "accelerator", "precision"),
+    [
+        ("1", "gpu", "bf16"),
+        ("2", "gpu", "bf16"),
+        ("2", "auto", "bf16"),
+        ("2", "gpu", "full"),
+        ("2", "cpu", "full"),
+        ("0,1", "gpu", "full"),
+    ],
+)
+def test_bpnet_phase2_count_only_without_freeze(
+    devices: str,
+    accelerator: str,
+    precision: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+):
+    _, calls = _run_tool(
+        "train_multitask_differential_bpnet",
+        ["--accelerator", accelerator, "--devices", devices, "--precision", precision],
+        monkeypatch,
+        tmp_path,
+    )
+    phase1, phase2 = (call for _, call in calls)
+    assert phase1["strategy"] == (
+        "ddp_find_unused_parameters_false"
+        if (devices, accelerator, precision) == ("2", "gpu", "bf16")
+        else "auto"
+    )
+    assert phase2["strategy"] == (
+        "auto" if devices == "1" else "ddp_find_unused_parameters_true"
+    )
+    assert phase2["precision"] == ("bf16-mixed" if precision == "bf16" else "32-true")
+    assert phase2["model_config"].kwargs["loss_args"]["noise_floor"] == {
+        "quantile": 0.1,
+        "n_samples": 2000,
+    }
+
+
+def test_bpnet_reverse_alphabetical_conditions_keep_b_minus_a(monkeypatch, tmp_path):
+    _, calls = _run_tool(
+        "train_multitask_differential_bpnet",
+        [
+            "--name-a",
+            "LNCAP",
+            "--name-b",
+            "22Rv1",
+            "--phase2-pseudocount-override",
+            "1.0",
+            "--test-fold",
+            "2",
+            "--val-fold",
+            "0",
+        ],
+        monkeypatch,
+        tmp_path,
+    )
+    for _, call in calls:
+        assert call["val_fold"] == 0
+        assert call["model_config"].kwargs["model_args"]["output_channels"] == [
+            "22Rv1",
+            "LNCAP",
+        ]
+    model = calls[1][1]["model_config"].kwargs
+    for field in ("loss_args", "metrics_args"):
+        assert (model[field]["cond_a_idx"], model[field]["cond_b_idx"]) == (1, 0)
+    assert model["count_pseudocount"] == 1.0
+    assert "noise_floor" not in model["loss_args"]
 
 
 def test_chrombpnet_calibrates_the_training_split_of_each_fold(monkeypatch, tmp_path):
@@ -321,6 +412,7 @@ def test_chrombpnet_calibrates_the_training_split_of_each_fold(monkeypatch, tmp_
 @pytest.mark.parametrize(
     "name",
     [
+        "train_multitask_differential_bpnet",
         "train_dalmatian_multitask",
         "train_chrombpnet_multitask_differential_parallel",
     ],
@@ -342,6 +434,33 @@ def test_multitask_tools_use_one_consensus_or_the_supplied_bed(
             assert paths == {bed}
         else:
             assert paths.pop().read_text() == "chr1\t100\t250\n"
+
+
+def test_differential_bpnet_requires_a_pair_only_without_shared_peaks(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    tool = importlib.import_module("tools.train_multitask_differential_bpnet")
+    args = ["bpnet", "--bigwig-a", "a.bw", "--bigwig-b", "b.bw", "--output-dir", "out"]
+    monkeypatch.setattr(sys, "argv", [*args, "--peaks-a", "a.bed"])
+    with pytest.raises(SystemExit):
+        tool.get_args()
+    monkeypatch.setattr(sys, "argv", [*args, "--peaks", "shared.bed"])
+    assert tool.get_args().peaks == "shared.bed"
+
+
+def test_phase2_auto_device_count_and_explicit_strategy(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from tools import _differential_cli as diff
+
+    monkeypatch.setattr(diff.torch.cuda, "device_count", lambda: 2)
+    assert (
+        diff.phase2_precision("bf16", "auto", "auto")["strategy"]
+        == "ddp_find_unused_parameters_true"
+    )
+    assert diff.phase2_precision("full", "cpu", "auto")["strategy"] == "auto"
+    monkeypatch.setattr(diff, "get_precision_kwargs", lambda *_: {"strategy": "fsdp"})
+    assert diff.phase2_precision("full", "gpu", 2)["strategy"] == "fsdp"
 
 
 @pytest.mark.parametrize("name", sorted(_TOOLS))
