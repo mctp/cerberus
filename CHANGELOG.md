@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Log-count metrics can align predicted and observed pseudocounts for raw
+  count losses. Stranded BPNet can normalize both strands jointly, and
+  profile-only bias fits can skip count metrics. Dalmatian prediction uses
+  the count convention of its configured base loss.
 - Training and held-out scoring verify normalized task names, files and
   fit identity after YAML merging, including when using a custom region set.
 - Differential BPNet restores the saved model and B minus A direction on

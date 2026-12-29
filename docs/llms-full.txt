@@ -2421,6 +2421,13 @@ shape along the sequence. `LogCountsPearsonCorrCoef` compares totals across
 examples. For reconstructed counts per bin from `ProfileCountOutput`, use
 `CountProfilePearsonCorrCoef` or `CountProfileMeanSquaredError`.
 
+For raw Poisson or negative binomial counts, set
+`metrics_args.add_prediction_pseudocount: true` to add the same pseudocount to
+predictions and observations before comparing log counts. For stranded BPNet,
+set `metrics_args.flatten_channels: true` to normalize both strands together.
+For a profile-only objective, set `metrics_args.profile_only: true` to skip the
+untrained count head. All three options default to `false`.
+
 For `LogCountOutput`, `LogCountRegressionMetricCollection` pools examples and
 tasks. Set `metrics_args={"num_tasks": T}` to also average per-task correlations.
 See [multitask correlation scopes](usage.md#multitask-correlation-scopes).
@@ -2689,7 +2696,11 @@ The `predicted_log_count` and `observed_log_count` columns are placed in the sam
 | `MSEMultinomialLoss`, `CoupledMSEMultinomialLoss` | `log(total_counts + count_pseudocount)` | `log(x + p)` (defaults to `log1p` when `count_pseudocount=1.0`) |
 | `PoissonMultinomialLoss`, `NegativeBinomialMultinomialLoss`, and their `Coupled` variants | `log(total_counts)` (via `PoissonNLLLoss(log_input=True)`) | `log` |
 
-The tool reads `uses_count_pseudocount` from the loss class via `get_log_count_params` to determine this automatically — no manual configuration is needed.
+`get_log_count_params` reads `uses_count_pseudocount` from the loss class.
+For Dalmatian it checks the selected base loss, so switching from
+`MSEMultinomialLoss` to `PoissonMultinomialLoss` also changes the exported count scale.
+The pseudocount added to both sides for [log-count metrics](components.md#metrics)
+with Poisson or negative binomial objectives does not change these TSV columns.
 
 The observed total is computed from raw BigWig signal (bypassing transforms) and then multiplied by `data_config.target_scale` before the log transform, matching what the loss was trained against.
 
@@ -13218,7 +13229,7 @@ logger = logging.getLogger(__name__)
 def get_log_count_params(model_config: ModelConfig) -> tuple[bool, float]:
     """Determine log-count transform parameters from the model configuration.
 
-    Losses with ``uses_count_pseudocount = True`` (MSE-family, Dalmatian)
+    Losses with ``uses_count_pseudocount = True`` (MSE-family)
     train log_counts in ``log(count + pseudocount)`` space, while
     Poisson/NB losses use ``log(count)`` directly.
 
@@ -13231,7 +13242,11 @@ def get_log_count_params(model_config: ModelConfig) -> tuple[bool, float]:
         The pseudocount is in scaled units or ``0.0`` for losses that
         do not use it.
     """
-    loss_cls = import_class(model_config.loss_cls)
+    # Dalmatian's combined count is supervised by its configured base loss.
+    # A Poisson base uses raw log counts even though the MSE base includes an offset.
+    loss_cls = import_class(
+        model_config.loss_args.get("base_loss_cls", model_config.loss_cls)
+    )
     if loss_cls.uses_count_pseudocount:
         return True, model_config.count_pseudocount
     return False, 0.0
@@ -16154,7 +16169,8 @@ class CountProfileMeanSquaredError(MeanSquaredError):
         if self.log1p_targets:
             target = torch.expm1(target)
 
-        super().update(preds_counts, target)
+        # torchmetrics flattens via view(), including for a sliced target.
+        super().update(preds_counts, target.contiguous())
 
 
 class ProfileMeanSquaredError(MeanSquaredError):
@@ -16544,42 +16560,86 @@ class OneVsRestLogCountsMetrics(WrapperMetric):
 
 
 class DefaultMetricCollection(MetricCollection):
-    """
-    Default MetricCollection used for training/validation.
-    Includes Pearson Correlation, Profile MSE, and Log Counts MSE.
+    """Profile probabilities and log counts, or just shape for a profile-only fit.
+
+    Set ``add_prediction_pseudocount`` for raw Poisson/NB outputs.
+    Legacy configurations keep their original metric inputs. Stranded heads
+    normalize one distribution over both strands, just like the joint loss.
     """
 
-    #: Output types this collection reads (``cerberus.output.check_output_contract``).
     accepts: ClassVar[tuple[type, ...]] = (
         ProfileCountOutput,
         FactorizedProfileCountOutput,
         ProfileLogRates,
     )
+    _reconstruct_counts: ClassVar[bool] = False
 
     def __init__(
         self,
         log1p_targets: bool = False,
         count_pseudocount: float = 1.0,
         log_counts_include_pseudocount: bool = False,
-    ):
-        super().__init__(
-            {
-                "pearson": ProfilePearsonCorrCoef(log1p_targets=log1p_targets),
-                # MSE is element-wise, so Global MSE is equivalent to Mean Per-Channel MSE
-                # (assuming equal number of elements per channel). Thus no custom flattening is needed.
-                "mse_profile": ProfileMeanSquaredError(log1p_targets=log1p_targets),
-                "mse_log_counts": LogCountsMeanSquaredError(
-                    log1p_targets=log1p_targets,
-                    count_pseudocount=count_pseudocount,
-                    log_counts_include_pseudocount=log_counts_include_pseudocount,
-                ),
-                "pearson_log_counts": LogCountsPearsonCorrCoef(
-                    log1p_targets=log1p_targets,
-                    count_pseudocount=count_pseudocount,
-                    log_counts_include_pseudocount=log_counts_include_pseudocount,
-                ),
+        *,
+        add_prediction_pseudocount: bool = False,
+        flatten_channels: bool = False,
+        profile_only: bool = False,
+    ) -> None:
+        if self._reconstruct_counts:
+            profiles: dict[str, Any] = dict(
+                log1p_targets=log1p_targets, count_pseudocount=count_pseudocount
+            )
+            metrics: dict[str, Metric | MetricCollection] = {
+                "pearson": CountProfilePearsonCorrCoef(**profiles),
+                "mse_profile": CountProfileMeanSquaredError(**profiles),
             }
+        else:
+            metrics = {
+                "pearson": ProfilePearsonCorrCoef(log1p_targets=log1p_targets),
+                "mse_profile": ProfileMeanSquaredError(log1p_targets=log1p_targets),
+            }
+        if not profile_only:
+            counts: dict[str, Any] = dict(
+                log1p_targets=log1p_targets,
+                count_pseudocount=count_pseudocount,
+                log_counts_include_pseudocount=log_counts_include_pseudocount
+                or add_prediction_pseudocount,
+            )
+            metrics["mse_log_counts"] = LogCountsMeanSquaredError(**counts)
+            metrics["pearson_log_counts"] = LogCountsPearsonCorrCoef(**counts)
+        super().__init__(metrics)
+        self._prediction_offset = (
+            count_pseudocount if add_prediction_pseudocount else 0.0
         )
+        self._flatten_channels = flatten_channels
+
+    def _metric_inputs(
+        self, preds: ProfileCountOutput | ProfileLogRates, target: torch.Tensor
+    ) -> tuple[ProfileCountOutput | ProfileLogRates, torch.Tensor]:
+        if not self._flatten_channels and not self._prediction_offset:
+            return preds, target
+        if isinstance(preds, ProfileLogRates):
+            logits = preds.log_rates
+            log_counts = torch.logsumexp(logits.float(), dim=-1)
+        else:
+            logits, log_counts = preds.logits, preds.log_counts
+        if self._flatten_channels:
+            logits = logits.flatten(1).unsqueeze(1)
+            target = target.flatten(1).unsqueeze(1)
+        if self._prediction_offset:
+            log_counts = predicted_log_counts(
+                log_counts, self._prediction_offset, includes_pseudocount=False
+            )
+        return ProfileCountOutput(logits=logits, log_counts=log_counts), target
+
+    def update(
+        self, preds: ProfileCountOutput | ProfileLogRates, target: torch.Tensor
+    ) -> None:
+        super().update(*self._metric_inputs(preds, target))
+
+    def forward(
+        self, preds: ProfileCountOutput | ProfileLogRates, target: torch.Tensor
+    ) -> dict[str, torch.Tensor]:
+        return super().forward(*self._metric_inputs(preds, target))
 
 
 class _PairedLogCountsPearsonCorrCoef(LogCountsPearsonCorrCoef):
@@ -21360,13 +21420,10 @@ logger = logging.getLogger(__name__)
 from cerberus.contrast import standard_basis
 from cerberus.layers import DilatedResidualBlock
 from cerberus.metrics import (
-    CountProfileMeanSquaredError,
-    CountProfilePearsonCorrCoef,
+    DefaultMetricCollection,
     DifferentialLogCountsMeanSquaredError,
     DifferentialLogCountsPearsonCorrCoef,
     DifferentialLogCountsRootMeanSquaredError,
-    LogCountsMeanSquaredError,
-    LogCountsPearsonCorrCoef,
     OneVsRestLogCountsMetrics,
 )
 from cerberus.output import (
@@ -22416,44 +22473,11 @@ class MultitaskBPNetSoftmaxKLLoss(MultitaskBPNetLoss):
         )
 
 
-class BPNetMetricCollection(MetricCollection):
-    """
-    MetricCollection for BPNet models.
-    Includes Decoupled Pearson Correlation and Decoupled MSE (operating on reconstructed counts).
-    """
+class BPNetMetricCollection(DefaultMetricCollection):
+    """Measure reconstructed profile counts and log counts for BPNet."""
 
-    #: Output types this collection reads (``cerberus.output.check_output_contract``).
-    accepts: ClassVar[tuple[type, ...]] = (
-        ProfileCountOutput,
-        FactorizedProfileCountOutput,
-    )
-
-    def __init__(
-        self,
-        log1p_targets: bool = False,
-        count_pseudocount: float = 1.0,
-        log_counts_include_pseudocount: bool = False,
-    ):
-        super().__init__(
-            {
-                "pearson": CountProfilePearsonCorrCoef(
-                    log1p_targets=log1p_targets, count_pseudocount=count_pseudocount
-                ),
-                "mse_profile": CountProfileMeanSquaredError(
-                    log1p_targets=log1p_targets, count_pseudocount=count_pseudocount
-                ),
-                "mse_log_counts": LogCountsMeanSquaredError(
-                    log1p_targets=log1p_targets,
-                    count_pseudocount=count_pseudocount,
-                    log_counts_include_pseudocount=log_counts_include_pseudocount,
-                ),
-                "pearson_log_counts": LogCountsPearsonCorrCoef(
-                    log1p_targets=log1p_targets,
-                    count_pseudocount=count_pseudocount,
-                    log_counts_include_pseudocount=log_counts_include_pseudocount,
-                ),
-            }
-        )
+    accepts: ClassVar[tuple[type, ...]] = (ProfileCountOutput, FactorizedProfileCountOutput)
+    _reconstruct_counts: ClassVar[bool] = True
 
 
 class DifferentialBPNetMetricCollection(MetricCollection):
@@ -23182,15 +23206,9 @@ from typing import ClassVar
 
 import torch.nn as nn
 import torch.nn.functional as F
-from torchmetrics import MetricCollection
 
 from cerberus.layers import ConvNeXtV2Block, PGCBlock
-from cerberus.metrics import (
-    CountProfileMeanSquaredError,
-    CountProfilePearsonCorrCoef,
-    LogCountsMeanSquaredError,
-    LogCountsPearsonCorrCoef,
-)
+from cerberus.metrics import DefaultMetricCollection
 from cerberus.output import FactorizedProfileCountOutput, ProfileCountOutput
 
 _UNSET = object()
@@ -23543,43 +23561,11 @@ class PomeranianK5(Pomeranian):
         )
 
 
-class PomeranianMetricCollection(MetricCollection):
-    """
-    MetricCollection for Pomeranian models.
-    """
+class PomeranianMetricCollection(DefaultMetricCollection):
+    """Measure reconstructed profile counts and log counts for Pomeranian."""
 
-    #: Output types this collection reads (``cerberus.output.check_output_contract``).
-    accepts: ClassVar[tuple[type, ...]] = (
-        ProfileCountOutput,
-        FactorizedProfileCountOutput,
-    )
-
-    def __init__(
-        self,
-        log1p_targets: bool = False,
-        count_pseudocount: float = 1.0,
-        log_counts_include_pseudocount: bool = False,
-    ):
-        super().__init__(
-            {
-                "pearson": CountProfilePearsonCorrCoef(
-                    log1p_targets=log1p_targets, count_pseudocount=count_pseudocount
-                ),
-                "mse_profile": CountProfileMeanSquaredError(
-                    log1p_targets=log1p_targets, count_pseudocount=count_pseudocount
-                ),
-                "mse_log_counts": LogCountsMeanSquaredError(
-                    log1p_targets=log1p_targets,
-                    count_pseudocount=count_pseudocount,
-                    log_counts_include_pseudocount=log_counts_include_pseudocount,
-                ),
-                "pearson_log_counts": LogCountsPearsonCorrCoef(
-                    log1p_targets=log1p_targets,
-                    count_pseudocount=count_pseudocount,
-                    log_counts_include_pseudocount=log_counts_include_pseudocount,
-                ),
-            }
-        )
+    accepts: ClassVar[tuple[type, ...]] = (ProfileCountOutput, FactorizedProfileCountOutput)
+    _reconstruct_counts: ClassVar[bool] = True
 
 ## src/cerberus/models/asap.py
 

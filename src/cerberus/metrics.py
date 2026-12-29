@@ -450,7 +450,8 @@ class CountProfileMeanSquaredError(MeanSquaredError):
         if self.log1p_targets:
             target = torch.expm1(target)
 
-        super().update(preds_counts, target)
+        # torchmetrics flattens via view(), including for a sliced target.
+        super().update(preds_counts, target.contiguous())
 
 
 class ProfileMeanSquaredError(MeanSquaredError):
@@ -840,42 +841,86 @@ class OneVsRestLogCountsMetrics(WrapperMetric):
 
 
 class DefaultMetricCollection(MetricCollection):
-    """
-    Default MetricCollection used for training/validation.
-    Includes Pearson Correlation, Profile MSE, and Log Counts MSE.
+    """Profile probabilities and log counts, or just shape for a profile-only fit.
+
+    Set ``add_prediction_pseudocount`` for raw Poisson/NB outputs.
+    Legacy configurations keep their original metric inputs. Stranded heads
+    normalize one distribution over both strands, just like the joint loss.
     """
 
-    #: Output types this collection reads (``cerberus.output.check_output_contract``).
     accepts: ClassVar[tuple[type, ...]] = (
         ProfileCountOutput,
         FactorizedProfileCountOutput,
         ProfileLogRates,
     )
+    _reconstruct_counts: ClassVar[bool] = False
 
     def __init__(
         self,
         log1p_targets: bool = False,
         count_pseudocount: float = 1.0,
         log_counts_include_pseudocount: bool = False,
-    ):
-        super().__init__(
-            {
-                "pearson": ProfilePearsonCorrCoef(log1p_targets=log1p_targets),
-                # MSE is element-wise, so Global MSE is equivalent to Mean Per-Channel MSE
-                # (assuming equal number of elements per channel). Thus no custom flattening is needed.
-                "mse_profile": ProfileMeanSquaredError(log1p_targets=log1p_targets),
-                "mse_log_counts": LogCountsMeanSquaredError(
-                    log1p_targets=log1p_targets,
-                    count_pseudocount=count_pseudocount,
-                    log_counts_include_pseudocount=log_counts_include_pseudocount,
-                ),
-                "pearson_log_counts": LogCountsPearsonCorrCoef(
-                    log1p_targets=log1p_targets,
-                    count_pseudocount=count_pseudocount,
-                    log_counts_include_pseudocount=log_counts_include_pseudocount,
-                ),
+        *,
+        add_prediction_pseudocount: bool = False,
+        flatten_channels: bool = False,
+        profile_only: bool = False,
+    ) -> None:
+        if self._reconstruct_counts:
+            profiles: dict[str, Any] = dict(
+                log1p_targets=log1p_targets, count_pseudocount=count_pseudocount
+            )
+            metrics: dict[str, Metric | MetricCollection] = {
+                "pearson": CountProfilePearsonCorrCoef(**profiles),
+                "mse_profile": CountProfileMeanSquaredError(**profiles),
             }
+        else:
+            metrics = {
+                "pearson": ProfilePearsonCorrCoef(log1p_targets=log1p_targets),
+                "mse_profile": ProfileMeanSquaredError(log1p_targets=log1p_targets),
+            }
+        if not profile_only:
+            counts: dict[str, Any] = dict(
+                log1p_targets=log1p_targets,
+                count_pseudocount=count_pseudocount,
+                log_counts_include_pseudocount=log_counts_include_pseudocount
+                or add_prediction_pseudocount,
+            )
+            metrics["mse_log_counts"] = LogCountsMeanSquaredError(**counts)
+            metrics["pearson_log_counts"] = LogCountsPearsonCorrCoef(**counts)
+        super().__init__(metrics)
+        self._prediction_offset = (
+            count_pseudocount if add_prediction_pseudocount else 0.0
         )
+        self._flatten_channels = flatten_channels
+
+    def _metric_inputs(
+        self, preds: ProfileCountOutput | ProfileLogRates, target: torch.Tensor
+    ) -> tuple[ProfileCountOutput | ProfileLogRates, torch.Tensor]:
+        if not self._flatten_channels and not self._prediction_offset:
+            return preds, target
+        if isinstance(preds, ProfileLogRates):
+            logits = preds.log_rates
+            log_counts = torch.logsumexp(logits.float(), dim=-1)
+        else:
+            logits, log_counts = preds.logits, preds.log_counts
+        if self._flatten_channels:
+            logits = logits.flatten(1).unsqueeze(1)
+            target = target.flatten(1).unsqueeze(1)
+        if self._prediction_offset:
+            log_counts = predicted_log_counts(
+                log_counts, self._prediction_offset, includes_pseudocount=False
+            )
+        return ProfileCountOutput(logits=logits, log_counts=log_counts), target
+
+    def update(
+        self, preds: ProfileCountOutput | ProfileLogRates, target: torch.Tensor
+    ) -> None:
+        super().update(*self._metric_inputs(preds, target))
+
+    def forward(
+        self, preds: ProfileCountOutput | ProfileLogRates, target: torch.Tensor
+    ) -> dict[str, torch.Tensor]:
+        return super().forward(*self._metric_inputs(preds, target))
 
 
 class _PairedLogCountsPearsonCorrCoef(LogCountsPearsonCorrCoef):

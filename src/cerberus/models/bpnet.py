@@ -19,13 +19,10 @@ logger = logging.getLogger(__name__)
 from cerberus.contrast import standard_basis
 from cerberus.layers import DilatedResidualBlock
 from cerberus.metrics import (
-    CountProfileMeanSquaredError,
-    CountProfilePearsonCorrCoef,
+    DefaultMetricCollection,
     DifferentialLogCountsMeanSquaredError,
     DifferentialLogCountsPearsonCorrCoef,
     DifferentialLogCountsRootMeanSquaredError,
-    LogCountsMeanSquaredError,
-    LogCountsPearsonCorrCoef,
     OneVsRestLogCountsMetrics,
 )
 from cerberus.output import (
@@ -1075,44 +1072,11 @@ class MultitaskBPNetSoftmaxKLLoss(MultitaskBPNetLoss):
         )
 
 
-class BPNetMetricCollection(MetricCollection):
-    """
-    MetricCollection for BPNet models.
-    Includes Decoupled Pearson Correlation and Decoupled MSE (operating on reconstructed counts).
-    """
+class BPNetMetricCollection(DefaultMetricCollection):
+    """Measure reconstructed profile counts and log counts for BPNet."""
 
-    #: Output types this collection reads (``cerberus.output.check_output_contract``).
-    accepts: ClassVar[tuple[type, ...]] = (
-        ProfileCountOutput,
-        FactorizedProfileCountOutput,
-    )
-
-    def __init__(
-        self,
-        log1p_targets: bool = False,
-        count_pseudocount: float = 1.0,
-        log_counts_include_pseudocount: bool = False,
-    ):
-        super().__init__(
-            {
-                "pearson": CountProfilePearsonCorrCoef(
-                    log1p_targets=log1p_targets, count_pseudocount=count_pseudocount
-                ),
-                "mse_profile": CountProfileMeanSquaredError(
-                    log1p_targets=log1p_targets, count_pseudocount=count_pseudocount
-                ),
-                "mse_log_counts": LogCountsMeanSquaredError(
-                    log1p_targets=log1p_targets,
-                    count_pseudocount=count_pseudocount,
-                    log_counts_include_pseudocount=log_counts_include_pseudocount,
-                ),
-                "pearson_log_counts": LogCountsPearsonCorrCoef(
-                    log1p_targets=log1p_targets,
-                    count_pseudocount=count_pseudocount,
-                    log_counts_include_pseudocount=log_counts_include_pseudocount,
-                ),
-            }
-        )
+    accepts: ClassVar[tuple[type, ...]] = (ProfileCountOutput, FactorizedProfileCountOutput)
+    _reconstruct_counts: ClassVar[bool] = True
 
 
 class DifferentialBPNetMetricCollection(MetricCollection):

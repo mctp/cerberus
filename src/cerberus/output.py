@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 def get_log_count_params(model_config: ModelConfig) -> tuple[bool, float]:
     """Determine log-count transform parameters from the model configuration.
 
-    Losses with ``uses_count_pseudocount = True`` (MSE-family, Dalmatian)
+    Losses with ``uses_count_pseudocount = True`` (MSE-family)
     train log_counts in ``log(count + pseudocount)`` space, while
     Poisson/NB losses use ``log(count)`` directly.
 
@@ -37,7 +37,11 @@ def get_log_count_params(model_config: ModelConfig) -> tuple[bool, float]:
         The pseudocount is in scaled units or ``0.0`` for losses that
         do not use it.
     """
-    loss_cls = import_class(model_config.loss_cls)
+    # Dalmatian's combined count is supervised by its configured base loss.
+    # A Poisson base uses raw log counts even though the MSE base includes an offset.
+    loss_cls = import_class(
+        model_config.loss_args.get("base_loss_cls", model_config.loss_cls)
+    )
     if loss_cls.uses_count_pseudocount:
         return True, model_config.count_pseudocount
     return False, 0.0

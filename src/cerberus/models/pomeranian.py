@@ -2,15 +2,9 @@ from typing import ClassVar
 
 import torch.nn as nn
 import torch.nn.functional as F
-from torchmetrics import MetricCollection
 
 from cerberus.layers import ConvNeXtV2Block, PGCBlock
-from cerberus.metrics import (
-    CountProfileMeanSquaredError,
-    CountProfilePearsonCorrCoef,
-    LogCountsMeanSquaredError,
-    LogCountsPearsonCorrCoef,
-)
+from cerberus.metrics import DefaultMetricCollection
 from cerberus.output import FactorizedProfileCountOutput, ProfileCountOutput
 
 _UNSET = object()
@@ -363,40 +357,8 @@ class PomeranianK5(Pomeranian):
         )
 
 
-class PomeranianMetricCollection(MetricCollection):
-    """
-    MetricCollection for Pomeranian models.
-    """
+class PomeranianMetricCollection(DefaultMetricCollection):
+    """Measure reconstructed profile counts and log counts for Pomeranian."""
 
-    #: Output types this collection reads (``cerberus.output.check_output_contract``).
-    accepts: ClassVar[tuple[type, ...]] = (
-        ProfileCountOutput,
-        FactorizedProfileCountOutput,
-    )
-
-    def __init__(
-        self,
-        log1p_targets: bool = False,
-        count_pseudocount: float = 1.0,
-        log_counts_include_pseudocount: bool = False,
-    ):
-        super().__init__(
-            {
-                "pearson": CountProfilePearsonCorrCoef(
-                    log1p_targets=log1p_targets, count_pseudocount=count_pseudocount
-                ),
-                "mse_profile": CountProfileMeanSquaredError(
-                    log1p_targets=log1p_targets, count_pseudocount=count_pseudocount
-                ),
-                "mse_log_counts": LogCountsMeanSquaredError(
-                    log1p_targets=log1p_targets,
-                    count_pseudocount=count_pseudocount,
-                    log_counts_include_pseudocount=log_counts_include_pseudocount,
-                ),
-                "pearson_log_counts": LogCountsPearsonCorrCoef(
-                    log1p_targets=log1p_targets,
-                    count_pseudocount=count_pseudocount,
-                    log_counts_include_pseudocount=log_counts_include_pseudocount,
-                ),
-            }
-        )
+    accepts: ClassVar[tuple[type, ...]] = (ProfileCountOutput, FactorizedProfileCountOutput)
+    _reconstruct_counts: ClassVar[bool] = True

@@ -219,6 +219,100 @@ def _one_step(model_block_: dict[str, Any], data_config: DataConfig) -> torch.Te
     return loss
 
 
+@pytest.mark.parametrize(
+    "backbone, structure, objective",
+    [
+        ("asap", "multitask", "auto"),
+        ("gopher", "single", "auto"),
+        ("bpnet", "single", "poisson_multinomial"),
+        ("pomeranian", "multitask", "negative_binomial"),
+        ("bpnet", "stranded", "auto"),
+        ("bpnet", "stranded", "poisson_multinomial"),
+        ("dalmatian", "multitask", "dalmatian"),
+    ],
+)
+def test_metrics_score_exact_counts_on_the_training_scale(
+    backbone: str, structure: str, objective: str
+):
+    from cerberus.metrics import DefaultMetricCollection
+    from cerberus.models.bpnet import BPNetMetricCollection
+    from cerberus.models.pomeranian import PomeranianMetricCollection
+    from cerberus.output import (
+        FactorizedProfileCountOutput,
+        ProfileCountOutput,
+        ProfileLogRates,
+        get_log_count_params,
+    )
+
+    targets = torch.tensor([[[1.0, 2.0], [3.0, 4.0]], [[2.0, 4.0], [6.0, 8.0]]])
+    if structure == "single":
+        targets = targets[:, :1]
+    rates = backbone in ("gopher", "asap")
+    if backbone == "dalmatian":
+        block = ModelConfig.model_construct(
+            loss_cls="cerberus.loss.DalmatianLoss",
+            loss_args={"base_loss_cls": "cerberus.loss.PoissonMultinomialLoss"},
+            count_pseudocount=3.0,
+        )
+        assert get_log_count_params(block) == (False, 0.0)
+    if rates:
+        collection = DefaultMetricCollection
+    elif backbone == "bpnet":
+        collection = BPNetMetricCollection
+    else:
+        collection = PomeranianMetricCollection
+    includes_offset = not rates and objective == "auto"
+    scores = collection(
+        log1p_targets=rates,
+        count_pseudocount=3.0,
+        log_counts_include_pseudocount=includes_offset,
+        add_prediction_pseudocount=not includes_offset,
+        flatten_channels=structure == "stranded",
+    )
+    if rates:
+        outputs = ProfileLogRates(log_rates=targets.log())
+        targets = targets.log1p()
+    else:
+        counts = targets.sum(-1)
+        if structure == "stranded":
+            counts = counts.sum(-1, keepdim=True)
+        if objective == "auto":
+            counts += 3
+        if backbone == "dalmatian":
+            outputs = FactorizedProfileCountOutput(
+                logits=targets.log(),
+                log_counts=counts.log(),
+                bias_logits=targets.log(),
+                bias_log_counts=counts.log(),
+                signal_logits=targets.log(),
+                signal_log_counts=counts.log(),
+            )
+        else:
+            outputs = ProfileCountOutput(logits=targets.log(), log_counts=counts.log())
+    for values in (scores(outputs, targets), scores.compute()):
+        assert values["mse_log_counts"].item() == pytest.approx(0.0, abs=1e-10)
+        assert values["mse_profile"].item() == pytest.approx(0.0, abs=1e-10)
+        assert values["pearson_log_counts"].item() == pytest.approx(1.0)
+    scores.reset()
+    scores.update(outputs, torch.zeros_like(targets))
+    assert torch.isfinite(scores.compute()["mse_log_counts"])
+
+
+def test_profile_only_fit_never_scores_the_untrained_count_head():
+    from cerberus.metrics import DefaultMetricCollection
+    from cerberus.output import ProfileCountOutput
+
+    scores = DefaultMetricCollection(profile_only=True)
+    target = torch.tensor([[[1.0, 2.0]], [[3.0, 4.0]]])
+    preds = ProfileCountOutput(
+        logits=target.log(), log_counts=torch.full((2, 1), float("nan"))
+    )
+    scores.update(preds, target)
+    values = scores.compute()
+    assert set(values) == {"mse_profile", "pearson"}
+    assert values["mse_profile"].item() == pytest.approx(0.0, abs=1e-10)
+
+
 # ---------------------------------------------------------------- swap matrix
 
 

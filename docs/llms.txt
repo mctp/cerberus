@@ -217,7 +217,7 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 - **`class DifferentialLogCountsRootMeanSquaredError(DifferentialLogCountsMeanSquaredError)`** — Root Mean Squared Error on differential log-count targets.
 - **`class DifferentialLogCountsPearsonCorrCoef(Metric)`** — Pearson Correlation on differential log-count targets.
 - **`class OneVsRestLogCountsMetrics(WrapperMetric)`** — Atomic OVR evaluation: one input transform and three tensor metrics.
-- **`class DefaultMetricCollection(MetricCollection)`** — Default MetricCollection used for training/validation.
+- **`class DefaultMetricCollection(MetricCollection)`** — Profile probabilities and log counts, or just shape for a profile-only fit.
 - **`class LogCountRegressionMetricCollection(MetricCollection)`** — Log-count metrics for scalar outputs that are per-task log counts.
 
 ### `cerberus.layers`
@@ -346,7 +346,7 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 - **`class MultitaskBPNetJointDifferentialLoss(MultitaskBPNetLoss)`** — Multi-task absolute BPNet loss with an added differential count target.
 - **`class MultitaskBPNetOneVsRestLoss(MultitaskBPNetLoss)`** — Absolute multi-task BPNet objective plus OVR differential Huber loss.
 - **`class MultitaskBPNetSoftmaxKLLoss(MultitaskBPNetLoss)`** — Absolute multi-task BPNet objective plus compositional softmax KL.
-- **`class BPNetMetricCollection(MetricCollection)`** — MetricCollection for BPNet models.
+- **`class BPNetMetricCollection(DefaultMetricCollection)`** — Measure reconstructed profile counts and log counts for BPNet.
 - **`class DifferentialBPNetMetricCollection(MetricCollection)`** — MetricCollection for log-fold-change supervision (``DifferentialCountLoss``).
 - **`class JointBPNetMetricCollection(MetricCollection)`** — Absolute profile/count metrics plus differential log-count metrics.
 - **`class OneVsRestBPNetMetricCollection(MetricCollection)`** — Compose absolute BPNet metrics with an atomic OVR evaluation metric.
@@ -364,7 +364,7 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 
 - **`class Pomeranian(nn.Module)`** — Pomeranian: A lightweight model mirroring BPNet (valid padding) but using modern components.
 - **`class PomeranianK5(Pomeranian)`** — PomeranianK5 (Medium Kernel): K5 body with a 2-layer factorized stem.
-- **`class PomeranianMetricCollection(MetricCollection)`** — MetricCollection for Pomeranian models.
+- **`class PomeranianMetricCollection(DefaultMetricCollection)`** — Measure reconstructed profile counts and log counts for Pomeranian.
 
 ### `cerberus.models.asap`
 
