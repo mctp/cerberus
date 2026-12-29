@@ -43,7 +43,7 @@ class TestConfigureCallbacks:
         tc = self._train_config()
         cbs = configure_callbacks(tc, enable_checkpointing=True, use_logger=True)
         types = {type(c) for c in cbs}
-        assert ModelCheckpoint in types
+        assert any(isinstance(cb, ModelCheckpoint) for cb in cbs)
         assert EarlyStopping in types
         assert LearningRateMonitor in types
 
@@ -51,7 +51,7 @@ class TestConfigureCallbacks:
         tc = self._train_config()
         cbs = configure_callbacks(tc, enable_checkpointing=False, use_logger=True)
         types = {type(c) for c in cbs}
-        assert ModelCheckpoint not in types
+        assert not any(isinstance(cb, ModelCheckpoint) for cb in cbs)
         assert EarlyStopping in types
         assert LearningRateMonitor in types
 
@@ -60,16 +60,33 @@ class TestConfigureCallbacks:
         cbs = configure_callbacks(tc, enable_checkpointing=True, use_logger=False)
         types = {type(c) for c in cbs}
         assert LearningRateMonitor not in types
-        assert ModelCheckpoint in types
+        assert any(isinstance(cb, ModelCheckpoint) for cb in cbs)
         assert EarlyStopping in types
 
     def test_no_checkpointing_no_logger(self):
         tc = self._train_config()
         cbs = configure_callbacks(tc, enable_checkpointing=False, use_logger=False)
         types = {type(c) for c in cbs}
-        assert ModelCheckpoint not in types
+        assert not any(isinstance(cb, ModelCheckpoint) for cb in cbs)
         assert LearningRateMonitor not in types
         assert EarlyStopping in types
+
+    def test_default_checkpoint_keeps_lightning_state_key(self):
+        tc = self._train_config()
+        checkpoint = next(
+            cb for cb in configure_callbacks(tc) if isinstance(cb, ModelCheckpoint)
+        )
+        original = ModelCheckpoint(
+            monitor=tc.checkpoint_monitor, mode=tc.checkpoint_mode, save_last=True
+        )
+        assert checkpoint.state_key == original.state_key
+
+    def test_explicit_checkpoint_owns_its_policy(self):
+        custom = ModelCheckpoint(save_top_k=2, monitor="val_loss")
+        callbacks = configure_callbacks(
+            self._train_config(), existing_callbacks=[custom]
+        )
+        assert [cb for cb in callbacks if isinstance(cb, ModelCheckpoint)] == [custom]
 
     def test_existing_callbacks_not_duplicated(self):
         tc = self._train_config()

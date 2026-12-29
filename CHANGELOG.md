@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Training verifies normalized task names, files and fit identity after YAML merging.
 - Differential BPNet restores the saved model and B minus A direction on
   Phase 2 reuse. Explicit labels can reverse a contrast deliberately.
+- Default checkpoints save every completed epoch for resume and keep the
+  best validation score across log versions for testing and model export.
 
 ### Internal development notes
 - The uncommitted OVR prototype and its unsupported configurations are
@@ -27,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ChromBPNet calibrates its optional bias offset separately per fold.
 - Added the `dinucleotide` reference option alongside the differential BPNet
   script's historical two-base block shuffle.
-- Train-fitted normalization
+- Automatic resume protects inference-only weights. Train-fitted normalization
   records the split and checks cache inputs.
 - Added seven single-task training presets for `tools/run_experiment.py` under
   `examples/configs/single_task/`, with dataset overlays, BPNet and Pomeranian
@@ -56,6 +58,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   before the first stage as before. Each `<stage>.yaml` holds the values that
   were handed over and drops the hand-off entries already laid over, so a
   recorded run repeats without reading those files again.
+- **`run.train.resume` lifts the entry's refusal of a fold that is already
+  trained**, so the same command continues an interrupted run of several folds:
+  a finished fold with its checkpoint is skipped at the same epoch budget,
+  and the interrupted one goes on. Without `resume` the refusal is
+  unchanged, and its message now names `--set run.train.resume=true` as the
+  third way out.
 - **The tool contract, and the flags of every step checked before the first
   stage.** Every tool that runs as a step exposes `build_parser()` (it opens
   no file) and `main(argv=None)`. `tools/run_experiment.py` gives the
@@ -122,8 +130,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`save_last=True`): the epoch, the optimizer and the schedulers come
   back, so the epochs that already ran are not trained again. The same
   command can be run again after an interruption without being edited: a
-  fold with nothing to resume from trains from scratch, and a fold that
-  finished is refused by the entry as before. A path resumes from that
+  fold with nothing to resume from trains from scratch, and the runner
+  skips completed folds with compatible state. A path resumes from that
   checkpoint instead (`cerberus.resume_checkpoint`).
 - **Output contracts checked before training.** A combination whose parts
   do not read the same output type now fails when the Lightning module is
@@ -574,16 +582,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   configurations by `data_config.target_fit_id`. Cache hits retain the ID,
   and explicit target scale overrides still work. Specific peaks keep summits
   and Gini. Older generated training fragments without a fit link must be rebuilt.
+- Automatic and explicit resume check training file revisions, targets,
+  sampler, optimizer and gradient accumulation. Extending a budget-linked
+  timm cosine schedule applies the new curve from the first resumed step.
+  Later hand-offs consume only the new stage's files.
 - Ensembles select models by interval centre and each exported test and
   validation split.
 - Training and training-only normalization default to validation after test,
   wrap at the last fold and reject identical folds when `k > 1`.
 - Shared multi-task input preparation, device parsing and global rank-zero
   output handling replace duplicated trainer code.
+- Resume validates the actual partition before skipping or continuing a
+  fold. New checkpoints retain the original model settings, seed and
+  partition even when interrupted before the first export.
 - Differential BPNet checks reused Phase 2 splits before interpretation.
 - Merging, normalization, training and held-out selection now agree on
   summits in unambiguous ten-column MACS files named `.bed` or `.bed.gz`.
   Ordinary BED12 block counts no longer shift normalization windows.
+- Resume associates a completed export with its Lightning version so an
+  interrupted extension can continue. Train-fitted targets and Phase 1
+  reuse check genome partitions. Differential Phase 2 detects unused
+  profile parameters for automatic multi-device strategies.
 - **A fold index outside the partition is rejected.**
   `partition_intervals_by_fold` raises a `ValueError` for a `test_fold` or
   `val_fold` that is not one of the folds; it used to return an empty

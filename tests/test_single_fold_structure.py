@@ -88,6 +88,10 @@ def minimal_configs():
     )
 
 
+def _export_model(**kwargs):
+    (kwargs["root_dir"] / "model.pt").touch()
+
+
 def test_train_single_creates_structure(tmp_path, minimal_configs):
     genome_config, data_config, sampler_config, model_config, train_config = (
         minimal_configs
@@ -97,7 +101,7 @@ def test_train_single_creates_structure(tmp_path, minimal_configs):
     with (
         patch("cerberus.train.CerberusDataModule"),
         patch("cerberus.train.instantiate"),
-        patch("cerberus.train._train") as mock_train,
+        patch("cerberus.train._train", side_effect=_export_model) as mock_train,
     ):
         root_dir = tmp_path / "output"
 
@@ -134,7 +138,7 @@ def test_train_single_default_behavior(tmp_path, minimal_configs):
     with (
         patch("cerberus.train.CerberusDataModule"),
         patch("cerberus.train.instantiate"),
-        patch("cerberus.train._train") as mock_train,
+        patch("cerberus.train._train", side_effect=_export_model) as mock_train,
     ):
         root_dir = tmp_path / "output_default"
 
@@ -175,7 +179,7 @@ def test_train_single_updates_metadata(tmp_path, minimal_configs):
     with (
         patch("cerberus.train.CerberusDataModule"),
         patch("cerberus.train.instantiate"),
-        patch("cerberus.train._train"),
+        patch("cerberus.train._train", side_effect=_export_model),
     ):
         # Train fold 1
         train_single(
@@ -229,3 +233,13 @@ def test_train_multi_delegation(tmp_path, minimal_configs):
 
         assert Path(kwargs_1["root_dir"]) == root_dir
         assert kwargs_1["test_fold"] == 1
+
+
+def test_a_failed_fit_does_not_advertise_a_trained_fold(tmp_path, minimal_configs):
+    with (
+        patch("cerberus.train.CerberusDataModule"),
+        patch("cerberus.train._train", side_effect=RuntimeError("interrupted")),
+        pytest.raises(RuntimeError, match="interrupted"),
+    ):
+        train_single(*minimal_configs, root_dir=tmp_path)
+    assert not (tmp_path / "ensemble_metadata.yaml").exists()

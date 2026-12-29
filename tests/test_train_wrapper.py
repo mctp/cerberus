@@ -138,7 +138,7 @@ def test_train_wrapper_calls_trainer_fit():
         assert len(callbacks) >= 3
         callback_types = [type(cb) for cb in callbacks]
         assert LearningRateMonitor in callback_types
-        assert ModelCheckpoint in callback_types
+        assert any(isinstance(cb, ModelCheckpoint) for cb in callbacks)
         assert EarlyStopping in callback_types
 
         # Verify fit called with the mock module
@@ -541,7 +541,7 @@ def _run_train_single_with_rank(rank: int) -> MagicMock:
         patch("cerberus.train.rank_zero_only") as mock_rank_zero,
     ):
         mock_rank_zero.rank = rank
-        mock_train.return_value = MagicMock(spec=pl.Trainer)
+        mock_train.side_effect = lambda **kw: (kw["root_dir"] / "model.pt").touch()
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             train_single(

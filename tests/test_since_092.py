@@ -687,7 +687,10 @@ class TestTrainSingleFoldStructure:
         with (
             patch("cerberus.train.CerberusDataModule"),
             patch("cerberus.train.instantiate"),
-            patch("cerberus.train._train"),
+            patch(
+                "cerberus.train._train",
+                side_effect=lambda **kw: (kw["root_dir"] / "model.pt").touch(),
+            ),
         ):
             from cerberus.train import train_single
 
@@ -713,7 +716,10 @@ class TestTrainSingleFoldStructure:
         with (
             patch("cerberus.train.CerberusDataModule"),
             patch("cerberus.train.instantiate"),
-            patch("cerberus.train._train"),
+            patch(
+                "cerberus.train._train",
+                side_effect=lambda **kw: (kw["root_dir"] / "model.pt").touch(),
+            ),
         ):
             from cerberus.train import train_single
 

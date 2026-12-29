@@ -390,6 +390,8 @@ class TrainConfig(BaseModel):
 
     # Metric that selects the best checkpoint and drives early stopping
     # (default: "val_loss"), and whether lower or higher is better (default: "min").
+    # Select the best checkpoint across resumed versions. The default callback
+    # also saves the latest complete epoch independently in last.ckpt.
     checkpoint_monitor: str
     checkpoint_mode: Literal["min", "max"]
 ```

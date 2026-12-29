@@ -25,6 +25,7 @@ after it. A stage that writes a configuration file of its own hands it to the st
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import shlex
 import subprocess
@@ -50,7 +51,14 @@ from cerberus.experiment import (
     selected_stages,
     step_arguments,
 )
-from cerberus.train import resolve_folds, train_multi, train_single
+from cerberus.train import (
+    check_resume_config,
+    fold_pairs,
+    resolve_folds,
+    resume_checkpoint,
+    train_multi,
+    train_single,
+)
 from cerberus.utils import get_precision_kwargs
 
 # Under the cerberus logger, which cerberus.setup_logging() shows; a script's own name is not.
@@ -123,6 +131,60 @@ def train_settings(run: RunConfig) -> dict[str, Any]:
     return {**hardware, **settings}
 
 
+# Test fold, validation fold, and the specific checkpoint selected in preflight.
+_PendingFold = tuple[int, int, str | None]
+
+
+def _pending_folds(
+    config: CerberusConfig,
+    root: Path,
+    multi: bool,
+    seed: int,
+    accumulate_grad_batches: int = 1,
+) -> list[_PendingFold]:
+    """Preflight every automatic resume before touching any fold."""
+    genome = config.genome_config
+    pairs = fold_pairs(genome.fold_args["k"]) if multi else [resolve_folds(genome)]
+    pending = []
+    for test, val in pairs:
+        directory = root / f"fold_{test}"
+        checkpoint = resume_checkpoint(directory, True)
+        if checkpoint:
+            version = Path(checkpoint).parents[1]
+            expected = genome.model_copy(
+                update={
+                    "fold_args": {
+                        **genome.fold_args,
+                        "test_fold": test,
+                        "val_fold": val,
+                    }
+                }
+            )
+            previous = check_resume_config(
+                Path(checkpoint),
+                config.model_copy(update={"genome_config": expected}),
+                seed,
+                accumulate_grad_batches=accumulate_grad_batches,
+            )
+            weights = directory / "model.pt"
+            receipt = directory / "model.json"
+            # Older runs have no version record. Only a model published after
+            # the selected last.ckpt can complete that training attempt.
+            if (
+                weights.is_file()
+                and previous.train_config.max_epochs >= config.train_config.max_epochs
+                and weights.stat().st_mtime_ns >= Path(checkpoint).stat().st_mtime_ns
+                and (
+                    not receipt.exists()
+                    or json.loads(receipt.read_text())["version"] == version.name
+                )
+            ):
+                logger.info("Skipping completed fold %d", test)
+                continue
+        pending.append((test, val, checkpoint))
+    return pending
+
+
 def train_checks(
     experiment: Mapping[str, Any],
     run: RunConfig,
@@ -130,7 +192,7 @@ def train_checks(
     first_rank: bool,
     *,
     dry_run: bool = False,
-) -> CerberusConfig:
+) -> tuple[CerberusConfig, list[_PendingFold] | None]:
     """What is checked of the five blocks before training: the blocks against their schemas,
     the folds, and that the fold is not already trained.
 
@@ -146,7 +208,16 @@ def train_checks(
     config = experiment_config(experiment)
     # One fold is trained, or every fold in turn with run.multi.
     fold, val_fold = resolve_folds(config.genome_config)
-    if dry_run:
+    resume = run.train.get("resume")
+    accumulation = run.train.get("accumulate_grad_batches", 1)
+    pending = (
+        _pending_folds(config, run_dir, run.multi, experiment["seed"], accumulation)
+        if resume is True
+        else None
+    )
+    # The public training API checks its own split. A dry run or completed
+    # resume never enters it. A multi-fold resume calls train_single directly.
+    if dry_run or pending == [] or (run.multi and pending is not None):
         config.data_config.validate_target_fit(
             config.genome_config, None if run.multi else (fold, val_fold)
         )
@@ -154,12 +225,25 @@ def train_checks(
         fold = "*"
     # Only the first rank refuses: a rank that Lightning starts during a later fold
     # of run.multi runs this script again and finds the folds trained before it.
-    if first_rank and (trained := sorted(run_dir.glob(f"fold_{fold}/model.pt"))):
+    if pending is not None:
+        return config, pending
+    if resume:
+        if run.multi:
+            raise ValueError(
+                "run.multi requires a separate checkpoint per fold. Set run.train.resume=true"
+            )
+        path = resume_checkpoint(run_dir / f"fold_{fold}", resume)
+        assert path is not None
+        check_resume_config(
+            Path(path), config, experiment["seed"], accumulate_grad_batches=accumulation
+        )
+    elif first_rank and (trained := sorted(run_dir.glob(f"fold_{fold}/model.pt"))):
         raise ValueError(
             f"{trained[0]} exists: this fold is already trained. Choose another "
-            f"run.dir, or run the later stages alone (e.g. --set run.stages=interpret)"
+            f"run.dir, run the later stages alone (e.g. --set run.stages=interpret), "
+            f"or continue the run with --set run.train.resume=true"
         )
-    return config
+    return config, None
 
 
 def lay_over(
@@ -273,6 +357,7 @@ def train(
     multi: bool,
     root_dir: Path,
     settings: Mapping[str, Any],
+    pending: list[_PendingFold] | None = None,
 ) -> None:
     """The train stage: one fold, or every fold in turn with ``multi``.
 
@@ -281,8 +366,7 @@ def train(
     before the first fold.
     """
     pl.seed_everything(seed)
-    fit = train_multi if multi else train_single
-    fit(
+    kwargs = dict(
         genome_config=config.genome_config,
         data_config=config.data_config,
         sampler_config=config.sampler_config,
@@ -292,6 +376,13 @@ def train(
         seed=seed,
         **settings,
     )
+    if pending is None:
+        fit = train_multi if multi else train_single
+        fit(**kwargs)
+    else:
+        for test, val, checkpoint in pending:
+            kwargs["resume"] = checkpoint or False
+            train_single(test_fold=test, val_fold=val, **kwargs)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -332,6 +423,7 @@ def main(argv: list[str] | None = None) -> None:
     # Checked before the first stage starts: the shape of the configuration, the tool and the
     # flags of every step, and for training the five blocks, the folds and the precision.
     config: CerberusConfig | None = None
+    pending = None
     settings: dict[str, Any] = {}
     unchecked: list[str] = []
     try:
@@ -374,7 +466,7 @@ def main(argv: list[str] | None = None) -> None:
         if "train" in stages:
             settings = train_settings(run)  # run cannot change, so this never waits
             if not handed_to_train:
-                config = train_checks(
+                config, pending = train_checks(
                     experiment, run, run_dir, first_rank, dry_run=args.dry_run
                 )
     except (ValueError, OSError) as error:  # a pydantic.ValidationError is a ValueError
@@ -420,10 +512,12 @@ def main(argv: list[str] | None = None) -> None:
         if stage == "train":
             if config is None:
                 try:
-                    config = train_checks(experiment, run, run_dir, first_rank)
+                    config, pending = train_checks(experiment, run, run_dir, first_rank)
                 except (ValueError, OSError) as error:
                     sys.exit(f"train: {error}")
-            train(config, experiment["seed"], run.multi, run_dir, settings)
+            if pending == []:
+                continue  # Keep the original train.yaml with the completed weights.
+            train(config, experiment["seed"], run.multi, run_dir, settings, pending)
         elif first_rank:
             for name, command in commands[stage].items():
                 logger.info("%s, step %s: %s", stage, name, shlex.join(command))

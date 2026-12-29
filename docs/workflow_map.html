@@ -236,7 +236,7 @@ const nodes = {
   data: topic('Data loading','engine','CerberusDataModule builds split-specific datasets and loaders. Samples combine sequence, input tracks and targets.','datamodule.py dataset.py signal.py sequence.py transform.py','protocol_atac_multitask','dataset_transforms_integration'),
   validation: topic('Output checks','validation','Check declared model outputs against loss and metric types and verify the number of tasks. Undeclared custom components need separate checks.','output.py module.py tools/print_model_dims.py','','output_contract'),
   run: topic('Saved run','artifacts','Prediction routes each interval by its center and the saved test and validation folds. Compare runs using the selected fold when train.yaml describes a different one.','model_ensemble.py train.py tools/_heldout_cli.py tools/compare_runs.py','run_gpu','experiment'),
-  resume: topic('Resume training','artifacts','Use run.train.resume with a compatible last.ckpt for each interrupted fold. model.pt holds inference weights only. A missing checkpoint can cause a fresh fit.','train.py tools/run_experiment.py','','resume'),
+  resume: topic('Resume training','artifacts','Use run.train.resume with a compatible last.ckpt for each interrupted fold. Each epoch advances last.ckpt. The best model across versions supplies model.pt. Check file revisions, split, sampler, accumulation and optimizer. Linked cosine schedules follow the extended budget.','train.py module.py tools/run_experiment.py','','resume'),
 
   train: topic('Train','engine','Select the trunk, task structure, optional bias, loss and recipe. Each new training design needs a new run directory.','module.py train.py','model_bpnet recipe_adam','experiment'),
   trunk: topic('Architecture / trunk','trunk','The trunk extracts features from DNA. A different model family may also require new input windows, losses, metrics and readouts.','models/bpnet.py models/pomeranian.py models/cherimoya_native.py models/alphagenome.py models/deeppbmc.py models/gopher.py models/asap.py models/dalmatian.py','model_bpnet model_pomeranian_bias alphagenome_finetune','experiment'),
@@ -352,7 +352,7 @@ addRoute('film',training,'Train with FiLM',
     save
   ]);
 addRoute('resume',training,'Resume an interrupted fit',
-  'Check that the fold and training configuration still match. Resume reads training state from last.ckpt. A missing checkpoint can start a new fit.',[
+  'Check that the fold and training configuration still match. Resume reads training state from last.ckpt. Only new folds may start from scratch.',[
     ['resume','last.ckpt','config','folds'],['fit','updated folds','data','recipe'],save
   ]);
 for (const [id,title,type,note] of [

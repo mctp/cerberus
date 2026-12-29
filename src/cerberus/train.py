@@ -1,5 +1,8 @@
+import json
 import logging
 import warnings
+from collections.abc import Iterator
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +13,7 @@ from pytorch_lightning import loggers as pl_loggers
 from pytorch_lightning.callbacks import ModelCheckpoint
 
 from .config import (
+    CerberusConfig,
     DataConfig,
     GenomeConfig,
     ModelConfig,
@@ -18,11 +22,12 @@ from .config import (
 )
 from .datamodule import CerberusDataModule
 from .freeze import apply_freeze, maybe_promote_ddp_strategy
-from .genome import resolve_folds
-from .model_ensemble import update_ensemble_metadata
+from .genome import partition_fingerprint, resolve_folds
+from .model_ensemble import parse_hparams_config, update_ensemble_metadata
 from .module import configure_callbacks, instantiate
 from .pretrained import load_pretrained_weights
 from .pseudocount import resolve_noise_floor_pseudocount
+from .utils import input_revisions
 
 logger = logging.getLogger(__name__)
 
@@ -128,7 +133,7 @@ def resolve_adaptive_loss_args(
     return model_config.model_copy(update={"loss_args": resolved_loss_args})
 
 
-def _save_model_pt(trainer: pl.Trainer, root_dir: str | Path) -> None:
+def _save_model_pt(trainer: pl.Trainer, root_dir: str | Path) -> bool:
     """
     Save the best model weights as a plain PyTorch state dict (.pt file).
 
@@ -151,7 +156,7 @@ def _save_model_pt(trainer: pl.Trainer, root_dir: str | Path) -> None:
         or not ckpt_callback.best_model_path
     ):
         logger.warning("No best checkpoint found; skipping model.pt export.")
-        return
+        return False
 
     best_path = ckpt_callback.best_model_path
     ckpt = torch.load(best_path, map_location="cpu", weights_only=False)
@@ -172,6 +177,7 @@ def _save_model_pt(trainer: pl.Trainer, root_dir: str | Path) -> None:
     pt_path = Path(root_dir) / "model.pt"
     torch.save(state_dict, pt_path)
     logger.info(f"Saved model state dict (best checkpoint) to {pt_path}")
+    return True
 
 
 def resume_checkpoint(
@@ -179,9 +185,9 @@ def resume_checkpoint(
 ) -> str | None:
     """The checkpoint an interrupted run continues from, or ``None`` to train from scratch.
 
-    Lightning writes ``last.ckpt`` after every epoch (``save_last=True``), with the weights,
+    The default callback writes ``last.ckpt`` after every epoch with the weights,
     the optimizer, the schedulers and the epoch. ``resume=True`` continues from the newest
-    one under ``root_dir``, and trains from scratch when there is none, so the same command
+    one under ``root_dir``, and starts fresh only in a fold without trained weights. The command
     can be run again after an interruption without being edited. A path resumes from that
     checkpoint and fails if it is not there.
 
@@ -191,7 +197,8 @@ def resume_checkpoint(
             path of a checkpoint.
 
     Raises:
-        FileNotFoundError: If a path was given and there is no file at it.
+        FileNotFoundError: If the requested checkpoint is missing, including an
+            automatic resume from a fold containing only inference weights.
     """
     if not resume:
         return None
@@ -208,10 +215,133 @@ def resume_checkpoint(
         key=lambda path: path.stat().st_mtime,
     )
     if not found:
+        if (Path(root_dir) / "model.pt").is_file():
+            raise FileNotFoundError(
+                f"{root_dir} has model.pt but no last.ckpt. Cannot resume from inference "
+                "weights. Restore the training checkpoint or choose a new run directory."
+            )
         logger.info("Nothing to resume from in %s; training from scratch", root_dir)
         return None
-    logger.info("Resuming from %s", found[-1])
     return str(found[-1])
+
+
+@lru_cache(maxsize=16)
+def _checkpoint_settings(
+    path: Path, revision: tuple[int, ...]
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """Share only lightweight checkpoint metadata between preflight and training."""
+    checkpoint = torch.load(path, map_location="meta", weights_only=True, mmap=True)
+    return checkpoint.get("cerberus_resume", {}), checkpoint.get("hyper_parameters")
+
+
+def _training_revisions(genome: GenomeConfig, data: DataConfig, sampler: SamplerConfig):
+    """Training files only. Evaluation candidates can change between invocations."""
+
+    def regions(args: dict[str, Any]) -> Iterator[Path]:
+        for key, value in args.items():
+            if isinstance(value, dict):
+                yield from regions(value)
+            elif key in {"intervals_path", "background_intervals_path"}:
+                yield Path(value)
+
+    paths = {
+        genome.fasta_path,
+        *genome.exclude_intervals.values(),
+        *data.inputs.values(),
+        *data.targets.values(),
+        *regions(sampler.sampler_args),
+    }
+    if data.target_fit is not None:
+        paths.add(data.target_fit)
+    return input_revisions(sorted(paths))
+
+
+def check_resume_config(
+    path: Path, config: CerberusConfig, seed: int, *, accumulate_grad_batches: int = 1
+) -> CerberusConfig:
+    """Verify the split, inputs, objective and optimizer before restoring or skipping."""
+    genome = config.genome_config
+    model = config.model_config_
+    stat = path.stat()
+    revision = (stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+    saved, hparams = _checkpoint_settings(path.resolve(), revision)
+    version = path.parent.parent
+    previous = (
+        CerberusConfig.model_validate(hparams)
+        if hparams is not None
+        else parse_hparams_config(version / "hparams.yaml")
+    )
+    original = previous.genome_config
+    if resolve_folds(original) != resolve_folds(genome):
+        raise ValueError(f"Test or validation fold differs from {path}")
+    fingerprint = saved.get("partition_fingerprint")
+    if fingerprint is None:
+        # Old exports can prove a BED partition only for their own version.
+        receipt = version.parent.parent / "model.json"
+        if receipt.is_file():
+            export = json.loads(receipt.read_text())
+            if export["version"] == version.name:
+                fingerprint = export.get("partition_fingerprint")
+        if fingerprint is None:
+            if original.fold_type == "bed_partition":
+                raise ValueError(f"Cannot verify the original BED partition of {path}")
+            fingerprint = partition_fingerprint(
+                original.chrom_sizes, original.fold_type, original.fold_args
+            )
+    if fingerprint != partition_fingerprint(
+        genome.chrom_sizes, genome.fold_type, genome.fold_args
+    ):
+        raise ValueError(f"Genome partition differs from {path}")
+    if not saved and (prior := version.parent.parent / "train.yaml").is_file():
+        # Old checkpoints lack the seed and original adaptive loss settings.
+        from .experiment import load_experiment, resolve_references
+
+        run = resolve_references(load_experiment([prior]))
+        saved = {
+            "seed": run["seed"],
+            "model_config": ModelConfig.model_validate(run["model_config"]).model_dump(
+                mode="json"
+            ),
+        }
+    if saved:
+        if saved["seed"] != seed or saved["model_config"] != model.model_dump(
+            mode="json"
+        ):
+            raise ValueError(f"Seed or model configuration differs from {path}")
+    elif previous.model_config_ != model:
+        raise ValueError(f"Cannot verify original model configuration of {path}")
+
+    if (
+        original.fasta_path != genome.fasta_path
+        or original.exclude_intervals != genome.exclude_intervals
+        or previous.data_config != config.data_config
+        or previous.sampler_config != config.sampler_config
+    ):
+        raise ValueError(
+            f"Training inputs or sampler differ from {path}. Use pretrained weights for a new run."
+        )
+
+    if saved.get("accumulate_grad_batches", 1) != accumulate_grad_batches:
+        raise ValueError(f"accumulate_grad_batches differs from {path}")
+    if "input_revisions" in saved and saved["input_revisions"] != _training_revisions(
+        genome, config.data_config, config.sampler_config
+    ):
+        raise ValueError(f"Training files changed since {path}. Start a new run.")
+
+    # Only a schedule tied to both budgets may change its horizon on resume.
+    old, new = previous.train_config, config.train_config
+    settings = old.model_dump(exclude={"max_epochs"})
+    if (
+        old.scheduler_type in ("default", "cosine")
+        and old.scheduler_args.get("num_epochs") == old.max_epochs
+        and new.scheduler_args.get("num_epochs") == new.max_epochs
+    ):
+        settings["scheduler_args"]["num_epochs"] = new.max_epochs
+    if settings != new.model_dump(exclude={"max_epochs"}):
+        raise ValueError(
+            f"Training or optimizer settings differ from {path}. Use pretrained weights for a new run."
+        )
+    return previous
 
 
 def _train(
@@ -317,6 +447,22 @@ def _train(
             save_dir = "."
         trainer_kwargs["logger"] = pl_loggers.CSVLogger(save_dir=str(save_dir))
 
+    checkpoint = resume_checkpoint(root_dir, resume)
+    if checkpoint and genome_config is not None:
+        requested = CerberusConfig.model_construct(
+            genome_config=genome_config,
+            model_config_=model_config,
+            data_config=data_config,
+            sampler_config=sampler_config,
+            train_config=train_config,
+        )
+        check_resume_config(
+            Path(checkpoint),
+            requested,
+            datamodule.seed,
+            accumulate_grad_batches=trainer_kwargs.get("accumulate_grad_batches", 1),
+        )
+
     # 1. Pre-compute and cache complexity metrics (rank 0 only in DDP).
     datamodule.prepare_data()
 
@@ -331,6 +477,7 @@ def _train(
     # 3. Resolve any "adaptive" sentinels in loss_args to data-derived floats.
     # Returns a new ModelConfig; the input is not modified so train_multi can
     # safely reuse the same model_config across folds.
+    requested_model = model_config
     model_config = resolve_adaptive_loss_args(model_config, datamodule)
 
     # 4. Instantiate module with the resolved model_config.
@@ -368,14 +515,48 @@ def _train(
         **trainer_kwargs,
     )
 
-    # 8. Train, from scratch or from where an interrupted run stopped
-    trainer.fit(
-        module, datamodule=datamodule, ckpt_path=resume_checkpoint(root_dir, resume)
-    )
+    # Capture the actual split before the first checkpoint, including runs
+    # that never reach the final model export.
+    if genome_config is not None:
+        module.resume_metadata = {
+            "partition_fingerprint": partition_fingerprint(
+                genome_config.chrom_sizes,
+                genome_config.fold_type,
+                genome_config.fold_args,
+            ),
+            "seed": datamodule.seed,
+            "accumulate_grad_batches": trainer.accumulate_grad_batches,
+            "input_revisions": _training_revisions(
+                genome_config, data_config, datamodule.sampler_config
+            ),
+            "model_config": requested_model.model_dump(mode="json"),
+        }
+    trainer.fit(module, datamodule=datamodule, ckpt_path=checkpoint)
 
+    # Lightning broadcasts log_dir. All ranks must read it before rank-zero export.
+    log_dir = trainer.log_dir
     # 9. Save clean state dict for inference (best checkpoint, no Lightning overhead)
     if root_dir is not None and trainer.is_global_zero:
-        _save_model_pt(trainer, root_dir)
+        if _save_model_pt(trainer, root_dir) and genome_config is not None and log_dir:
+            # A retry after the final epoch can publish without training.
+            # Its new, empty log version did not produce the last checkpoint.
+            version = Path(log_dir)
+            callback = trainer.checkpoint_callback
+            if (
+                checkpoint
+                and isinstance(callback, ModelCheckpoint)
+                and callback.last_model_path
+            ):
+                progress = Path(callback.last_model_path).parent.parent
+                if progress.parent.resolve() == version.parent.resolve():
+                    version = progress
+            export = {
+                "version": version.name,
+                "partition_fingerprint": module.resume_metadata[
+                    "partition_fingerprint"
+                ],
+            }
+            (Path(root_dir) / "model.json").write_text(json.dumps(export, indent=2))
 
     # 10. Save interval manifests for reproducible evaluation (rank-0 only)
     if root_dir is not None and trainer.is_global_zero:
@@ -440,8 +621,8 @@ def train_single(
             (:func:`resume_checkpoint`): ``True`` takes the newest ``last.ckpt`` of this
             fold and trains from scratch when there is none, so the same command can be
             run again after an interruption; a path takes that checkpoint. With
-            ``run.multi`` the entry refuses a run whose first fold has finished, so
-            ``resume`` continues the fold that was interrupted, not the ones after it.
+            ``run.multi`` the runner checks each split before continuing an
+            unfinished fold or skipping a completed export.
         seed: Random seed for data sampling. Must be deterministic across DDP
             ranks (default: 42).
         **trainer_kwargs: Additional arguments passed to pl.Trainer.
@@ -452,15 +633,6 @@ def train_single(
     # Before anything is written, so a wrong index leaves no fold directory behind.
     test_fold, val_fold = resolve_folds(genome_config, test_fold, val_fold)
     data_config.validate_target_fit(genome_config, (test_fold, val_fold))
-
-    # 0. Update Metadata and Prepare Directory
-    # Global-rank-0 only. rank_zero_only.rank is populated by Lightning from
-    # (RANK, LOCAL_RANK, SLURM_PROCID, JSM_NAMESPACE_RANK) in that order, so it
-    # is correct for single-node DDP (LOCAL_RANK) and multi-node DDP (RANK /
-    # SLURM_PROCID) alike. Using LOCAL_RANK directly would let each node's
-    # rank-0 process enter this block and race on ensemble_metadata.yaml.
-    if rank_zero_only.rank == 0:
-        update_ensemble_metadata(root_dir, test_fold)
 
     root_path = Path(root_dir)
     fold_dir = root_path / f"fold_{test_fold}"
@@ -506,6 +678,10 @@ def train_single(
         resume=resume,
         **trainer_kwargs,
     )
+
+    # Publish a fold only after training and checkpoint export have succeeded.
+    if rank_zero_only.rank == 0 and (fold_dir / "model.pt").is_file():
+        update_ensemble_metadata(root_dir, test_fold)
 
     # 3. Optionally evaluate on the held-out test fold using the best checkpoint.
     # The datamodule was set up inside _train() so test_dataloader() is ready.

@@ -115,6 +115,8 @@ class CerberusModule(pl.LightningModule):
 
         self.model = model
         self.train_config = train_config
+        self.resume_metadata: dict[str, Any] = {}
+        self._extend_cosine = False
 
         self.criterion = criterion
 
@@ -125,6 +127,28 @@ class CerberusModule(pl.LightningModule):
         logger.info(
             f"Initialized CerberusModule with model: {model.__class__.__name__}"
         )
+
+    def on_save_checkpoint(self, checkpoint: dict[str, Any]) -> None:
+        # Travels with an interrupted or copied checkpoint, independently of model.pt.
+        checkpoint["cerberus_resume"] = self.resume_metadata
+
+    def on_load_checkpoint(self, checkpoint: dict[str, Any]) -> None:
+        """Keep the new cosine horizon when Lightning restores the old optimizer."""
+        if self.train_config is None or self.train_config.scheduler_type != "cosine":
+            return
+        previous = checkpoint["hyper_parameters"]["train_config"]
+        if previous["scheduler_args"].get(
+            "num_epochs"
+        ) != self.train_config.scheduler_args.get("num_epochs"):
+            # timm restores by updating its attributes. Preserve the freshly
+            # constructed schedule, including warmup and any noise range.
+            checkpoint["lr_schedulers"][0] = {}
+            self._extend_cosine = True
+
+    def on_train_start(self) -> None:
+        if self._extend_cosine:
+            # The optimizer still holds the old LR before the first resumed step.
+            self.lr_scheduler_step(self.trainer.lr_scheduler_configs[0].scheduler, 0)
 
     def configure_optimizers(self):  # type: ignore[override]
         if self.train_config is None:
@@ -321,6 +345,34 @@ class CerberusModule(pl.LightningModule):
             )
 
 
+class _FoldCheckpoint(ModelCheckpoint):
+    """Keep the best score across log versions and save progress every epoch."""
+
+    @property
+    def state_key(self) -> str:
+        # Keep Lightning's ModelCheckpoint key so an existing run restores
+        # the same monitor, mode and ranking when the save policy changes.
+        return super().state_key.replace(
+            type(self).__qualname__, ModelCheckpoint.__qualname__, 1
+        )
+
+    def load_state_dict(self, state_dict: dict[str, Any]) -> None:
+        # Lightning drops the ranking when CSVLogger allocates a new version.
+        # Keep the original best path. New files belong to this invocation.
+        super().load_state_dict({**state_dict, "dirpath": self.dirpath})
+
+    def on_train_epoch_end(
+        self, trainer: pl.Trainer, pl_module: pl.LightningModule
+    ) -> None:
+        # Lightning attaches this flag dynamically during Trainer setup.
+        if getattr(trainer, "fast_dev_run", False):
+            return
+        super().on_train_epoch_end(trainer, pl_module)
+        # Lightning's save_last may only run when the monitored score improves.
+        self.last_model_path = self.format_checkpoint_name({}, filename="last")
+        trainer.save_checkpoint(self.last_model_path)
+
+
 def configure_callbacks(
     train_config: TrainConfig,
     existing_callbacks: list[pl.Callback] | None = None,
@@ -354,14 +406,15 @@ def configure_callbacks(
         add_if_missing(LearningRateMonitor, logging_interval="step")
 
     # 2. ModelCheckpoint
-    if enable_checkpointing:
-        add_if_missing(
-            ModelCheckpoint,
-            monitor=train_config.checkpoint_monitor,
-            mode=train_config.checkpoint_mode,
-            save_top_k=1,
-            save_last=True,
-            filename="checkpoint-{epoch:02d}-{val_loss:.4f}",
+    if enable_checkpointing and not any(
+        isinstance(cb, ModelCheckpoint) for cb in current_callbacks
+    ):
+        current_callbacks.append(
+            _FoldCheckpoint(
+                monitor=train_config.checkpoint_monitor,
+                mode=train_config.checkpoint_mode,
+                filename="checkpoint-{epoch:02d}-{val_loss:.4f}",
+            )
         )
 
     # 3. EarlyStopping

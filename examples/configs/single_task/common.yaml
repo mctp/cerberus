@@ -50,4 +50,5 @@ train_config:
   reload_dataloaders_every_n_epochs: 0
   gradient_clip_val: null
   scheduler_args:
+    # On cosine resume, the new budget sets the curve at the restored epoch.
     num_epochs: ${train_config.max_epochs}

@@ -396,6 +396,60 @@ The tool warns about this before using the weights.
 Older hparams can identify partition settings but cannot prove the
 original contents of a BED that was subsequently replaced.
 
+Use `--set run.train.resume=true` to continue from the newest `last.ckpt`
+of each interrupted fold. A fresh fold can start from scratch. A completed
+fold with its checkpoint is skipped when its recorded epoch budget covers
+the current request. Each new `model.pt` has a sibling `model.json`
+recording the completed Lightning version and genome partition. If a run
+finished at 10 epochs, was extended to 50 and stopped at 20, the old
+export does not mark the new version as complete. A completed early stop
+at the requested budget remains complete. For older runs without a
+version record the exporter timestamp is checked against `last.ckpt`.
+A directory containing only `model.pt` cannot resume.
+Restore the Lightning checkpoint or choose another `run.dir`. The run
+lists a fold in `ensemble_metadata.yaml` after its weights are exported.
+
+With the default checkpoint policy, each completed epoch updates
+`last.ckpt`, including epochs with a worse validation score. Resume starts
+at the next epoch. Keep the fold's earlier checkpoint directories with the
+run. A new log version can still point to the best checkpoint of an earlier
+version. Both `run_test` and `model.pt` use the best score across the
+continuation, according to `checkpoint_monitor` and `checkpoint_mode`.
+For example, if the minimum loss was at epoch 0 and training stopped after
+epoch 2, resume starts at epoch 3 and keeps epoch 0 until the loss improves.
+If the final checkpoint was saved just before an interruption, a retry
+can publish the weights without running another epoch. The completion
+record keeps the version that wrote the checkpoint, so another resume
+skips the completed fold. A user-supplied Lightning `ModelCheckpoint`
+controls its own save policy. If it saves only the best checkpoint,
+pass that path explicitly to resume. `fast_dev_run` skips checkpoint writes.
+
+Before skipping or continuing a fold, the runner and Python training API call
+`cerberus.check_resume_config(path, config, seed, *, accumulate_grad_batches=1)`.
+The same checks apply to automatic resume and explicit checkpoints. Keep the
+split, seed, model, optimizer, gradient accumulation, targets and sampler fixed.
+To change these, start a new run with `model_config.pretrained`.
+
+Each new Lightning checkpoint stores the partition fingerprint and original
+settings in `cerberus_resume`, even before the first export. Training inputs,
+including target tracks and sampler BEDs, are checked with
+`cerberus.input_revisions(paths)` by resolved path, size and modification
+time in nanoseconds. This detects ordinary in-place edits
+but cannot distinguish replacements preserving all three values. The fold
+BED is checked by content. A separate `--regions` BED can change at evaluation.
+
+You can increase `train_config.max_epochs`. For a timm cosine schedule whose
+`scheduler_args.num_epochs` follows that budget, the first resumed update
+uses the learning rate at the restored epoch or step on the **new** curve.
+Completed epochs are left intact. With an unchanged budget the saved
+scheduler state is restored. Keep other scheduler arguments fixed.
+
+For older checkpoints, a matching `model.json` can establish the partition
+for its Lightning version. Chromosome partitions can also be reconstructed
+from saved chromosome sizes and fold settings. Resume refuses an old BED
+partition without evidence of the original file. Older checkpoints cannot
+independently establish missing input revisions, seed or unresolved model settings.
+
 Use `cerberus.load_fold_config(Path("runs/demo/fold_0"))` to read the
 configuration of the exported weights during an extension. The runner
 reads each stage's new hand-offs with `cerberus.read_experiment_files`,

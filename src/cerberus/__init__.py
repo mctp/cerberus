@@ -109,6 +109,7 @@ from .pseudocount import (
 from .quantity import Quantity, QuantityReadout
 from .signal import register_extractor
 from .train import (
+    check_resume_config,
     compute_counts_loss_weight,
     fold_pairs,
     resolve_adaptive_loss_args,
@@ -236,6 +237,7 @@ __all__ = [
     "train_single",
     "train_multi",
     "resume_checkpoint",
+    "check_resume_config",
     "fold_pairs",
     "input_revisions",
     "resolve_folds",

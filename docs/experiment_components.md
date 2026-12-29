@@ -391,7 +391,7 @@ four rows are steps of the `preprocess` stage; the rest are keys of the training
 | Recipe, optimizer and schedule | ✓ any `timm` optimizer name<br>✓ `muon_adamw`<br>✓ constant rate (`default`), `warmup_cosine`, any `timm` scheduler<br>✓ EMA of the weights<br>✓ gradient clipping<br>✓ early stopping | `train_config.optimizer`, `learning_rate`, `weight_decay`, `adam_eps`, `optimizer_args`, `scheduler_type`, `scheduler_args`, `ema_decay`, `gradient_clip_val`, `patience`, `max_epochs`, `batch_size`; precision and gradient accumulation in `run.train` |
 | Recipe, checkpoint selection | ✓ any logged loss term or metric<br>○ a composite rule as a named metric<br>○ metrics per stratum of regions | `train_config.checkpoint_monitor`, `train_config.checkpoint_mode` |
 | Recipe, augmentation | ✓ jitter<br>✓ reverse complement, random or paired | `data_config.max_jitter`, `data_config.reverse_complement`, `data_config.reverse_complement_mode` |
-| Recipe, stages | ✓ a stage is a run that starts from the previous run's `model.pt`, with its own regions and schedule<br>✓ resuming an interrupted run: the same command with `run.train.resume: true` continues from the last checkpoint of each fold (the epoch, the optimizer and the schedulers), and trains from scratch where there is none<br>✓ a run of several folds continues with the fold that was interrupted: `resume` also lifts the entry's refusal of a fold that has a `model.pt`, and such a fold is read from its last checkpoint and has nothing left to train | a second run with `model_config.pretrained` set to the first run's `fold_k/model.pt`; `run.train.resume` (`cerberus.resume_checkpoint`) |
+| Recipe, stages | ✓ initialize a new run from the matching fold's weights<br>✓ differential BPNet reuses the saved B minus A direction and verifies each split before interpretation<br>✓ the default checkpoint callback records each completed epoch and retains the best score across versions<br>✓ extend a budget-linked cosine schedule at the restored step<br>✓ `cerberus.check_resume_config` checks partition, training file revisions, sampler, gradient accumulation and optimizer settings before skipping or resuming<br>✓ resume interrupted folds from `last.ckpt` and skip completed folds with the requested epoch budget<br>✓ refuse automatic resume with only `model.pt` | `model_config.pretrained`, `run.train.resume`, `cerberus.resume_checkpoint` and `cerberus.fold_pairs` |
 | Seed | ✓ one seed for Python, NumPy, torch and the samplers<br>◐ with `run.multi` it is set once, before the first fold, so a fold trained in turn does not repeat the same fold trained alone | top-level `seed` |
 
 ### Evaluation and interpretation
@@ -454,8 +454,9 @@ the tool contract (`tests/test_tool_contract.py`). On a small synthetic genome t
   gradients (each map sums to the readout difference it allocates), the attribution checks
   (on the regions the attribution step read) and the run against itself, where every
   difference is zero and the components are identical;
-- continues an interrupted run from its last checkpoint and trains only the epochs that are
-  left (`run.train.resume`);
+- continues an interrupted run, republishes a finished checkpoint once if export was interrupted, and trains only the epochs that are
+  left (`run.train.resume`), checks the restored optimizer and the first resumed cosine learning rate,
+  retains the best model through worse epochs, and rejects changes to training files, gradient accumulation or sampler settings;
 - normalizes the tracks in a `preprocess` invocation and trains on them in the next one, from
   the `data_config.yaml` the step wrote; runs all four stages in one invocation through
   `run.handoff`, applies each stage's files once, and refuses a hand-off file that was not written, one older than its stage,
