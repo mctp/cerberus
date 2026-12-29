@@ -490,6 +490,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   be read without the Tn5 bias branch.
 
 ### Changed
+- Both READMEs now guide new readers from the [workflow map](docs/workflow_map.html)
+  to the architecture plan and Python API examples.
 - Single-task and multitask experiments now share [five training files](docs/usage.md#shared-training-files)
   in `examples/configs/`. Reference and dataset paths live in `inputs/`. Use
   `preprocess_tracks.yaml` for inputs supplied by a JSON manifest. The
