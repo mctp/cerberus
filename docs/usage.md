@@ -376,6 +376,11 @@ that they do not: the record of what was asked (`<stage>.yaml`), the component c
 (`cerberus.components`, `tools/compare_runs.py`), the preprocess, evaluate and interpret
 stages around training, and the checks the entry runs before anything starts.
 
+### Selecting and resuming folds
+
+`cerberus.fold_pairs(k)` returns the test and validation indices used by
+`run.multi`. With three folds these are `(0, 1)`, `(1, 2)` and `(2, 0)`.
+
 ### Choosing the fold partition
 
 Every `tools/train_*.py` script that builds its folds from the command line

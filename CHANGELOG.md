@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   adapter is introduced.
 
 ### Added
+- Added `cerberus.fold_pairs` and `model_config.loss_args.noise_floor` for
+  split-specific training statistics.
 - Added seven single-task training presets for `tools/run_experiment.py` under
   `examples/configs/single_task/`, with dataset overlays, BPNet and Pomeranian
   variants and a guide to translating the original CLI flags. The original

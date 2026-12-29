@@ -473,6 +473,11 @@ that they do not: the record of what was asked (`<stage>.yaml`), the component c
 (`cerberus.components`, `tools/compare_runs.py`), the preprocess, evaluate and interpret
 stages around training, and the checks the entry runs before anything starts.
 
+### Selecting and resuming folds
+
+`cerberus.fold_pairs(k)` returns the test and validation indices used by
+`run.multi`. With three folds these are `(0, 1)`, `(1, 2)` and `(2, 0)`.
+
 ### Choosing the fold partition
 
 Every `tools/train_*.py` script that builds its folds from the command line
@@ -1736,6 +1741,11 @@ class ModelConfig(BaseModel):
     # applying target_scale). This is the recommended setting for BPNetLoss.alpha
     # and similar count-weight parameters in BPNet-style models.
     # Example: {"alpha": "adaptive"} → alpha is resolved at fit time.
+    # For a training-fold noise floor, set
+    # loss_args: {noise_floor: {quantile: 0.1, n_samples: 2000}}
+    # The maximum per-channel quantile of scaled counts becomes
+    # count_pseudocount. An explicit delta_count_pseudocount stays independent.
+    # Omit noise_floor to use a fixed count_pseudocount.
     loss_args: dict[str, Any]
 
     # Metrics class (fully qualified class name, e.g. "torchmetrics.MetricCollection")
@@ -2357,7 +2367,7 @@ four rows are steps of the `preprocess` stage; the rest are keys of the training
 | Pretraining | ✓ from scratch<br>✓ a checkpoint loaded into the whole model or a named sub-module<br>✓ released AlphaGenome weights<br>✓ any module frozen by name<br>○ nested target (`accessibility_model.stem`)<br>○ `.safetensors` checkpoints and a key-prefix include list | `model_config.pretrained` (`weights_path`, `source`, `target`; all three keys are required), `model_config.freeze`, `model_args.weights` for `AlphaGenomeFinetune` |
 | Objective, base term | ✓ multinomial profile + log-count MSE (`BPNetLoss`, `MultitaskBPNetLoss`, `MSEMultinomialLoss`)<br>✓ Poisson (`PoissonMultinomialLoss`, `BPAITACPoissonNLLLoss`)<br>◐ negative binomial: integer targets only<br>✓ profile only (`ProfileJSDLoss`)<br>✓ log-count regression (`LogCountSoftmaxKLLoss`, `CosineMSELogLoss`) | `model_config.loss_cls`, `model_config.loss_args`, `model_config.count_pseudocount` (in scaled units; defaults to 0, and the profile + count losses take `log(count + pseudocount)`, so write it: with 0, one window without reads makes the loss NaN) |
 | Objective, cross-task term | ✓ any number of terms in one objective, written in the configuration: a term is a `ContrastBasis` (`absolute`, `one_vs_rest`, `pairwise`, or a saved lineage or PCA basis), a space (`log`, `linear`) and a distance (`huber`, `mse`, `l1`, `kl`, `cosine`), with a weight relative to the count term or absolute<br>✓ `ComposedLoss` returns the number of the class that adds the same term exactly, for the three terms that are a basis, a space and a distance: softmax KL across tasks (`absolute`/`kl`), the cosine term (`absolute`/`linear`/`cosine`, with an absolute weight) and one-vs-rest Huber (`one_vs_rest`/`huber`)<br>◐ the other two classes are not terms of this shape and keep their own class: the dynamic cosine weighs the count loss by the cosine term rather than adding it, and the joint differential term is the log ratio of a counted pair (`DifferentialCountLoss`), not a difference of log counts<br>◐ a term reads log counts per task: a profile-space or binned cross-cell term is not one of the choices<br>○ count penalty on the off-target tasks | `loss_cls: cerberus.loss.ComposedLoss` with `base_loss_cls`, `base_loss_args` and `terms` (`examples/configs/objective_composed.yaml`).<br>Or one class per term: `MultitaskBPNetSoftmaxKLLoss`, `MultitaskBPNetCosineLoss`, `MultitaskBPNetDynamicCosineLoss`, `MultitaskBPNetOneVsRestLoss`, `MultitaskBPNetJointDifferentialLoss`; weights in `loss_args` |
-| Objective, term weights | ✓ fixed weights<br>✓ count weight from the training fold (`alpha: adaptive`)<br>✓ learned uncertainty weights | `loss_args`; `loss_cls: cerberus.loss.UncertaintyWeightedLoss` with `base_loss_cls` |
+| Objective, term weights | ✓ fixed weights<br>✓ count weight from the training fold (`alpha: adaptive`)<br>✓ learned uncertainty weights<br>✓ fold-specific count pseudocount from `loss_args.noise_floor` | `loss_args`; `loss_cls: cerberus.loss.UncertaintyWeightedLoss` with `base_loss_cls` |
 | Recipe, optimizer and schedule | ✓ any `timm` optimizer name<br>✓ `muon_adamw`<br>✓ constant rate (`default`), `warmup_cosine`, any `timm` scheduler<br>✓ EMA of the weights<br>✓ gradient clipping<br>✓ early stopping | `train_config.optimizer`, `learning_rate`, `weight_decay`, `adam_eps`, `optimizer_args`, `scheduler_type`, `scheduler_args`, `ema_decay`, `gradient_clip_val`, `patience`, `max_epochs`, `batch_size`; precision and gradient accumulation in `run.train` |
 | Recipe, checkpoint selection | ✓ any logged loss term or metric<br>○ a composite rule as a named metric<br>○ metrics per stratum of regions | `train_config.checkpoint_monitor`, `train_config.checkpoint_mode` |
 | Recipe, augmentation | ✓ jitter<br>✓ reverse complement, random or paired | `data_config.max_jitter`, `data_config.reverse_complement`, `data_config.reverse_complement_mode` |
@@ -6178,6 +6188,7 @@ from .quantity import Quantity, QuantityReadout
 from .signal import register_extractor
 from .train import (
     compute_counts_loss_weight,
+    fold_pairs,
     resolve_adaptive_loss_args,
     resolve_folds,
     resume_checkpoint,
@@ -6302,6 +6313,7 @@ __all__ = [
     "train_single",
     "train_multi",
     "resume_checkpoint",
+    "fold_pairs",
     "input_revisions",
     "resolve_folds",
     "load_experiment",
@@ -12534,6 +12546,7 @@ from .freeze import apply_freeze, maybe_promote_ddp_strategy
 from .model_ensemble import update_ensemble_metadata
 from .module import configure_callbacks, instantiate
 from .pretrained import load_pretrained_weights
+from .pseudocount import resolve_noise_floor_pseudocount
 
 logger = logging.getLogger(__name__)
 
@@ -12600,7 +12613,10 @@ def resolve_adaptive_loss_args(
     and have the weight computed from the actual training data rather than a
     hard-coded constant. The datamodule must already be setup (setup() called).
 
-    The returned ModelConfig is a new Pydantic model; the input is not modified.
+    An optional loss_args.noise_floor mapping requests a count pseudocount
+    from this fold's training samples. The loss and metrics inherit that value
+    unless a separate delta_count_pseudocount is specified. Only the resolved
+    number goes into the checkpoint. The input config is never modified.
 
     Args:
         model_config: ModelConfig, possibly containing "adaptive" in loss_args.
@@ -12611,6 +12627,15 @@ def resolve_adaptive_loss_args(
         A new ModelConfig with all "adaptive" values in loss_args replaced by floats.
     """
     loss_args = model_config.loss_args
+    if "noise_floor" in loss_args:
+        loss_args = loss_args.copy()
+        settings = loss_args.pop("noise_floor")
+        value = resolve_noise_floor_pseudocount(
+            datamodule, seed=datamodule.seed, **settings
+        )
+        model_config = model_config.model_copy(
+            update={"count_pseudocount": value, "loss_args": loss_args}
+        )
     adaptive_keys = [k for k, v in loss_args.items() if v == "adaptive"]
     if not adaptive_keys:
         return model_config
@@ -13075,6 +13100,11 @@ def train_single(
     return trainer
 
 
+def fold_pairs(k: int) -> list[tuple[int, int]]:
+    """Test and validation indices in the order used by multi-fold training."""
+    return [(i, (i + 1) % k) for i in range(k)]
+
+
 def train_multi(
     genome_config: GenomeConfig,
     data_config: DataConfig,
@@ -13133,10 +13163,7 @@ def train_multi(
             "continue every fold from one checkpoint, which has seen the held-out regions "
             "of the others. Use resume=True"
         )
-    for i in range(k):
-        test_fold = i
-        val_fold = (i + 1) % k
-
+    for test_fold, val_fold in fold_pairs(k):
         logger.info(f"Starting training for Fold {test_fold} (Val: {val_fold})...")
 
         trainer = train_single(

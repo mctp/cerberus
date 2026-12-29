@@ -432,6 +432,11 @@ class ModelConfig(BaseModel):
     # applying target_scale). This is the recommended setting for BPNetLoss.alpha
     # and similar count-weight parameters in BPNet-style models.
     # Example: {"alpha": "adaptive"} → alpha is resolved at fit time.
+    # For a training-fold noise floor, set
+    # loss_args: {noise_floor: {quantile: 0.1, n_samples: 2000}}
+    # The maximum per-channel quantile of scaled counts becomes
+    # count_pseudocount. An explicit delta_count_pseudocount stays independent.
+    # Omit noise_floor to use a fixed count_pseudocount.
     loss_args: dict[str, Any]
 
     # Metrics class (fully qualified class name, e.g. "torchmetrics.MetricCollection")

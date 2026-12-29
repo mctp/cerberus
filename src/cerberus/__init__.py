@@ -107,6 +107,7 @@ from .quantity import Quantity, QuantityReadout
 from .signal import register_extractor
 from .train import (
     compute_counts_loss_weight,
+    fold_pairs,
     resolve_adaptive_loss_args,
     resolve_folds,
     resume_checkpoint,
@@ -231,6 +232,7 @@ __all__ = [
     "train_single",
     "train_multi",
     "resume_checkpoint",
+    "fold_pairs",
     "input_revisions",
     "resolve_folds",
     "load_experiment",

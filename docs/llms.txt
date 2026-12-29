@@ -151,6 +151,7 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 - **`resume_checkpoint()`** — The checkpoint an interrupted run continues from, or ``None`` to train from scratch.
 - **`resolve_folds()`** — The test and validation fold of a single-fold run.
 - **`train_single()`** — Train a single model for a specific fold from configurations.
+- **`fold_pairs()`** — Test and validation indices in the order used by multi-fold training.
 - **`train_multi()`** — Train multiple models using k-fold cross-validation.
 
 ### `cerberus.output`

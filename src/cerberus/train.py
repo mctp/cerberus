@@ -21,6 +21,7 @@ from .freeze import apply_freeze, maybe_promote_ddp_strategy
 from .model_ensemble import update_ensemble_metadata
 from .module import configure_callbacks, instantiate
 from .pretrained import load_pretrained_weights
+from .pseudocount import resolve_noise_floor_pseudocount
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +88,10 @@ def resolve_adaptive_loss_args(
     and have the weight computed from the actual training data rather than a
     hard-coded constant. The datamodule must already be setup (setup() called).
 
-    The returned ModelConfig is a new Pydantic model; the input is not modified.
+    An optional loss_args.noise_floor mapping requests a count pseudocount
+    from this fold's training samples. The loss and metrics inherit that value
+    unless a separate delta_count_pseudocount is specified. Only the resolved
+    number goes into the checkpoint. The input config is never modified.
 
     Args:
         model_config: ModelConfig, possibly containing "adaptive" in loss_args.
@@ -98,6 +102,15 @@ def resolve_adaptive_loss_args(
         A new ModelConfig with all "adaptive" values in loss_args replaced by floats.
     """
     loss_args = model_config.loss_args
+    if "noise_floor" in loss_args:
+        loss_args = loss_args.copy()
+        settings = loss_args.pop("noise_floor")
+        value = resolve_noise_floor_pseudocount(
+            datamodule, seed=datamodule.seed, **settings
+        )
+        model_config = model_config.model_copy(
+            update={"count_pseudocount": value, "loss_args": loss_args}
+        )
     adaptive_keys = [k for k, v in loss_args.items() if v == "adaptive"]
     if not adaptive_keys:
         return model_config
@@ -562,6 +575,11 @@ def train_single(
     return trainer
 
 
+def fold_pairs(k: int) -> list[tuple[int, int]]:
+    """Test and validation indices in the order used by multi-fold training."""
+    return [(i, (i + 1) % k) for i in range(k)]
+
+
 def train_multi(
     genome_config: GenomeConfig,
     data_config: DataConfig,
@@ -620,10 +638,7 @@ def train_multi(
             "continue every fold from one checkpoint, which has seen the held-out regions "
             "of the others. Use resume=True"
         )
-    for i in range(k):
-        test_fold = i
-        val_fold = (i + 1) % k
-
+    for test_fold, val_fold in fold_pairs(k):
         logger.info(f"Starting training for Fold {test_fold} (Val: {val_fold})...")
 
         trainer = train_single(

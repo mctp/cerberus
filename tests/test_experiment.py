@@ -1784,3 +1784,35 @@ def test_a_step_whose_flags_cannot_be_checked_is_named(
     )  # fmt: skip
     printed = capsys.readouterr().out
     assert "# preprocess, step bam: its flags are checked when it runs" in printed
+
+
+@pytest.mark.parametrize("task_structure", TASK_STRUCTURES)
+def test_swap_matrix_resolves_noise_floor_per_fold(task_structure):
+    from unittest.mock import Mock
+
+    from cerberus.loss import DifferentialCountLoss
+    from cerberus.train import resolve_adaptive_loss_args
+
+    block = model_block("bpnet", "none", task_structure=task_structure)
+    block.update(
+        loss_cls="cerberus.loss.DifferentialCountLoss",
+        metrics_cls="cerberus.models.bpnet.DifferentialBPNetMetricCollection",
+        loss_args={"noise_floor": {"quantile": 0.5, "n_samples": 2}},
+    )
+    original = ModelConfig.model_validate(block)
+    for scale in (1, 3):
+        dm = Mock(seed=7)
+        dm.compute_count_quantile_samples.return_value = (
+            np.array([[1, 2], [3, 4]]) * scale
+        )
+        config = resolve_adaptive_loss_args(original, dm)
+        dm.compute_count_quantile_samples.assert_called_once_with(
+            n_samples=2, per_channel=True, seed=7
+        )
+        assert config.count_pseudocount == 3 * scale
+        assert config.loss_args == {}
+        assert torch.isfinite(_one_step(config.model_dump(), _data_config()))
+        _, loss = instantiate_metrics_and_loss(config)
+        assert isinstance(loss, DifferentialCountLoss)
+        assert loss.delta_count_pseudocount == 3 * scale
+    assert original.loss_args == block["loss_args"]
