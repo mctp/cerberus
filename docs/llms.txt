@@ -54,6 +54,7 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 - **`fold_bed_path()`** — Return the path to a packaged Borzoi cross-validation fold BED.
 - **`standard_chrom_sizes()`** — Keep the standard chromosomes of *species*, in karyotype order.
 - **`create_genome_config()`** — Creates a valid GenomeConfig by parsing the FASTA index.
+- **`resolve_folds()`** — The test and validation fold of a single-fold run.
 - **`create_genome_folds()`** — Creates genome folds based on the specified strategy.
 - **`create_human_genome_config()`** — Creates GenomeConfig from a downloaded bundle (specifically for human hg38).
 - **`create_mouse_genome_config()`** — Creates GenomeConfig from a downloaded bundle (specifically for mouse mm10).
@@ -149,7 +150,6 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 - **`compute_counts_loss_weight()`** — Compute the count loss weight (alpha) from training data statistics.
 - **`resolve_adaptive_loss_args()`** — Resolve "adaptive" sentinel values in loss_args to data-derived floats.
 - **`resume_checkpoint()`** — The checkpoint an interrupted run continues from, or ``None`` to train from scratch.
-- **`resolve_folds()`** — The test and validation fold of a single-fold run.
 - **`train_single()`** — Train a single model for a specific fold from configurations.
 - **`fold_pairs()`** — Test and validation indices in the order used by multi-fold training.
 - **`train_multi()`** — Train multiple models using k-fold cross-validation.

@@ -390,8 +390,7 @@ takes the same fold-partition flags, with the same names and defaults as
 `train_pomeranian.py`, `train_chrombpnet.py`, `train_chrombpnet_bias.py`) and the
 multi-task ones (`train_chrombpnet_multitask.py`, `train_dalmatian_multitask.py`,
 `train_multitask_differential_bpnet.py`,
-`train_chrombpnet_multitask_differential_parallel.py`). All but
-`train_chrombpnet_bias.py`, which declares the same flags itself, take them from
+`train_chrombpnet_multitask_differential_parallel.py`). These tools share
 `tools/_fold_cli.py`. `train_chrombpnet_multitask_differential.py` reads its
 folds from the Phase 1 run it fine-tunes.
 
@@ -400,7 +399,12 @@ folds from the Phase 1 run it fine-tunes.
 | `--fold-type` | `chrom_partition` | `chrom_partition` (whole chromosomes) or `bed_partition` (region-level) |
 | `--num-folds` | 5 | Number of folds |
 | `--fold-bed` | none | 4-column fold BED for `bed_partition` (e.g. `cerberus.fold_bed_path("human")`) |
-| `--val-fold` / `--test-fold` | 1 / 0 | Folds that are held out |
+| `--test-fold` / `--val-fold` | 0 / next after test | Held-out folds. Validation wraps to 0. |
+
+Training and training-only normalization use `cerberus.resolve_folds`. With three folds, `--test-fold 1`
+selects validation fold 2. Passing `--val-fold 0` explicitly selects fold 0.
+With more than one fold, equal test and validation indices are rejected
+before training or interpretation. Multi-fold mode rotates all pairs.
 
 Region-level folds (AlphaGenome FOLD_1, Borzoi) need `bed_partition`:
 

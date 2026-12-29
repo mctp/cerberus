@@ -1,7 +1,7 @@
 import gzip
 import heapq
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
@@ -206,6 +206,43 @@ def create_genome_config(
         fold_type=fold_type,
         fold_args=fold_args_resolved,
     )
+
+
+def resolve_folds(
+    genome_config: GenomeConfig | Mapping[str, Any],
+    test_fold: int | None = None,
+    val_fold: int | None = None,
+) -> tuple[int, int]:
+    """The test and validation fold of a single-fold run.
+
+    Explicit indices override the stored fold arguments. By default test is
+    zero and validation follows test, wrapping at the last partition.
+    """
+    fold_args = (
+        genome_config if isinstance(genome_config, Mapping) else genome_config.fold_args
+    )
+    k = fold_args.get("k")
+    if type(k) is not int or k < 1:
+        raise ValueError(
+            f"genome_config.fold_args needs k, the number of folds; got {k!r}"
+        )
+
+    def index(name: str, given: int | None, default: int) -> int:
+        fold = fold_args.get(name) if given is None else given
+        fold = default if fold is None else fold
+        if type(fold) is not int or fold not in range(k):
+            raise ValueError(
+                f"{name}={fold!r} is not one of the {k} folds (0 to {k - 1})"
+            )
+        return fold
+
+    test_fold = index("test_fold", test_fold, 0)
+    val_fold = index("val_fold", val_fold, (test_fold + 1) % k)
+    if test_fold == val_fold and k > 1:
+        raise ValueError(
+            f"test_fold and val_fold are both {test_fold}: they must differ when k > 1"
+        )
+    return test_fold, val_fold
 
 
 def create_genome_folds(

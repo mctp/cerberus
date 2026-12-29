@@ -29,8 +29,6 @@ from tools._fold_cli import (  # noqa: E402
 
 def _parser(**fold_kwargs: object) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--val-fold", type=int, default=1)
-    parser.add_argument("--test-fold", type=int, default=0)
     add_fold_cli_args(parser, **fold_kwargs)  # type: ignore[arg-type]
     return parser
 

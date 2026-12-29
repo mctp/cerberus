@@ -583,16 +583,10 @@ def test_train_single_multi_node_only_global_rank_zero_writes():
     assert _run_train_single_with_rank(rank=4).call_count == 0
 
 
-def test_resolve_folds_warns_about_a_validation_fold_off_the_rotation():
-    """A ModelEnsemble assigns fold roles by "validation is the fold after the test fold"."""
+def test_resolve_folds_accepts_custom_validation_but_rejects_overlap():
     genome_config = _make_genome_config(k=5)
-    # The logger is patched: other tests may have stopped the cerberus logger propagating.
-    with patch("cerberus.train.logger") as log:
-        assert resolve_folds(genome_config, 4) == (4, 0)  # the rotation wraps around
-        log.warning.assert_not_called()
-        assert resolve_folds(genome_config, 1, 3) == (1, 3)
-        message, *values = log.warning.call_args.args
-        assert "is not the fold after" in message and values == [3, 1]
-        log.warning.reset_mock()
-        assert resolve_folds(genome_config, 2, 2) == (2, 2)
-        assert "are both" in log.warning.call_args.args[0]
+    assert resolve_folds(genome_config, 4) == (4, 0)
+    assert resolve_folds(genome_config, 1, 3) == (1, 3)
+    with pytest.raises(ValueError, match="must differ"):
+        resolve_folds(genome_config, 2, 2)
+    assert resolve_folds(_make_genome_config(k=1)) == (0, 0)

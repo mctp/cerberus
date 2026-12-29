@@ -125,13 +125,6 @@ def get_args():
         action="store_true",
         help="Run multi-fold cross-validation instead of single fold",
     )
-    parser.add_argument(
-        "--val-fold",
-        type=int,
-        default=1,
-        help="Validation fold (for single-fold training)",
-    )
-    parser.add_argument("--test-fold", type=int, default=0, help="Test fold")
     add_fold_cli_args(parser)
 
     # Model variants
@@ -488,9 +481,6 @@ def main():
         )
     else:
         logging.info("Starting Single Fold Training (train_single)...")
-        # train_single defaults to test_fold=0 / val_fold=1, so --val-fold and
-        # --test-fold have to be forwarded; train_multi walks every fold
-        # itself and takes neither.
         train_single(
             genome_config=genome_config,
             data_config=data_config,

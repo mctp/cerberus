@@ -520,6 +520,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so existing imports keep working; the code itself is unchanged.
 
 ### Fixed
+- Training and training-only normalization default to validation after test,
+  wrap at the last fold and reject identical folds when `k > 1`.
 - **A fold index outside the partition is rejected.**
   `partition_intervals_by_fold` raises a `ValueError` for a `test_fold` or
   `val_fold` that is not one of the folds; it used to return an empty

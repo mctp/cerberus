@@ -18,6 +18,7 @@ from .config import (
 )
 from .datamodule import CerberusDataModule
 from .freeze import apply_freeze, maybe_promote_ddp_strategy
+from .genome import resolve_folds
 from .model_ensemble import update_ensemble_metadata
 from .module import configure_callbacks, instantiate
 from .pretrained import load_pretrained_weights
@@ -388,57 +389,6 @@ def _train(
     return trainer
 
 
-def resolve_folds(
-    genome_config: GenomeConfig,
-    test_fold: int | None = None,
-    val_fold: int | None = None,
-) -> tuple[int, int]:
-    """The test and validation fold of a single-fold run.
-
-    Each index is the argument if given, else the value in ``genome_config.fold_args``.
-    Without either, the test fold is 0 and the validation fold is the fold after the test
-    fold, as in :func:`train_multi`. Another validation fold is allowed, with a warning:
-    equal folds validate on the test set, and :class:`~cerberus.model_ensemble.ModelEnsemble`
-    assigns the roles of ``use_folds`` by the rule above.
-
-    Raises:
-        ValueError: If ``genome_config.fold_args`` has no integer ``k``, or an index is not
-            one of the ``k`` folds.
-    """
-    fold_args = genome_config.fold_args
-    k = fold_args.get("k")
-    if type(k) is not int or k < 1:
-        raise ValueError(
-            f"genome_config.fold_args needs k, the number of folds; got {k!r}"
-        )
-
-    def index(name: str, given: int | None, default: int) -> int:
-        fold = fold_args.get(name) if given is None else given
-        fold = default if fold is None else fold
-        if type(fold) is not int or fold not in range(k):
-            raise ValueError(
-                f"{name}={fold!r} is not one of the {k} folds (0 to {k - 1})"
-            )
-        return fold
-
-    test_fold = index("test_fold", test_fold, 0)
-    val_fold = index("val_fold", val_fold, (test_fold + 1) % k)
-    if test_fold == val_fold and k > 1:
-        logger.warning(
-            "test_fold and val_fold are both %d: the validation set is the test set",
-            test_fold,
-        )
-    elif val_fold != (test_fold + 1) % k:
-        logger.warning(
-            "val_fold %d is not the fold after test_fold %d. A ModelEnsemble assigns fold "
-            "roles (use_folds) by that rule, so read by role this run would count "
-            "training intervals as held out",
-            val_fold,
-            test_fold,
-        )
-    return test_fold, val_fold
-
-
 def train_single(
     genome_config: GenomeConfig,
     data_config: DataConfig,
@@ -527,13 +477,15 @@ def train_single(
 
     # Update genome_config to reflect the actual folds used
     # This ensures hparams.yaml logged by Lightning matches the directory structure
-    fold_args = genome_config.fold_args
-    if fold_args is not None:
-        genome_config = genome_config.model_copy(
-            update={
-                "fold_args": {**fold_args, "test_fold": test_fold, "val_fold": val_fold}
+    genome_config = genome_config.model_copy(
+        update={
+            "fold_args": {
+                **genome_config.fold_args,
+                "test_fold": test_fold,
+                "val_fold": val_fold,
             }
-        )
+        }
+    )
 
     # 2. Train (setup → adaptive resolution → instantiate → fit happen inside _train)
     trainer = _train(

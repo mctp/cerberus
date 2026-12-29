@@ -487,8 +487,7 @@ takes the same fold-partition flags, with the same names and defaults as
 `train_pomeranian.py`, `train_chrombpnet.py`, `train_chrombpnet_bias.py`) and the
 multi-task ones (`train_chrombpnet_multitask.py`, `train_dalmatian_multitask.py`,
 `train_multitask_differential_bpnet.py`,
-`train_chrombpnet_multitask_differential_parallel.py`). All but
-`train_chrombpnet_bias.py`, which declares the same flags itself, take them from
+`train_chrombpnet_multitask_differential_parallel.py`). These tools share
 `tools/_fold_cli.py`. `train_chrombpnet_multitask_differential.py` reads its
 folds from the Phase 1 run it fine-tunes.
 
@@ -497,7 +496,12 @@ folds from the Phase 1 run it fine-tunes.
 | `--fold-type` | `chrom_partition` | `chrom_partition` (whole chromosomes) or `bed_partition` (region-level) |
 | `--num-folds` | 5 | Number of folds |
 | `--fold-bed` | none | 4-column fold BED for `bed_partition` (e.g. `cerberus.fold_bed_path("human")`) |
-| `--val-fold` / `--test-fold` | 1 / 0 | Folds that are held out |
+| `--test-fold` / `--val-fold` | 0 / next after test | Held-out folds. Validation wraps to 0. |
+
+Training and training-only normalization use `cerberus.resolve_folds`. With three folds, `--test-fold 1`
+selects validation fold 2. Passing `--val-fold 0` explicitly selects fold 0.
+With more than one fold, equal test and validation indices are rejected
+before training or interpretation. Multi-fold mode rotates all pairs.
 
 Region-level folds (AlphaGenome FOLD_1, Borzoi) need `bed_partition`:
 
@@ -1438,7 +1442,7 @@ class GenomeConfig(BaseModel):
     # test_fold and val_fold can be omitted if passed directly to
     # CerberusDataModule or train_single. Without either, train_single holds out
     # fold 0 for testing and the fold after the test fold for validation
-    # (cerberus.train.resolve_folds).
+    # (cerberus.resolve_folds).
     fold_args: dict[str, Any]
 
     # List of chromosome names to include (e.g., ["chr1", ..., "chrX"])
@@ -1448,10 +1452,11 @@ class GenomeConfig(BaseModel):
 ### Fold strategies
 
 `fold_type` selects how the genome is partitioned into the `k` cross-validation
-folds. Whichever strategy is used, every example is assigned to **exactly one**
-owning fold — the fold whose region contains the example's centre — and the
-fold rotation is unchanged (model *i* uses fold *i* as test and fold
-*(i+1) % k* as validation).
+folds. The fold containing an example's centre owns it. Unassigned centres
+are excluded from training. For a single run, `cerberus.resolve_folds`
+defaults to test 0 and validation `(test + 1) % k`. You may set another
+validation fold. With `k > 1` it must differ from test. Multi-fold runs
+rotate all pairs. Prediction reads the split recorded by each model.
 
 - **`"chrom_partition"`** — whole chromosomes are greedily distributed into `k`
   size-balanced folds. Avoids train/test sequence leakage because folds never
@@ -2348,7 +2353,7 @@ four rows are steps of the `preprocess` stage; the rest are keys of the training
 | Genome | ✓ human and mouse through the `species` short form<br>✓ any genome in the full form | `genome_config.species` with `fasta_path`, or `allowed_chroms` + `chrom_sizes` |
 | Excluded regions | ✓ any number of BED lists | `genome_config.exclude_intervals` |
 | Fold partition | ✓ `chrom_partition`: whole chromosomes in `k` folds<br>✓ `bed_partition`: regions labelled in a BED, including the packaged 8-fold Borzoi split (its path: `cerberus.fold_bed_path("human")`) | `genome_config.fold_type`, `genome_config.fold_args.k`, `genome_config.fold_args.path` |
-| Held-out folds | ✓ one test fold and one validation fold. Defaults: test fold 0, validation fold the one after the test fold<br>◐ another validation fold: trains with a warning, and reading the run by fold role (`use-folds`) is then wrong<br>✓ every fold in turn | `genome_config.fold_args.test_fold`, `genome_config.fold_args.val_fold`; `run.multi` |
+| Held-out folds | ✓ one test fold and one validation fold. Defaults: test fold 0, validation fold the one after the test fold<br>✓ custom validation fold recorded per model and used by `use-folds`<br>✓ every fold in turn | `genome_config.fold_args.test_fold`, `genome_config.fold_args.val_fold`; `run.multi` |
 | Regions | ✓ `peak`: peaks and complexity-matched background<br>✓ `peak_fixed_background`<br>✓ `negative_peak`<br>✓ `interval`<br>✓ `sliding_window`<br>✓ `random`<br>◐ `complexity_matched` on its own: Python only | `sampler_config.sampler_type`, `sampler_config.sampler_args` |
 | Tracks | ✓ BigWig signal<br>✓ BigBed mask<br>✓ BED mask<br>◐ another format through `register_extractor`: Python only | `data_config.targets`, `data_config.inputs` (name to file) |
 | Tasks | ✓ any number. Tasks are ordered by the sorted names of `data_config.targets`, and `channel-index` and `target-channel` of the later stages count in that order; `basis-row` names a task by its name | `data_config.targets`. `model_config.model_args.output_channels` is filled with the same names, in that order, when it is not written. A model uses only how many there are, but tools name its outputs by position in the list, so a written list in another order is refused. Arguments that repeat the number of tasks (`loss_args.num_tasks`, `metrics_args.num_tasks`) are written by hand and must equal it |
@@ -7023,7 +7028,7 @@ def merge_intervals(intervals: list[Interval]) -> list[Interval]:
 import gzip
 import heapq
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
@@ -7228,6 +7233,43 @@ def create_genome_config(
         fold_type=fold_type,
         fold_args=fold_args_resolved,
     )
+
+
+def resolve_folds(
+    genome_config: GenomeConfig | Mapping[str, Any],
+    test_fold: int | None = None,
+    val_fold: int | None = None,
+) -> tuple[int, int]:
+    """The test and validation fold of a single-fold run.
+
+    Explicit indices override the stored fold arguments. By default test is
+    zero and validation follows test, wrapping at the last partition.
+    """
+    fold_args = (
+        genome_config if isinstance(genome_config, Mapping) else genome_config.fold_args
+    )
+    k = fold_args.get("k")
+    if type(k) is not int or k < 1:
+        raise ValueError(
+            f"genome_config.fold_args needs k, the number of folds; got {k!r}"
+        )
+
+    def index(name: str, given: int | None, default: int) -> int:
+        fold = fold_args.get(name) if given is None else given
+        fold = default if fold is None else fold
+        if type(fold) is not int or fold not in range(k):
+            raise ValueError(
+                f"{name}={fold!r} is not one of the {k} folds (0 to {k - 1})"
+            )
+        return fold
+
+    test_fold = index("test_fold", test_fold, 0)
+    val_fold = index("val_fold", val_fold, (test_fold + 1) % k)
+    if test_fold == val_fold and k > 1:
+        raise ValueError(
+            f"test_fold and val_fold are both {test_fold}: they must differ when k > 1"
+        )
+    return test_fold, val_fold
 
 
 def create_genome_folds(
@@ -12543,6 +12585,7 @@ from .config import (
 )
 from .datamodule import CerberusDataModule
 from .freeze import apply_freeze, maybe_promote_ddp_strategy
+from .genome import resolve_folds
 from .model_ensemble import update_ensemble_metadata
 from .module import configure_callbacks, instantiate
 from .pretrained import load_pretrained_weights
@@ -12913,57 +12956,6 @@ def _train(
     return trainer
 
 
-def resolve_folds(
-    genome_config: GenomeConfig,
-    test_fold: int | None = None,
-    val_fold: int | None = None,
-) -> tuple[int, int]:
-    """The test and validation fold of a single-fold run.
-
-    Each index is the argument if given, else the value in ``genome_config.fold_args``.
-    Without either, the test fold is 0 and the validation fold is the fold after the test
-    fold, as in :func:`train_multi`. Another validation fold is allowed, with a warning:
-    equal folds validate on the test set, and :class:`~cerberus.model_ensemble.ModelEnsemble`
-    assigns the roles of ``use_folds`` by the rule above.
-
-    Raises:
-        ValueError: If ``genome_config.fold_args`` has no integer ``k``, or an index is not
-            one of the ``k`` folds.
-    """
-    fold_args = genome_config.fold_args
-    k = fold_args.get("k")
-    if type(k) is not int or k < 1:
-        raise ValueError(
-            f"genome_config.fold_args needs k, the number of folds; got {k!r}"
-        )
-
-    def index(name: str, given: int | None, default: int) -> int:
-        fold = fold_args.get(name) if given is None else given
-        fold = default if fold is None else fold
-        if type(fold) is not int or fold not in range(k):
-            raise ValueError(
-                f"{name}={fold!r} is not one of the {k} folds (0 to {k - 1})"
-            )
-        return fold
-
-    test_fold = index("test_fold", test_fold, 0)
-    val_fold = index("val_fold", val_fold, (test_fold + 1) % k)
-    if test_fold == val_fold and k > 1:
-        logger.warning(
-            "test_fold and val_fold are both %d: the validation set is the test set",
-            test_fold,
-        )
-    elif val_fold != (test_fold + 1) % k:
-        logger.warning(
-            "val_fold %d is not the fold after test_fold %d. A ModelEnsemble assigns fold "
-            "roles (use_folds) by that rule, so read by role this run would count "
-            "training intervals as held out",
-            val_fold,
-            test_fold,
-        )
-    return test_fold, val_fold
-
-
 def train_single(
     genome_config: GenomeConfig,
     data_config: DataConfig,
@@ -13052,13 +13044,15 @@ def train_single(
 
     # Update genome_config to reflect the actual folds used
     # This ensures hparams.yaml logged by Lightning matches the directory structure
-    fold_args = genome_config.fold_args
-    if fold_args is not None:
-        genome_config = genome_config.model_copy(
-            update={
-                "fold_args": {**fold_args, "test_fold": test_fold, "val_fold": val_fold}
+    genome_config = genome_config.model_copy(
+        update={
+            "fold_args": {
+                **genome_config.fold_args,
+                "test_fold": test_fold,
+                "val_fold": val_fold,
             }
-        )
+        }
+    )
 
     # 2. Train (setup → adaptive resolution → instantiate → fit happen inside _train)
     trainer = _train(

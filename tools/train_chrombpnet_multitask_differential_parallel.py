@@ -103,8 +103,6 @@ def get_args() -> argparse.Namespace:
 
     # --- Cross-validation ---
     parser.add_argument("--multi", action="store_true")
-    parser.add_argument("--val-fold", type=int, default=1)
-    parser.add_argument("--test-fold", type=int, default=0)
     add_fold_cli_args(parser)
 
     # --- Data config ---

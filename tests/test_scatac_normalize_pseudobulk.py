@@ -15,6 +15,7 @@ from pathlib import Path
 
 import numpy as np
 import pybigtools
+import pytest
 import yaml
 
 from cerberus.config import DataConfig
@@ -477,3 +478,18 @@ def pytest_approx(value, rel=1e-6):
 def pytest_raises(exc: type[BaseException], match: str):
     import pytest as _pytest
     return _pytest.raises(exc, match=match)
+
+
+def test_normalization_folds_follow_training(tmp_path: Path):
+    _, meta = _normalize(tmp_path, "--test-fold", "1", "--num-folds", "3")
+    assert (meta["test_fold"], meta["val_fold"]) == (1, 2)
+    with pytest.raises(ValueError, match="test_fold=3"):
+        _parse_args(
+            [str(tmp_path), str(tmp_path / "out"), "--num-folds", "3", "--test-fold", "3"]
+        )
+    with pytest.raises(ValueError, match="--fold-bed is required"):
+        _parse_args([str(tmp_path), str(tmp_path / "out"), "--fold-type", "bed_partition"])
+    with pytest.raises(ValueError, match="must differ"):
+        _parse_args(
+            [str(tmp_path), str(tmp_path / "out"), "--test-fold", "1", "--val-fold", "1"]
+        )

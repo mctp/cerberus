@@ -83,6 +83,7 @@ from typing import Any, Literal
 
 import numpy as np
 import pybigtools
+from _fold_cli import add_fold_cli_args, fold_args_from_args
 
 logger = logging.getLogger(__name__)
 
@@ -791,26 +792,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument("--species", type=str, default="human")
-    parser.add_argument(
-        "--fold-type",
-        type=str,
-        default="chrom_partition",
-        choices=["chrom_partition", "bed_partition"],
-        help=(
-            "Fold strategy, as in the train_* tools. Use bed_partition with "
-            "--fold-bed/--num-folds for region-level folds such as Borzoi. "
-            "(default: chrom_partition)"
-        ),
-    )
-    parser.add_argument("--num-folds", type=int, default=5)
-    parser.add_argument(
-        "--fold-bed",
-        type=Path,
-        default=None,
-        help="4-column BED(.gz) with chrom/start/end/fold labels for bed_partition.",
-    )
-    parser.add_argument("--val-fold", type=int, default=1)
-    parser.add_argument("--test-fold", type=int, default=0)
+    add_fold_cli_args(parser)
     parser.add_argument(
         "--groups",
         nargs="*",
@@ -971,7 +953,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
-    return build_parser().parse_args(argv)
+    args = build_parser().parse_args(argv)
+    if args.fit_peaks == "train":
+        args.fold_args = fold_args_from_args(args)
+    return args
 
 
 def _resolve_cpm_scales(

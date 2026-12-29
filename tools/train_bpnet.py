@@ -147,13 +147,6 @@ def get_args():
         action="store_true",
         help="Run multi-fold cross-validation instead of single fold",
     )
-    parser.add_argument(
-        "--val-fold",
-        type=int,
-        default=1,
-        help="Validation fold (for single-fold training)",
-    )
-    parser.add_argument("--test-fold", type=int, default=0, help="Test fold")
     add_fold_cli_args(parser)
 
     # Model variants

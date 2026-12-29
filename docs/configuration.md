@@ -129,7 +129,7 @@ class GenomeConfig(BaseModel):
     # test_fold and val_fold can be omitted if passed directly to
     # CerberusDataModule or train_single. Without either, train_single holds out
     # fold 0 for testing and the fold after the test fold for validation
-    # (cerberus.train.resolve_folds).
+    # (cerberus.resolve_folds).
     fold_args: dict[str, Any]
 
     # List of chromosome names to include (e.g., ["chr1", ..., "chrX"])
@@ -139,10 +139,11 @@ class GenomeConfig(BaseModel):
 ### Fold strategies
 
 `fold_type` selects how the genome is partitioned into the `k` cross-validation
-folds. Whichever strategy is used, every example is assigned to **exactly one**
-owning fold — the fold whose region contains the example's centre — and the
-fold rotation is unchanged (model *i* uses fold *i* as test and fold
-*(i+1) % k* as validation).
+folds. The fold containing an example's centre owns it. Unassigned centres
+are excluded from training. For a single run, `cerberus.resolve_folds`
+defaults to test 0 and validation `(test + 1) % k`. You may set another
+validation fold. With `k > 1` it must differ from test. Multi-fold runs
+rotate all pairs. Prediction reads the split recorded by each model.
 
 - **`"chrom_partition"`** — whole chromosomes are greedily distributed into `k`
   size-balanced folds. Avoids train/test sequence leakage because folds never

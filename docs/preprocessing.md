@@ -212,7 +212,7 @@ tools take, with the same defaults:
 | `--fold-type` | `chrom_partition` | `chrom_partition` or `bed_partition` |
 | `--num-folds` | 5 | Number of folds |
 | `--fold-bed` | none | Fold BED for `bed_partition` (for example `cerberus.fold_bed_path("human")`) |
-| `--val-fold` / `--test-fold` | 1 / 0 | Folds that are held out |
+| `--test-fold` / `--val-fold` | 0 / next after test | Held-out folds. Validation wraps to 0. |
 | `--species` | `human` | Sets the standard chromosomes the folds are built on |
 
 Pass the split the model will be trained with. Folds are built with

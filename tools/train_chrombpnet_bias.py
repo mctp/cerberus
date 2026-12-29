@@ -18,6 +18,7 @@ from pathlib import Path
 from pprint import pformat
 
 import torch
+from _fold_cli import add_fold_cli_args, fold_args_from_args
 from _pseudocount_cli import (
     add_pseudocount_cli_args,
     resolve_count_pseudocount_from_args,
@@ -80,25 +81,7 @@ def get_args() -> argparse.Namespace:
 
     # --- Cross-validation ---
     parser.add_argument("--multi", action="store_true")
-    parser.add_argument("--val-fold", type=int, default=1)
-    parser.add_argument("--test-fold", type=int, default=0)
-    parser.add_argument(
-        "--fold-type",
-        type=str,
-        default="chrom_partition",
-        choices=["chrom_partition", "bed_partition"],
-        help=(
-            "Fold strategy for train/val/test routing. Use bed_partition with "
-            "--fold-bed/--num-folds for region-level folds such as Borzoi."
-        ),
-    )
-    parser.add_argument("--num-folds", type=int, default=5)
-    parser.add_argument(
-        "--fold-bed",
-        type=str,
-        default=None,
-        help="4-column BED(.gz) with chrom/start/end/fold labels for bed_partition.",
-    )
+    add_fold_cli_args(parser)
 
     # --- Data config ---
     parser.add_argument("--input-len", type=int, default=2114)
@@ -221,22 +204,12 @@ def main() -> None:
     if gaps_path:
         exclude_intervals["gaps"] = Path(gaps_path)
 
-    fold_args = {
-        "k": args.num_folds,
-        "val_fold": args.val_fold,
-        "test_fold": args.test_fold,
-    }
-    if args.fold_type == "bed_partition":
-        if not args.fold_bed:
-            raise ValueError("--fold-bed is required when --fold-type=bed_partition")
-        fold_args["path"] = args.fold_bed
-
     genome_config = create_genome_config(
         name=args.genome,
         fasta_path=fasta_path,
         species=args.species,
         fold_type=args.fold_type,
-        fold_args=fold_args,
+        fold_args=fold_args_from_args(args),
         exclude_intervals=exclude_intervals,
     )
 

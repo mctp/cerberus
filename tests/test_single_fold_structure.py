@@ -185,6 +185,7 @@ def test_train_single_updates_metadata(tmp_path, minimal_configs):
             model_config,
             train_config,
             test_fold=1,
+            val_fold=0,
             root_dir=root_dir,
         )
 

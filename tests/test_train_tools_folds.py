@@ -255,3 +255,16 @@ def test_differential_phases_read_the_checkpoint_of_the_fold_they_trained(
     )
     assert len(phase2_starts) == 2
     assert interpreted[-1] == phase2 / "fold_2" / "model.pt"
+
+
+@pytest.mark.parametrize("name", sorted(_TOOLS))
+def test_validation_follows_test_and_never_overlaps(
+    name: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    for flags, expected in [([], 2), (["--val-fold", "0"], 0)]:
+        _, calls = _run_tool(name, ["--test-fold", "1", *flags], monkeypatch, tmp_path)
+        assert [(c["test_fold"], c["val_fold"]) for _, c in calls] == [
+            (1, expected)
+        ] * _TOOLS[name][2]
+    with pytest.raises(ValueError, match="must differ"):
+        _run_tool(name, ["--test-fold", "1", "--val-fold", "1"], monkeypatch, tmp_path)

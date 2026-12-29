@@ -134,8 +134,6 @@ def get_args() -> argparse.Namespace:
     # --- Fold / cross-validation ---
     grp = p.add_argument_group("Cross-validation")
     grp.add_argument("--multi", action="store_true", help="Multi-fold CV")
-    grp.add_argument("--val-fold", type=int, default=1)
-    grp.add_argument("--test-fold", type=int, default=0)
     add_fold_cli_args(grp)
 
     # --- Architecture ---
