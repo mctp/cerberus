@@ -55,10 +55,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Automatic resume protects inference-only weights. Train-fitted normalization
   records the split and checks cache inputs. Run comparisons with incompatible
   measurements retain raw scores and omit differences.
-- Added seven single-task training presets for `tools/run_experiment.py` under
-  `examples/configs/single_task/`, with dataset overlays, BPNet and Pomeranian
-  variants and a guide to translating the original CLI flags. The original
-  training scripts remain available.
 - Added a searchable workflow map linking experiment components to their
   configuration, source files, output types and tests.
 - **`run.handoff`: a stage hands what it writes to the stages after it, so
@@ -184,10 +180,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `l1`, `kl`, `cosine`), with a weight relative to the count term or
   absolute. The named combinations are the existing classes, and
   `tests/test_composed_loss.py` holds the composed objective to each of
-  their numbers. Any other argument goes to the base loss, so an overlay
-  file adds terms to a model file without repeating its weights and
-  `alpha: adaptive` still resolves; `examples/configs/objective_composed.yaml`
-  is new. The existing loss classes are unchanged;
+  their numbers. Set `objective: composed` and `loss_args.terms` in `model.yaml`.
+  The base loss still supports `alpha: adaptive`. The existing loss classes are unchanged.
   `MAX_COUNT_LOG_EXPONENT` and the linear-count inversion move from
   `cerberus.models.bpnet` to `cerberus.loss` as `linear_counts`, and
   `bpnet.py` calls it under its old name.
@@ -315,8 +309,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   trunk. A forward pass costs about one pass of the trunk per task from the
   first site on.
   `cerberus.components` maps `sites` and `embedding_dim` to the task
-  structure; `examples/configs/model_pomeranian_film.yaml` is the example,
-  and the swap matrix of `tests/test_experiment.py` builds four trunks x two
+  structure. Select `task_structure: film` in `model.yaml`.
+  The swap matrix of `tests/test_experiment.py` builds four trunks x two
   task structures x three bias modes x four objectives.
 - **`cerberus.utils.resolve_model_class` and `accepts_keyword`**: how a model
   that builds another model from configuration resolves its class and its
@@ -359,12 +353,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `preprocess`, `evaluate` and `interpret` are `protocol`, except the flags
   of an `interpret` step that choose the estimator (`attribution`) and the
   readout (`readout.quantity`, `readout.basis`).
-- **`examples/configs/`: one configuration file per component choice and
-  stage**, to be combined on the command line of `tools/run_experiment.py`:
-  the protocol, the recipe, models with and without a Tn5 bias branch, an
-  objective overlay, the AlphaGenome 1 fine-tune, the run settings and the
-  steps of the three other stages. The Tn5 bias model is a run of its own
-  (`model_bias.yaml`).
 - **`docs/experiment_components.md`: the architecture plan.** A flow diagram of
   the four stages (preprocess, train, evaluate, interpret) with the status of
   every part, the blocks of the configuration, the output contracts that
@@ -502,6 +490,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   be read without the Tn5 bias branch.
 
 ### Changed
+- Single-task and multitask experiments now share [five training files](docs/usage.md#shared-training-files)
+  in `examples/configs/`. Reference and dataset paths live in `inputs/`. Use
+  `preprocess_tracks.yaml` for inputs supplied by a JSON manifest. The
+  [training settings reference](docs/training_settings.md) replaces the
+  per-model files and includes the original single-task defaults, variants,
+  bias pretraining and AlphaGenome fine-tuning. The legacy CLIs remain available.
 - Consolidated the overview, workflow and codebase structure guides into
   [Core Components](docs/components.md). The page follows a sampled interval
   through training and prediction and links to the workflow map for source files.
@@ -541,8 +535,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   weights of `T` tasks and attributed without an error; it now raises.
 - **`examples/configs/`**: `preprocess_scatac.yaml` makes raw insertion
   tracks, so the normalization knows the library sizes and writes
-  `target_scale` into `data_config.yaml`; `interpret_tfmodisco.yaml` names
-  its readout by quantity and basis; `model_pomeranian_film.yaml` is new.
+  `target_scale` into `data_config.yaml`. In `interpret_tfmodisco.yaml`,
+  quantity and basis select the readout.
 - **`train_single` reads the held-out folds from `genome_config.fold_args`**
   (`cerberus.train.resolve_folds`). `test_fold` and `val_fold` now default to
   `None`: an argument wins, then `genome_config.fold_args`; without either the

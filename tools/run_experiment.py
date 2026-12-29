@@ -1,16 +1,18 @@
 #!/usr/bin/env python
 """Run an experiment from one configuration: preprocess, train, evaluate, interpret.
 
-    # every stage the configuration describes
-    python tools/run_experiment.py protocol.yaml recipe.yaml model.yaml interpret.yaml \\
-        --set run.dir=runs/bpnet
+    # Bash, after setting the input paths
+    cfg=examples/configs
+    python tools/run_experiment.py "$cfg"/{data,sampler,model,train,run}.yaml \\
+        "$cfg/inputs/hg38.yaml" "$cfg/inputs/atac_multitask.yaml" \\
+        "$cfg/interpret_tfmodisco.yaml" --set run.dir=runs/example
 
     # one stage of a finished run
-    python tools/run_experiment.py runs/bpnet/train.yaml --set run.stages=interpret
+    python tools/run_experiment.py runs/example/train.yaml --set run.stages=interpret
 
     # the same experiment with another seed
-    python tools/run_experiment.py runs/bpnet/train.yaml \\
-        --set seed=1 --set run.dir=runs/bpnet_seed1
+    python tools/run_experiment.py runs/example/train.yaml \\
+        --set seed=1 --set run.dir=runs/example_seed1
 
 Files are merged in order (mappings merge key by key, other values replace); ``--set
 dotted.key=value`` then replaces single values. ``train`` calls

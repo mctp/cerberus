@@ -1,4 +1,5 @@
-# Overlay a protocol without data_config.targets and an appropriate multi-task model.
+# Use with the shared files and a reference instead of a dataset YAML.
+# This step provides both the targets and the sampling intervals.
 # Normalized targets.json links to data_config.yaml for target_scale, target_fit and target_fit_id.
 # Rerun this step after overwriting the normalized tracks.
 # Use one training split per train-fitted input set. Raw JSON needs no link.

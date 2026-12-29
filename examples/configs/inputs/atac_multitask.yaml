@@ -1,0 +1,10 @@
+# One track per task. Replace these paths or supply another dataset under inputs/.
+# The sorted names determine the channel order. The example readouts use B_cell.
+data_config:
+  targets:
+    B_cell: /path/to/B_cell.bw
+    Monocyte: /path/to/Monocyte.bw
+    T_cell: /path/to/T_cell.bw
+sampler_config:
+  sampler_args:
+    intervals_path: /path/to/peaks.bed

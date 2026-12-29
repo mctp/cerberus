@@ -1,25 +1,98 @@
 # Usage
 
-Set the genome, peak and track paths in `examples/configs/protocol_atac_multitask.yaml`.
-Choose the model in [`examples/configs/model.yaml`](https://github.com/mctp/cerberus/blob/main/examples/configs/model.yaml).
-This example trains Pomeranian with one output per task and a composed objective.
+## Shared training files
 
-```bash
-python tools/run_experiment.py \
-    examples/configs/protocol_atac_multitask.yaml \
-    examples/configs/model.yaml \
-    examples/configs/recipe_adam.yaml \
-    examples/configs/run_gpu.yaml \
-    --set model_config.objective=composed \
-    --set run.dir=runs/pomeranian_composed
+Use the same files in [`examples/configs/`](https://github.com/mctp/cerberus/tree/main/examples/configs)
+for single-task and multitask training. Run the commands below in Bash from the
+repository root. The shorthand `"$cfg"/{data,sampler,model,train,run}.yaml`
+expands to the five files in this table.
+
+| File | What to set |
+|---|---|
+| `data.yaml` | Genome and folds, input and output lengths, bin size, scaling and augmentation |
+| `sampler.yaml` | Sampling method, padding and background ratio |
+| `model.yaml` | Backbone, task structure, bias, objective and metrics |
+| `train.yaml` | Optimizer, learning rate, schedule and checkpoint selection |
+| `run.yaml` | Output directory, seed, fold rotation, devices, precision and workers |
+
+Choose **one reference and one dataset** under `inputs/`. Edit their paths or
+pass your own files. The reference supplies an indexed FASTA and optional exclusion
+tracks. The dataset supplies `data_config.targets` and the peaks used by the
+sampler. The configuration files merge by key, so passing two datasets can
+combine their targets. To replace existing targets in one step, use
+`--set 'data_config.targets={signal: /data/signal.bw}'`.
+
+| Input file | Contents |
+|---|---|
+| `inputs/hg38.yaml` | Reference FASTA, blacklist and gaps. Remove unused exclusions. |
+| `inputs/atac_multitask.yaml` | Three example targets and one shared BED |
+| `inputs/atac_k562.yaml` | K562 ATAC signal and peaks |
+| `inputs/chip_ar_mdapca2b.yaml` | MDA-PCA-2b AR signal and peaks |
+| `inputs/chip_prox1_tc32.yaml` | TC32 PROX1 signal and peaks |
+| `inputs/scatac_kidney.yaml` | Kidney pseudobulk signal and peaks |
+
+The runner reads existing files. Relative paths start at the working directory.
+For a JSON mapping of task names to tracks and peak sets, use [`preprocess_tracks.yaml`](preprocessing.md#multi-task-bigwigs-and-peak-sets)
+in place of the dataset file.
+
+To populate the example paths for the human reference and one dataset, use
+the corresponding download helpers. The reference download is large. Skip it
+when you already have the files.
+
+```python
+from cerberus.download import download_dataset, download_human_reference
+
+download_human_reference("tests/data/genome", name="hg38")
+download_dataset("tests/data", name="k562_chrombpnet")
+# For inputs/chip_ar_mdapca2b.yaml, use this dataset instead.
+# download_dataset("tests/data/dataset", name="mdapca2b_ar")
 ```
 
-The files merge key by key, `--set key=value` overrides single values, `--dry-run` prints
-the configuration and checks every step without running anything, and `run.stages` picks
-which of preprocess, train, evaluate and interpret to run.
+## Single-task training
 
-Change any of the five [model settings](configuration.md#model-configuration) in the file
-or override them for a new run. For example, train BPNet with FiLM on the same data.
+Choose one target and set `model_config.task_structure=single`. This example
+uses Pomeranian and the shared training defaults.
+
+```bash
+cfg=examples/configs
+python tools/run_experiment.py "$cfg"/{data,sampler,model,train,run}.yaml \
+    "$cfg/inputs/hg38.yaml" "$cfg/inputs/atac_k562.yaml" \
+    --set model_config.task_structure=single --set run.dir=runs/pomeranian_single
+```
+
+To use local paths directly, replace both `inputs/` files with the corresponding
+overrides. For example, supply your own FASTA with its adjacent `.fai` index.
+
+```bash
+cfg=examples/configs
+python tools/run_experiment.py "$cfg"/{data,sampler,model,train,run}.yaml \
+    --set genome_config.fasta_path=/data/hg38.fa \
+    --set data_config.targets.signal=/data/signal.bw \
+    --set sampler_config.sampler_args.intervals_path=/data/peaks.bed \
+    --set model_config.task_structure=single --set run.dir=runs/local_single \
+    --dry-run
+```
+
+## Multitask training
+
+Choose two or more named targets and use `task_structure: multitask`, the
+default in `model.yaml`. This example adds a cross-task objective.
+
+```bash
+cfg=examples/configs
+python tools/run_experiment.py "$cfg"/{data,sampler,model,train,run}.yaml \
+    "$cfg/inputs/hg38.yaml" "$cfg/inputs/atac_multitask.yaml" \
+    --set model_config.objective=composed --set run.dir=runs/pomeranian_composed
+```
+
+Append `--dry-run` to check a command without training. The preview includes the
+resolved model, loss and metrics when the training inputs are available.
+Use a fresh `run.dir` for each experiment. `run.multi=true` rotates through all
+folds for either task structure. Each fold gets its own `fold_<i>` directory.
+
+The example `examples/configs/train.yaml` holds optimizer and training settings.
+The **saved** `<run.dir>/train.yaml` contains the whole merged experiment and
+can be replayed. For example, use the previous multitask run to fit a BPNet with FiLM.
 
 ```bash
 python tools/run_experiment.py runs/pomeranian_composed/train.yaml \
@@ -27,21 +100,16 @@ python tools/run_experiment.py runs/pomeranian_composed/train.yaml \
     --set run.stages=train --set run.dir=runs/bpnet_film
 ```
 
+Choose a [compatible model and objective](configuration.md#model-configuration).
+To reproduce an older run, see [training settings by model](training_settings.md)
+for windows, sampling, optimizer defaults, variants and command examples.
+Changing the backbone leaves those settings in your control.
+
 Add evaluation and interpretation steps once the required inputs exist.
 For example, `evaluate_metrics.yaml` includes a comparison that requires a
 baseline at `runs/pomeranian_nokl`. Set the baseline path to an existing run
-or omit that step for standalone scores.
-
-Use the [workflow map](workflow_map.html) to find the corresponding files in
-`examples/configs/`. Check the [output contracts](experiment_components.md#output-contracts)
-when a model change also affects the loss, metrics or readout.
-
-The rest of this page is the library underneath that entry — the configuration objects, the
-datamodule and the Lightning module — which is what to read when writing a component or
-calling cerberus from a notebook. The model-specific `tools/train_*.py` scripts are the older
-path: they still work and are documented below, but an experiment that is written as a
-configuration is the one the plan, the records (`<stage>.yaml`), the component comparison
-(`cerberus.components`) and the evaluation steps all read.
+or omit that step for standalone scores. Check [output contracts](experiment_components.md#output-contracts)
+before selecting a readout.
 
 ## Calibrate a pretrained bias branch
 
@@ -51,8 +119,8 @@ reference to `bias_args`. The runner resolves it after applying overrides.
 
 ```bash
 cfg=examples/configs
-python tools/run_experiment.py "$cfg/protocol_atac_multitask.yaml" \
-    "$cfg/model.yaml" "$cfg/recipe_adam.yaml" \
+python tools/run_experiment.py "$cfg"/{data,sampler,model,train,run}.yaml \
+    "$cfg/inputs/hg38.yaml" "$cfg/inputs/atac_multitask.yaml" \
     --set 'data_config.targets={bulk: /path/to/bulk.bw}' \
     --set model_config.backbone=bpnet --set model_config.task_structure=single \
     --set 'model_config.backbone_args.bpnet=${model_config.bias_args}' \
@@ -63,9 +131,9 @@ python tools/run_experiment.py "$cfg/protocol_atac_multitask.yaml" \
 Then set `bias_weights` to the resulting checkpoint.
 
 ```bash
-python tools/run_experiment.py \
-    examples/configs/protocol_atac_multitask.yaml \
-    examples/configs/recipe_adam.yaml examples/configs/model.yaml \
+cfg=examples/configs
+python tools/run_experiment.py "$cfg"/{data,sampler,model,train,run}.yaml \
+    "$cfg/inputs/hg38.yaml" "$cfg/inputs/atac_multitask.yaml" \
     --set model_config.bias=frozen \
     --set model_config.bias_weights=runs/bias/fold_0/model.pt \
     --set model_config.bias_logcount_offset=adaptive \
@@ -82,33 +150,6 @@ uses the same `bias_weights` path for all folds. If the bias model was trained
 on this dataset, run each fold separately with the matching test and validation
 split and its own `fold_k/model.pt`. A single external checkpoint is appropriate
 when its training data are independent of the held-out regions.
-
-## Single-task training
-
-Choose one preset from
-[`examples/configs/single_task/`](https://github.com/mctp/cerberus/tree/main/examples/configs/single_task).
-The choices are `asap`, `gopher`, `bpnet`, `pomeranian`, `biasnet`, `chrombpnet_bias` and
-`dalmatian`. The ChromBPNet bias preset trains a small BPNet on background intervals.
-
-```bash
-cfg=examples/configs/single_task
-python tools/run_experiment.py "$cfg/common.yaml" "$cfg/bpnet.yaml" \
-    --set genome_config.fasta_path=/data/hg38.fa \
-    --set data_config.targets.signal=/data/signal.bw \
-    --set sampler_config.sampler_args.intervals_path=/data/peaks.bed \
-    --set genome_config.fold_args.test_fold=2 --set genome_config.fold_args.val_fold=3 \
-    --set run.dir=runs/bpnet/single-fold
-```
-
-Use an indexed FASTA and a fresh directory. To train every fold, use `--set run.multi=true`
-and set `run.dir` to the desired multi-fold directory. The runner writes a `fold_<i>`
-directory directly under `run.dir`. It also seeds model initialization. The old tools pass
-the seed to the sampler and leave initialization to the process.
-
-The [flag migration guide](https://github.com/mctp/cerberus/blob/main/examples/configs/single_task/README.md)
-lists dataset overlays, model variants and settings that must change together. For example,
-batch size 8 uses `--set train_config.batch_size=8 --set run.train.val_batch_size=32`
-to preserve the validation batch size used by the old tools.
 
 ## 1. Setup Configuration
 

@@ -1319,44 +1319,77 @@ def test_train_stage_passes_the_run_settings(
 
 # ---------------------------------------------------------------- examples/configs
 
-MODELS = {
-    "bpnet": ["recipe_adam.yaml", "model_bpnet.yaml"],
-    "bpnet_softmax_kl": [
-        "recipe_adam.yaml",
-        "model_bpnet.yaml",
-        "objective_softmax_kl.yaml",
-    ],
-    "chrombpnet": ["recipe_adam.yaml", "model_chrombpnet.yaml"],
-    "pomeranian_bias_softmax_kl": [
-        "recipe_adam.yaml",
-        "model_pomeranian_bias.yaml",
-        "objective_softmax_kl.yaml",
-    ],
+SHARED_FILES = ["data.yaml", "sampler.yaml", "model.yaml", "train.yaml", "run.yaml"]
+MULTITASK_FILES = [*SHARED_FILES, "inputs/hg38.yaml", "inputs/atac_multitask.yaml"]
+BIAS_SETTINGS = [
+    "model_config.backbone=bpnet",
+    "model_config.task_structure=single",
+    "model_config.backbone_args.bpnet=${model_config.bias_args}",
+    "sampler_config.sampler_type=negative_peak",
+    "sampler_config.sampler_args.background_ratio=1.0",
+]
+MODEL_CHOICES = {
+    "alphagenome": ["backbone=alphagenome"],
+    "bias": [],
+    "bpnet": ["backbone=bpnet"],
+    "bpnet_softmax_kl": ["backbone=bpnet", "objective=softmax_kl"],
+    "chrombpnet": ["backbone=bpnet", "bias=trainable"],
+    "pomeranian_bias_softmax_kl": ["bias=trainable", "objective=softmax_kl"],
     "pomeranian_film_softmax_kl": [
-        "recipe_adam.yaml",
-        "model_pomeranian_film.yaml",
-        "objective_softmax_kl.yaml",
+        "task_structure=film",
+        "bias=trainable",
+        "objective=softmax_kl",
     ],
-    # Two cross-task terms at once, which no loss class offers.
-    "bpnet_composed": [
-        "recipe_adam.yaml",
-        "model_bpnet.yaml",
-        "objective_composed.yaml",
-    ],
-    "alphagenome": ["alphagenome_finetune.yaml"],
-    "bias": ["recipe_adam.yaml", "model_bias.yaml"],
+    "bpnet_composed": ["backbone=bpnet", "objective=composed"],
+    "cherimoya_film": ["backbone=cherimoya", "task_structure=film"],
 }
 STAGE_FILES = [
     "preprocess_scatac.yaml",
     "evaluate_tracks.yaml",
     "evaluate_metrics.yaml",
     "interpret_tfmodisco.yaml",
-    "run_gpu.yaml",
 ]
 # A stage file that replaces one of those: the same stage, another route through it. It is
 # not composed with them (two routes through preprocess would both run), and is checked on
 # its own in test_an_alternative_stage_file_is_a_valid_stage.
-ALTERNATIVE_STAGE_FILES = ["preprocess_bulk_atac.yaml"]
+ALTERNATIVE_STAGE_FILES = ["preprocess_bulk_atac.yaml", "preprocess_tracks.yaml"]
+
+
+@pytest.mark.parametrize(
+    "dataset, structure, targets",
+    [
+        ("atac_multitask", "multitask", ["B_cell", "Monocyte", "T_cell"]),
+        ("atac_k562", "single", ["signal"]),
+        ("chip_ar_mdapca2b", "single", ["signal"]),
+        ("chip_prox1_tc32", "single", ["signal"]),
+        ("scatac_kidney", "single", ["signal"]),
+    ],
+)
+def test_shared_training_files(
+    tiny: dict[str, Any], dataset: str, structure: str, targets: list[str]
+):
+    """Only the dataset and task structure change. No other targets leak in."""
+    files = [
+        EXAMPLES / f
+        for f in (*SHARED_FILES, "inputs/hg38.yaml", f"inputs/{dataset}.yaml")
+    ]
+    settings = [
+        f"genome_config.fasta_path={tiny['root'] / 'genome.fa'}",
+        "genome_config.exclude_intervals={}",
+        f"model_config.task_structure={structure}",
+    ]
+    raw = load_experiment(files, settings)
+    assert components.unmapped(raw) == []
+    config = experiment_config(resolve_references(raw))
+    assert sorted(config.data_config.targets) == targets
+    assert config.model_config_.model_args["output_channels"] == targets
+    assert config.sampler_config.sampler_args["intervals_path"]
+    assert config.train_config.optimizer == "adam"
+    assert raw["run"]["multi"] is False
+    wrong = "single" if structure == "multitask" else "multitask"
+    changed = load_experiment(raw, [f"model_config.task_structure={wrong}"])
+    with pytest.raises(ValueError, match=f"task_structure={wrong}"):
+        experiment_config(resolve_references(changed))
 
 
 @pytest.mark.parametrize("name", ALTERNATIVE_STAGE_FILES)
@@ -1364,7 +1397,8 @@ def test_an_alternative_stage_file_is_a_valid_stage(name: str):
     """Another route through a stage: every key maps to a component, and every step is a
     command its tool's own parser accepts."""
     experiment = load_experiment(
-        [EXAMPLES / "protocol_atac_multitask.yaml", EXAMPLES / name], ["run.dir=runs/x"]
+        [EXAMPLES / f for f in (*SHARED_FILES, "inputs/hg38.yaml", name)],
+        ["run.dir=runs/x"],
     )
     assert components.unmapped(experiment) == []
     resolved = resolve_references(experiment)
@@ -1373,43 +1407,50 @@ def test_an_alternative_stage_file_is_a_valid_stage(name: str):
     assert _refused_by_the_tools(steps) == {}
 
 
-@pytest.mark.parametrize("name", sorted(MODELS))
+@pytest.mark.parametrize("name", sorted(MODEL_CHOICES))
 def test_example_models_build(tiny: dict[str, Any], name: str):
-    """Protocol + recipe + model (+ objective) files give a valid experiment whose model and
-    loss build at full size. Only the file paths are overridden."""
+    """Build the selected model and loss at the example window size."""
     root = tiny["root"]
     overrides = [
         f"genome_config.fasta_path={root / 'genome.fa'}",
         "genome_config.exclude_intervals={}",
-        "model_config.pretrained=[]",  # the bias checkpoint
+        *(f"model_config.{choice}" for choice in MODEL_CHOICES[name]),
     ]
     if name == "alphagenome":
         pytest.importorskip("alphagenome_pytorch")
         overrides += [
-            "model_config.model_args.weights=null",
-            "model_config.model_args.precision=fp32",
+            "data_config.input_len=2048",
+            "data_config.max_jitter=0",
+            "model_config.backbone_args.alphagenome.weights=null",
+            "model_config.backbone_args.alphagenome.precision=fp32",
         ]
     else:
         # "adaptive" is resolved from the training fold by train_single.
         overrides.append("model_config.loss_args.alpha=1.0")
-    if name == "bias":  # a single-task run on one track, as its header says
-        overrides.append("data_config.targets={bulk: bulk.bw}")
+    if name == "bias":
+        overrides.extend(BIAS_SETTINGS)
+    dataset = "atac_k562" if name == "bias" else "atac_multitask"
     files = [
-        EXAMPLES / "protocol_atac_multitask.yaml",
-        *(EXAMPLES / f for f in MODELS[name]),
+        EXAMPLES / f
+        for f in (*SHARED_FILES, "inputs/hg38.yaml", f"inputs/{dataset}.yaml")
     ]
 
-    config = experiment_config(load_experiment(files, overrides))
+    config = experiment_config(resolve_references(load_experiment(files, overrides)))
     model_config, data_config = config.model_config_, config.data_config
     # The tasks are named once, by the targets of the protocol.
     tasks = sorted(data_config.targets)
     assert model_config.model_args["output_channels"] == tasks
     model = instantiate_model(model_config, data_config)
-    _, loss_fn = instantiate_metrics_and_loss(model_config)
+    metrics, loss_fn = instantiate_metrics_and_loss(model_config)
     outputs = model(torch.randn(2, 4, data_config.input_len))
-    assert torch.isfinite(
-        loss_fn(outputs, torch.rand(2, len(tasks), data_config.output_len) * 5)
-    )
+    targets = torch.rand(2, len(tasks), data_config.output_len) * 5
+    loss = loss_fn(outputs, targets)
+    assert torch.isfinite(loss)
+    if name == "alphagenome":
+        loss.backward()
+        assert model.get_parameter("head.weight").grad is not None
+        metrics.update(outputs.detach(), targets)
+        assert "per_task_pearson_log_counts" in metrics.compute()
 
 
 def test_example_bias_model_is_the_bias_branch_of_the_wrapper(tiny: dict[str, Any]):
@@ -1422,18 +1463,21 @@ def test_example_bias_model_is_the_bias_branch_of_the_wrapper(tiny: dict[str, An
         "model_config.loss_args.alpha=1.0",
     ]
 
-    def build(model_file: str, *overrides: str) -> torch.nn.Module:
-        files = [EXAMPLES / "protocol_atac_multitask.yaml", EXAMPLES / model_file]
+    def build(*overrides: str, background: bool = False) -> torch.nn.Module:
+        files = [EXAMPLES / f for f in MULTITASK_FILES]
+        if background:
+            overrides = (*BIAS_SETTINGS, *overrides)
         config = experiment_config(
-            load_experiment(
-                [*files, EXAMPLES / "recipe_adam.yaml"], [*paths, *overrides]
-            )
+            resolve_references(load_experiment(files, [*paths, *overrides]))
         )
         return instantiate_model(config.model_config_, config.data_config).eval()
 
-    bias = build("model_bias.yaml", "data_config.targets={bulk: bulk.bw}")
-    for model_file in ("model_chrombpnet.yaml", "model_pomeranian_bias.yaml"):
-        wrapper = build(model_file, "model_config.pretrained=[]")
+    bias = build("data_config.targets={bulk: bulk.bw}", background=True)
+    for backbone in ("bpnet", "pomeranian"):
+        wrapper = build(
+            f"model_config.backbone={backbone}",
+            "model_config.bias=trainable",
+        )
         branch = wrapper.bias_model
         assert isinstance(branch, torch.nn.Module)
         branch.load_state_dict(bias.state_dict(), strict=True)
@@ -1493,17 +1537,17 @@ def _refused_by_the_tools(steps: dict[str, dict[str, Any]]) -> dict[str, str]:
 def test_example_stages_compose_into_tool_commands():
     """All fragments together are one experiment with four stages. Every key maps to a
     component, and every step is a command its tool's own parser accepts."""
-    files = [
-        "protocol_atac_multitask.yaml",
-        "recipe_adam.yaml",
-        "model.yaml",
-        *STAGE_FILES,
-    ]
-    assert {
-        *files,
-        *ALTERNATIVE_STAGE_FILES,
-        *(f for model in MODELS.values() for f in model),
-    } == {path.name for path in EXAMPLES.glob("*.yaml")}
+    files = [*MULTITASK_FILES, *STAGE_FILES]
+    assert {*SHARED_FILES, *STAGE_FILES, *ALTERNATIVE_STAGE_FILES} == {
+        path.name for path in EXAMPLES.glob("*.yaml")
+    }
+    for path in (EXAMPLES / "inputs").glob("*.yaml"):
+        assert set(load_experiment([path])) <= {
+            "genome_config",
+            "data_config",
+            "sampler_config",
+            "seed",
+        }
     experiment = load_experiment(
         [EXAMPLES / f for f in files], ["seed=1", "run.dir=runs/pom_seed${seed}"]
     )
@@ -1607,15 +1651,7 @@ def test_example_stages_compose_into_tool_commands():
     ],
 )
 def test_one_changed_key_of_an_experiment_gets_its_label(override: str, expected: str):
-    files = [
-        EXAMPLES / f
-        for f in (
-            "protocol_atac_multitask.yaml",
-            "recipe_adam.yaml",
-            "model.yaml",
-            *STAGE_FILES,
-        )
-    ]
+    files = [EXAMPLES / f for f in (*MULTITASK_FILES, *STAGE_FILES)]
     base = load_experiment(files)
     assert (
         components.label(components.diff(base, load_experiment(files, [override])))
@@ -2284,11 +2320,21 @@ def test_model_yaml_trains_freezes_reloads_and_resumes(
 
 @pytest.mark.filterwarnings("ignore")
 @pytest.mark.parametrize(
-    "backbone, settings",
+    "backbone, structure, settings",
     [
-        ("gopher", ["data_config.output_bin_size=4", "data_config.log_transform=true"]),
+        (
+            "gopher",
+            "single",
+            ["data_config.output_bin_size=4", "data_config.log_transform=true"],
+        ),
+        (
+            "gopher",
+            "multitask",
+            ["data_config.output_bin_size=4", "data_config.log_transform=true"],
+        ),
         (
             "asap",
+            "multitask",
             [
                 "data_config.output_len=256",
                 "data_config.output_bin_size=4",
@@ -2297,12 +2343,14 @@ def test_model_yaml_trains_freezes_reloads_and_resumes(
         ),
         (
             "deeppbmc",
+            "multitask",
             [
                 "model_config.backbone_args.deeppbmc={first_conv_filters: 8, filters: 8, n_dilated_layers: 2}"
             ],
         ),
         (
             "dalmatian",
+            "multitask",
             [
                 "sampler_config.sampler_args.background_ratio=1.0",
                 "model_config.backbone_args.dalmatian.signal_args={filters: 8, n_dilated_layers: 2, dilations: [1, 7]}",
@@ -2311,25 +2359,39 @@ def test_model_yaml_trains_freezes_reloads_and_resumes(
     ],
 )
 def test_auto_training_and_checkpoint_reload(
-    tiny: dict[str, Any], tmp_path: Path, backbone: str, settings: list[str]
+    tiny: dict[str, Any],
+    tmp_path: Path,
+    backbone: str,
+    structure: str,
+    settings: list[str],
 ):
     """Train through the common entry with real data transforms, batching and logging."""
     from cerberus.model_ensemble import load_fold_config
 
-    protocol = load_experiment([tiny["config"]])
-    del protocol["model_config"]
+    root = tiny["root"]
+    tasks = TASKS[:1] if structure == "single" else TASKS
     out = tmp_path / backbone
+    overrides = [
+        f"run.dir={out}",
+        f"run.train={json.dumps(_CPU)}",
+        f"genome_config.fasta_path={root / 'genome.fa'}",
+        "genome_config.fold_args.k=3",
+        f"data_config.targets={json.dumps({t: str(root / f'{t}.bw') for t in tasks})}",
+        f"data_config.input_len={INPUT_LEN}",
+        f"data_config.output_len={OUTPUT_LEN}",
+        "data_config.max_jitter=0",
+        f"sampler_config.padded_size={INPUT_LEN}",
+        f"sampler_config.sampler_args.intervals_path={root / 'peaks.bed'}",
+        f"model_config.backbone={backbone}",
+        f"model_config.task_structure={structure}",
+        "train_config.max_epochs=1",
+        "train_config.batch_size=8",
+        *settings,
+    ]
     tool.main(
         [
-            str(_write(tmp_path / "protocol.yaml", protocol)),
-            str(EXAMPLES / "model.yaml"),
-            "--set",
-            f"run.dir={out}",
-            "--set",
-            f"run.train={json.dumps(_CPU)}",
-            "--set",
-            f"model_config.backbone={backbone}",
-            *(item for setting in settings for item in ("--set", setting)),
+            *(str(EXAMPLES / f) for f in SHARED_FILES),
+            *(arg for setting in overrides for arg in ("--set", setting)),
         ]
     )
     request = load_experiment([out / "train.yaml"])
@@ -2339,6 +2401,7 @@ def test_auto_training_and_checkpoint_reload(
         == "auto"
     )
     fitted = load_fold_config(out / "fold_0")
+    assert fitted.model_config_.model_args["output_channels"] == tasks
     assert fitted.model_config_ == experiment_config(request).model_config_
     net = instantiate_model(fitted.model_config_, fitted.data_config)
     net.load_state_dict(_weights(out), strict=True)
@@ -3294,7 +3357,7 @@ def test_multitask_input_step_replays_without_the_source_json(tiny, tmp_path):
     _run(
         tiny,
         out,
-        str(Path(__file__).parents[1] / "examples/configs/multitask/inputs.yaml"),
+        str(EXAMPLES / "preprocess_tracks.yaml"),
         "--set",
         f"preprocess.tracks.targets-json={spec}",
     )

@@ -1,0 +1,12 @@
+# Run one split by default. Set multi to true to rotate through every fold.
+# Task structure and the number of targets are independent of fold rotation.
+seed: 42
+run:
+  dir: runs/example
+  multi: false
+  # stages: [train]  # by default, run all configured stages
+  train:
+    accelerator: auto  # set gpu to require a GPU
+    devices: 1
+    precision: full    # full | mps | bf16
+    num_workers: 8

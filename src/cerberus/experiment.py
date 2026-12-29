@@ -14,9 +14,12 @@ needs, from making the signal tracks to interpreting the trained model:
 This module builds and checks that mapping; ``tools/run_experiment.py`` runs it, and
 ``docs/experiment_components.md`` describes every block::
 
-    experiment = load_experiment(
-        ["protocol.yaml", "recipe.yaml", "model.yaml"], ["seed=1", "run.dir=runs/seed1"]
-    )
+    from pathlib import Path
+
+    cfg = Path("examples/configs")
+    files = [cfg / f"{part}.yaml" for part in ("data", "sampler", "model", "train", "run")]
+    files += [cfg / "inputs/hg38.yaml", cfg / "inputs/atac_multitask.yaml"]
+    experiment = load_experiment(files, ["seed=1", "run.dir=runs/seed1"])
     config = experiment_config(resolve_references(experiment))  # the five blocks, validated
     text = dump_experiment(experiment)  # what a run records, and load_experiment reads back
 

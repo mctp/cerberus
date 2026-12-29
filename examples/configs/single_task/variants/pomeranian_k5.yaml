@@ -1,8 +1,0 @@
-# Layer over pomeranian.yaml for the former --k5 preset.
-model_config:
-  name: PomeranianK5
-  model_cls: cerberus.models.pomeranian.PomeranianK5
-  model_args:
-    dil_kernel_size: 5
-    profile_kernel_size: 49
-    dilations: [1, 2, 4, 8, 16, 32, 64, 128]

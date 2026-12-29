@@ -1,0 +1,19 @@
+# Shared by single and multitask runs. Supply the indexed FASTA and exclusions
+# with inputs/hg38.yaml or your own reference, and the tracks with one dataset.
+genome_config:
+  name: hg38
+  species: human
+  fold_type: chrom_partition  # or bed_partition with fold_args.path
+  fold_args: {k: 5, test_fold: 0, val_fold: 1}
+
+data_config:
+  inputs: {}
+  use_sequence: true
+  encoding: ACGT
+  input_len: 2114
+  output_len: 1000
+  output_bin_size: 1
+  max_jitter: 256
+  reverse_complement: true
+  log_transform: false
+  target_scale: 1.0  # a normalization hand-off can supply a fitted scale

@@ -15,10 +15,11 @@
 # their count scale (target_scale), as the data_config keys of a configuration. run.handoff
 # below names that file, so this stage and training run in one invocation:
 #
-#   python tools/run_experiment.py examples/configs/protocol_atac_multitask.yaml \
-#       examples/configs/preprocess_scatac.yaml examples/configs/recipe_adam.yaml \
-#       examples/configs/model_bpnet.yaml examples/configs/run_gpu.yaml \
-#       --set run.dir=runs/bpnet
+#   cfg=examples/configs
+#   python tools/run_experiment.py "$cfg"/{data,sampler,model,train,run}.yaml \
+#       "$cfg/inputs/hg38.yaml" "$cfg/preprocess_scatac.yaml" \
+#       --set sampler_config.sampler_args.intervals_path=/path/to/bulk_merge.narrowPeak.bed.gz \
+#       --set model_config.backbone=bpnet --set run.dir=runs/bpnet
 #
 # With --set run.stages=preprocess only the tracks are made, and --set run.stages=train then
 # trains on them: the file exists by that time and is laid over before the first stage.

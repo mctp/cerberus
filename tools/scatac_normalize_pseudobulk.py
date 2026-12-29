@@ -31,8 +31,11 @@ tracks, the completion record and any known ``target_scale`` in an experiment
 configuration, so ``tools/run_experiment.py`` takes it as a configuration file
 and nothing is copied by hand (``docs/experiment_components.md``)::
 
-    python tools/run_experiment.py protocol.yaml \\
-        path/to/pseudobulk_cpm_constitutive/data_config.yaml model.yaml ...
+    cfg=examples/configs
+    python tools/run_experiment.py "$cfg"/{data,sampler,model,train,run}.yaml \\
+        "$cfg/inputs/hg38.yaml" path/to/pseudobulk_cpm_constitutive/data_config.yaml \\
+        --set sampler_config.sampler_args.intervals_path=path/to/pseudobulk/bulk_merge.narrowPeak.bed.gz \\
+        --set run.dir=runs/normalized
 
 The ``train_*`` tools take the same value as ``--target-scale``.
 
@@ -662,13 +665,15 @@ def _write_targets_json(
 _DATA_CONFIG_NAME = "data_config.yaml"
 _DATA_CONFIG_HEADER = """\
 # Written by tools/scatac_normalize_pseudobulk.py: the normalized tracks and their count
-# scale, as the data_config keys of an experiment configuration. Pass this file to
-# tools/run_experiment.py after the protocol file:
+# scale. In Bash, use this file for the targets and supply the matching BED.
 #
-#   python tools/run_experiment.py protocol.yaml {name} model.yaml ...
+#   cfg=examples/configs
+#   python tools/run_experiment.py "$cfg"/{{data,sampler,model,train,run}}.yaml \\
+#       "$cfg/inputs/hg38.yaml" "{name}" \\
+#       --set sampler_config.sampler_args.intervals_path=/path/to/peaks.bed \\
+#       --set run.dir=runs/normalized
 #
-# Files merge key by key: a target that an earlier file names and this one does not is kept,
-# so the protocol file should leave data_config.targets to this file.
+# Use the split that produced this file. Omit other dataset files to avoid merging targets.
 """
 
 

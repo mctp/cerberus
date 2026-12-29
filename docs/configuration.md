@@ -1,9 +1,12 @@
 # Configuration
 
-Start with [model configuration](#model-configuration) to choose a predictor, its
-task structure, bias, objective and metrics in one `model_config` block. The
-[usage guide](usage.md) shows how to combine it with the genome, data, sampler
-and training settings in `tools/run_experiment.py`.
+Single-task and multitask experiments share [five files](usage.md#shared-training-files)
+in `examples/configs/`. Choose the model in `model.yaml`, set the window and
+folds in `data.yaml`, and set sampling, optimization and runtime options in
+`sampler.yaml`, `train.yaml` and `run.yaml`. The reference and target files
+in `inputs/` contain paths only. Supply one target for `single` or two or
+more for `multitask`. See [training settings by model](training_settings.md)
+to reproduce an older experiment.
 
 ## Model configuration
 
@@ -25,14 +28,14 @@ target scale. Use DNA input (`use_sequence: true`, `inputs: {}`). The recipe sup
 the optimizer, schedule and checkpoint monitor. Choosing a backbone leaves these
 settings unchanged. Adjust the protocol explicitly when the new model needs it.
 
-For example, after setting the data paths in the protocol, preview Gopher on the
+For example, after setting the paths in `inputs/`, preview Gopher on the
 same targets with 4 bp bins. The final comments in the preview show the resolved
 model, loss and metrics. Remove `--dry-run` to train.
 
 ```bash
 cfg=examples/configs
-python tools/run_experiment.py "$cfg/protocol_atac_multitask.yaml" \
-    "$cfg/model.yaml" "$cfg/recipe_adam.yaml" \
+python tools/run_experiment.py "$cfg"/{data,sampler,model,train,run}.yaml \
+    "$cfg/inputs/hg38.yaml" "$cfg/inputs/atac_multitask.yaml" \
     --set model_config.backbone=gopher \
     --set data_config.input_len=2048 --set data_config.output_len=1024 \
     --set data_config.output_bin_size=4 --set run.dir=runs/gopher --dry-run
@@ -66,7 +69,7 @@ transform when enabled. Use `log_transform: false` for the other models.
 Only the selected entry in `backbone_args` reaches the model. For example,
 `--set model_config.backbone_args.gopher.bottleneck_channels=16` tunes Gopher.
 For AlphaGenome fine-tuning, install the optional `cerberus[alphagenome]`
-dependency, use the window and optimizer from `alphagenome_finetune.yaml`,
+dependency, use the [fine-tuning settings](training_settings.md#alphagenome-fine-tuning)
 and set `model_config.backbone_args.alphagenome.weights`
 to a local file. **A null weights path starts from random initialization.**
 
@@ -170,9 +173,20 @@ separately when changing what an evaluation or interpretation step reads.
 
 ### Migrating existing experiments
 
-Replace the former combination files with `examples/configs/model.yaml` and
-select the corresponding settings below. For every frozen run, supply the same
-`bias_weights` and split as before.
+The shared files replace the old per-model recipes. Move your reference and
+dataset paths to `inputs/`, keeping the original exclusion intervals and splits.
+The [single-task reference](training_settings.md#single-task-reference) gives
+the former window, sampler, runtime and optimizer settings. For a frozen run,
+keep the matching `bias_weights`. Existing run records can still be replayed
+without the original example files.
+
+| Previous input | Shared configuration |
+|---|---|
+| Multitask ATAC protocol | `data.yaml`, `sampler.yaml`, `inputs/hg38.yaml` and `inputs/atac_multitask.yaml`. Keep the original exclusions. |
+| Single-task common settings and per-model files | Use the [shared single-task arguments](training_settings.md#shared-single-task-arguments) with one target and the relevant model settings. |
+| Adam recipe and GPU runtime | `train.yaml` and `run.yaml`. Augmentation is in `data.yaml`. Select `run.train.accelerator=gpu` to require a GPU. |
+| Per-task tracks JSON | [`preprocess_tracks.yaml`](preprocessing.md#multi-task-bigwigs-and-peak-sets) supplies the dataset. |
+| AlphaGenome recipe | [Fine-tuning settings](training_settings.md#alphagenome-fine-tuning) |
 
 | Former file | Settings in `model_config` |
 |---|---|
@@ -190,7 +204,7 @@ To reproduce it, pass `--set model_config.backbone_args.bpnet.residual_architect
 
 ### Saved runs and custom Python classes
 
-`train.yaml` retains the selectors and overrides. Each fold's `hparams.yaml` records
+`<run.dir>/train.yaml` retains the selectors and overrides. Each fold's `hparams.yaml` records
 the resolved classes and active arguments. Existing class-path configurations
 and checkpoints remain readable. For a custom implementation, replace the selector
 block with the complete class-path block from a saved run. It supplies `name`,
@@ -205,11 +219,14 @@ choices alone, use `expand(targets, log_transform=False)` with the protocol's
 target transform. This skips window and sampler checks.
 
 ```python
+from pathlib import Path
+
 from cerberus import experiment_config, load_experiment, resolve_references
 
-files = ["examples/configs/protocol_atac_multitask.yaml",
-         "examples/configs/model.yaml", "examples/configs/recipe_adam.yaml"]
-# Set the indexed FASTA path in the protocol before loading.
+cfg = Path("examples/configs")
+files = [cfg / f"{part}.yaml" for part in ("data", "sampler", "model", "train", "run")]
+# Set the indexed FASTA, BigWig and BED paths in the input files first.
+files += [cfg / "inputs/hg38.yaml", cfg / "inputs/atac_multitask.yaml"]
 config = experiment_config(resolve_references(load_experiment(files)))
 model = config.model_config_
 print(model.model_cls, model.loss_cls, model.metrics_cls)

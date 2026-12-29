@@ -76,6 +76,7 @@ nav:
     - Preprocessing: preprocessing.md
   - User Guide:
     - Configuration: configuration.md
+    - Training Settings by Model: training_settings.md
     - Samplers: samplers.md
     - Core Components: components.md
     - Prediction: prediction.md

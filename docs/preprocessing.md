@@ -371,12 +371,15 @@ data_config:
   target_fit_id: 3776e6ac56a14f47871c922649c0eff2
 ```
 
-Pass it after the protocol file, and training reads the tracks this step made at
-their count scale, with nothing copied by hand:
+Pass the generated file after the [shared files](usage.md#shared-training-files).
+Use the same split and exclusions as normalization. Supply the sampling BED
+separately because this hand-off provides only tracks and their scale.
 
 ```bash
-python tools/run_experiment.py protocol.yaml \
-    /data/pseudobulk_normalized/data_config.yaml recipe.yaml model.yaml \
+cfg=examples/configs
+python tools/run_experiment.py "$cfg"/{data,sampler,model,train,run}.yaml \
+    "$cfg/inputs/hg38.yaml" /data/pseudobulk_normalized/data_config.yaml \
+    --set sampler_config.sampler_args.intervals_path=/data/pseudobulk/bulk_merge.narrowPeak.bed.gz \
     --set run.dir=runs/x
 ```
 
@@ -548,6 +551,13 @@ consensus rule as bulk ATAC and scATAC preprocessing in `tools/_tracks_cli.py`.
   merge, including when per-task files are also listed. To reproduce a historical sampling
   distribution with repeated regions, pass the original BED explicitly.
 
-For a single invocation, add `examples/configs/multitask/inputs.yaml` to a
-multi-task protocol and set `preprocess.tracks.targets-json` to the JSON path.
-Leave the targets to the fragment so the runner can infer the channel names.
+For a single invocation, load the [shared files](usage.md#shared-training-files)
+and the reference with `preprocess_tracks.yaml`. The preprocessing step supplies
+the targets and the sampling intervals. Omit any dataset YAML in this case.
+
+```bash
+cfg=examples/configs
+python tools/run_experiment.py "$cfg"/{data,sampler,model,train,run}.yaml \
+    "$cfg/inputs/hg38.yaml" "$cfg/preprocess_tracks.yaml" \
+    --set preprocess.tracks.targets-json=/data/targets.json --set run.dir=runs/from_json
+```

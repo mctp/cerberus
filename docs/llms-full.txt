@@ -22,6 +22,7 @@ Open the [workflow map](workflow_map.html) to find a component, compare the five
 model outputs and jump to the source, configuration or test for a specific choice.
 
 Follow the [Quick Start](usage.md) to run an experiment with `tools/run_experiment.py`.
+See [Training settings by model](training_settings.md) for the original training defaults and runnable examples.
 The [data flow diagram](components.md#data-flow) shows how a sampled interval
 becomes a training batch. See [From training to prediction](components.md#from-training-to-prediction)
 to load a trained model and compare its predictions with observations.
@@ -48,26 +49,99 @@ for the stage boundaries, tool interface and model output contracts.
 
 # Usage
 
-Set the genome, peak and track paths in `examples/configs/protocol_atac_multitask.yaml`.
-Choose the model in [`examples/configs/model.yaml`](https://github.com/mctp/cerberus/blob/main/examples/configs/model.yaml).
-This example trains Pomeranian with one output per task and a composed objective.
+## Shared training files
 
-```bash
-python tools/run_experiment.py \
-    examples/configs/protocol_atac_multitask.yaml \
-    examples/configs/model.yaml \
-    examples/configs/recipe_adam.yaml \
-    examples/configs/run_gpu.yaml \
-    --set model_config.objective=composed \
-    --set run.dir=runs/pomeranian_composed
+Use the same files in [`examples/configs/`](https://github.com/mctp/cerberus/tree/main/examples/configs)
+for single-task and multitask training. Run the commands below in Bash from the
+repository root. The shorthand `"$cfg"/{data,sampler,model,train,run}.yaml`
+expands to the five files in this table.
+
+| File | What to set |
+|---|---|
+| `data.yaml` | Genome and folds, input and output lengths, bin size, scaling and augmentation |
+| `sampler.yaml` | Sampling method, padding and background ratio |
+| `model.yaml` | Backbone, task structure, bias, objective and metrics |
+| `train.yaml` | Optimizer, learning rate, schedule and checkpoint selection |
+| `run.yaml` | Output directory, seed, fold rotation, devices, precision and workers |
+
+Choose **one reference and one dataset** under `inputs/`. Edit their paths or
+pass your own files. The reference supplies an indexed FASTA and optional exclusion
+tracks. The dataset supplies `data_config.targets` and the peaks used by the
+sampler. The configuration files merge by key, so passing two datasets can
+combine their targets. To replace existing targets in one step, use
+`--set 'data_config.targets={signal: /data/signal.bw}'`.
+
+| Input file | Contents |
+|---|---|
+| `inputs/hg38.yaml` | Reference FASTA, blacklist and gaps. Remove unused exclusions. |
+| `inputs/atac_multitask.yaml` | Three example targets and one shared BED |
+| `inputs/atac_k562.yaml` | K562 ATAC signal and peaks |
+| `inputs/chip_ar_mdapca2b.yaml` | MDA-PCA-2b AR signal and peaks |
+| `inputs/chip_prox1_tc32.yaml` | TC32 PROX1 signal and peaks |
+| `inputs/scatac_kidney.yaml` | Kidney pseudobulk signal and peaks |
+
+The runner reads existing files. Relative paths start at the working directory.
+For a JSON mapping of task names to tracks and peak sets, use [`preprocess_tracks.yaml`](preprocessing.md#multi-task-bigwigs-and-peak-sets)
+in place of the dataset file.
+
+To populate the example paths for the human reference and one dataset, use
+the corresponding download helpers. The reference download is large. Skip it
+when you already have the files.
+
+```python
+from cerberus.download import download_dataset, download_human_reference
+
+download_human_reference("tests/data/genome", name="hg38")
+download_dataset("tests/data", name="k562_chrombpnet")
+# For inputs/chip_ar_mdapca2b.yaml, use this dataset instead.
+# download_dataset("tests/data/dataset", name="mdapca2b_ar")
 ```
 
-The files merge key by key, `--set key=value` overrides single values, `--dry-run` prints
-the configuration and checks every step without running anything, and `run.stages` picks
-which of preprocess, train, evaluate and interpret to run.
+## Single-task training
 
-Change any of the five [model settings](configuration.md#model-configuration) in the file
-or override them for a new run. For example, train BPNet with FiLM on the same data.
+Choose one target and set `model_config.task_structure=single`. This example
+uses Pomeranian and the shared training defaults.
+
+```bash
+cfg=examples/configs
+python tools/run_experiment.py "$cfg"/{data,sampler,model,train,run}.yaml \
+    "$cfg/inputs/hg38.yaml" "$cfg/inputs/atac_k562.yaml" \
+    --set model_config.task_structure=single --set run.dir=runs/pomeranian_single
+```
+
+To use local paths directly, replace both `inputs/` files with the corresponding
+overrides. For example, supply your own FASTA with its adjacent `.fai` index.
+
+```bash
+cfg=examples/configs
+python tools/run_experiment.py "$cfg"/{data,sampler,model,train,run}.yaml \
+    --set genome_config.fasta_path=/data/hg38.fa \
+    --set data_config.targets.signal=/data/signal.bw \
+    --set sampler_config.sampler_args.intervals_path=/data/peaks.bed \
+    --set model_config.task_structure=single --set run.dir=runs/local_single \
+    --dry-run
+```
+
+## Multitask training
+
+Choose two or more named targets and use `task_structure: multitask`, the
+default in `model.yaml`. This example adds a cross-task objective.
+
+```bash
+cfg=examples/configs
+python tools/run_experiment.py "$cfg"/{data,sampler,model,train,run}.yaml \
+    "$cfg/inputs/hg38.yaml" "$cfg/inputs/atac_multitask.yaml" \
+    --set model_config.objective=composed --set run.dir=runs/pomeranian_composed
+```
+
+Append `--dry-run` to check a command without training. The preview includes the
+resolved model, loss and metrics when the training inputs are available.
+Use a fresh `run.dir` for each experiment. `run.multi=true` rotates through all
+folds for either task structure. Each fold gets its own `fold_<i>` directory.
+
+The example `examples/configs/train.yaml` holds optimizer and training settings.
+The **saved** `<run.dir>/train.yaml` contains the whole merged experiment and
+can be replayed. For example, use the previous multitask run to fit a BPNet with FiLM.
 
 ```bash
 python tools/run_experiment.py runs/pomeranian_composed/train.yaml \
@@ -75,21 +149,16 @@ python tools/run_experiment.py runs/pomeranian_composed/train.yaml \
     --set run.stages=train --set run.dir=runs/bpnet_film
 ```
 
+Choose a [compatible model and objective](configuration.md#model-configuration).
+To reproduce an older run, see [training settings by model](training_settings.md)
+for windows, sampling, optimizer defaults, variants and command examples.
+Changing the backbone leaves those settings in your control.
+
 Add evaluation and interpretation steps once the required inputs exist.
 For example, `evaluate_metrics.yaml` includes a comparison that requires a
 baseline at `runs/pomeranian_nokl`. Set the baseline path to an existing run
-or omit that step for standalone scores.
-
-Use the [workflow map](workflow_map.html) to find the corresponding files in
-`examples/configs/`. Check the [output contracts](experiment_components.md#output-contracts)
-when a model change also affects the loss, metrics or readout.
-
-The rest of this page is the library underneath that entry — the configuration objects, the
-datamodule and the Lightning module — which is what to read when writing a component or
-calling cerberus from a notebook. The model-specific `tools/train_*.py` scripts are the older
-path: they still work and are documented below, but an experiment that is written as a
-configuration is the one the plan, the records (`<stage>.yaml`), the component comparison
-(`cerberus.components`) and the evaluation steps all read.
+or omit that step for standalone scores. Check [output contracts](experiment_components.md#output-contracts)
+before selecting a readout.
 
 ## Calibrate a pretrained bias branch
 
@@ -99,8 +168,8 @@ reference to `bias_args`. The runner resolves it after applying overrides.
 
 ```bash
 cfg=examples/configs
-python tools/run_experiment.py "$cfg/protocol_atac_multitask.yaml" \
-    "$cfg/model.yaml" "$cfg/recipe_adam.yaml" \
+python tools/run_experiment.py "$cfg"/{data,sampler,model,train,run}.yaml \
+    "$cfg/inputs/hg38.yaml" "$cfg/inputs/atac_multitask.yaml" \
     --set 'data_config.targets={bulk: /path/to/bulk.bw}' \
     --set model_config.backbone=bpnet --set model_config.task_structure=single \
     --set 'model_config.backbone_args.bpnet=${model_config.bias_args}' \
@@ -111,9 +180,9 @@ python tools/run_experiment.py "$cfg/protocol_atac_multitask.yaml" \
 Then set `bias_weights` to the resulting checkpoint.
 
 ```bash
-python tools/run_experiment.py \
-    examples/configs/protocol_atac_multitask.yaml \
-    examples/configs/recipe_adam.yaml examples/configs/model.yaml \
+cfg=examples/configs
+python tools/run_experiment.py "$cfg"/{data,sampler,model,train,run}.yaml \
+    "$cfg/inputs/hg38.yaml" "$cfg/inputs/atac_multitask.yaml" \
     --set model_config.bias=frozen \
     --set model_config.bias_weights=runs/bias/fold_0/model.pt \
     --set model_config.bias_logcount_offset=adaptive \
@@ -130,33 +199,6 @@ uses the same `bias_weights` path for all folds. If the bias model was trained
 on this dataset, run each fold separately with the matching test and validation
 split and its own `fold_k/model.pt`. A single external checkpoint is appropriate
 when its training data are independent of the held-out regions.
-
-## Single-task training
-
-Choose one preset from
-[`examples/configs/single_task/`](https://github.com/mctp/cerberus/tree/main/examples/configs/single_task).
-The choices are `asap`, `gopher`, `bpnet`, `pomeranian`, `biasnet`, `chrombpnet_bias` and
-`dalmatian`. The ChromBPNet bias preset trains a small BPNet on background intervals.
-
-```bash
-cfg=examples/configs/single_task
-python tools/run_experiment.py "$cfg/common.yaml" "$cfg/bpnet.yaml" \
-    --set genome_config.fasta_path=/data/hg38.fa \
-    --set data_config.targets.signal=/data/signal.bw \
-    --set sampler_config.sampler_args.intervals_path=/data/peaks.bed \
-    --set genome_config.fold_args.test_fold=2 --set genome_config.fold_args.val_fold=3 \
-    --set run.dir=runs/bpnet/single-fold
-```
-
-Use an indexed FASTA and a fresh directory. To train every fold, use `--set run.multi=true`
-and set `run.dir` to the desired multi-fold directory. The runner writes a `fold_<i>`
-directory directly under `run.dir`. It also seeds model initialization. The old tools pass
-the seed to the sampler and leave initialization to the process.
-
-The [flag migration guide](https://github.com/mctp/cerberus/blob/main/examples/configs/single_task/README.md)
-lists dataset overlays, model variants and settings that must change together. For example,
-batch size 8 uses `--set train_config.batch_size=8 --set run.train.val_batch_size=32`
-to preserve the validation batch size used by the old tools.
 
 ## 1. Setup Configuration
 
@@ -1321,10 +1363,13 @@ See [Prediction (Inference)](prediction.md) for details on `ModelEnsemble`, `pre
 
 # Configuration
 
-Start with [model configuration](#model-configuration) to choose a predictor, its
-task structure, bias, objective and metrics in one `model_config` block. The
-[usage guide](usage.md) shows how to combine it with the genome, data, sampler
-and training settings in `tools/run_experiment.py`.
+Single-task and multitask experiments share [five files](usage.md#shared-training-files)
+in `examples/configs/`. Choose the model in `model.yaml`, set the window and
+folds in `data.yaml`, and set sampling, optimization and runtime options in
+`sampler.yaml`, `train.yaml` and `run.yaml`. The reference and target files
+in `inputs/` contain paths only. Supply one target for `single` or two or
+more for `multitask`. See [training settings by model](training_settings.md)
+to reproduce an older experiment.
 
 ## Model configuration
 
@@ -1346,14 +1391,14 @@ target scale. Use DNA input (`use_sequence: true`, `inputs: {}`). The recipe sup
 the optimizer, schedule and checkpoint monitor. Choosing a backbone leaves these
 settings unchanged. Adjust the protocol explicitly when the new model needs it.
 
-For example, after setting the data paths in the protocol, preview Gopher on the
+For example, after setting the paths in `inputs/`, preview Gopher on the
 same targets with 4 bp bins. The final comments in the preview show the resolved
 model, loss and metrics. Remove `--dry-run` to train.
 
 ```bash
 cfg=examples/configs
-python tools/run_experiment.py "$cfg/protocol_atac_multitask.yaml" \
-    "$cfg/model.yaml" "$cfg/recipe_adam.yaml" \
+python tools/run_experiment.py "$cfg"/{data,sampler,model,train,run}.yaml \
+    "$cfg/inputs/hg38.yaml" "$cfg/inputs/atac_multitask.yaml" \
     --set model_config.backbone=gopher \
     --set data_config.input_len=2048 --set data_config.output_len=1024 \
     --set data_config.output_bin_size=4 --set run.dir=runs/gopher --dry-run
@@ -1387,7 +1432,7 @@ transform when enabled. Use `log_transform: false` for the other models.
 Only the selected entry in `backbone_args` reaches the model. For example,
 `--set model_config.backbone_args.gopher.bottleneck_channels=16` tunes Gopher.
 For AlphaGenome fine-tuning, install the optional `cerberus[alphagenome]`
-dependency, use the window and optimizer from `alphagenome_finetune.yaml`,
+dependency, use the [fine-tuning settings](training_settings.md#alphagenome-fine-tuning)
 and set `model_config.backbone_args.alphagenome.weights`
 to a local file. **A null weights path starts from random initialization.**
 
@@ -1491,9 +1536,20 @@ separately when changing what an evaluation or interpretation step reads.
 
 ### Migrating existing experiments
 
-Replace the former combination files with `examples/configs/model.yaml` and
-select the corresponding settings below. For every frozen run, supply the same
-`bias_weights` and split as before.
+The shared files replace the old per-model recipes. Move your reference and
+dataset paths to `inputs/`, keeping the original exclusion intervals and splits.
+The [single-task reference](training_settings.md#single-task-reference) gives
+the former window, sampler, runtime and optimizer settings. For a frozen run,
+keep the matching `bias_weights`. Existing run records can still be replayed
+without the original example files.
+
+| Previous input | Shared configuration |
+|---|---|
+| Multitask ATAC protocol | `data.yaml`, `sampler.yaml`, `inputs/hg38.yaml` and `inputs/atac_multitask.yaml`. Keep the original exclusions. |
+| Single-task common settings and per-model files | Use the [shared single-task arguments](training_settings.md#shared-single-task-arguments) with one target and the relevant model settings. |
+| Adam recipe and GPU runtime | `train.yaml` and `run.yaml`. Augmentation is in `data.yaml`. Select `run.train.accelerator=gpu` to require a GPU. |
+| Per-task tracks JSON | [`preprocess_tracks.yaml`](preprocessing.md#multi-task-bigwigs-and-peak-sets) supplies the dataset. |
+| AlphaGenome recipe | [Fine-tuning settings](training_settings.md#alphagenome-fine-tuning) |
 
 | Former file | Settings in `model_config` |
 |---|---|
@@ -1511,7 +1567,7 @@ To reproduce it, pass `--set model_config.backbone_args.bpnet.residual_architect
 
 ### Saved runs and custom Python classes
 
-`train.yaml` retains the selectors and overrides. Each fold's `hparams.yaml` records
+`<run.dir>/train.yaml` retains the selectors and overrides. Each fold's `hparams.yaml` records
 the resolved classes and active arguments. Existing class-path configurations
 and checkpoints remain readable. For a custom implementation, replace the selector
 block with the complete class-path block from a saved run. It supplies `name`,
@@ -1526,11 +1582,14 @@ choices alone, use `expand(targets, log_transform=False)` with the protocol's
 target transform. This skips window and sampler checks.
 
 ```python
+from pathlib import Path
+
 from cerberus import experiment_config, load_experiment, resolve_references
 
-files = ["examples/configs/protocol_atac_multitask.yaml",
-         "examples/configs/model.yaml", "examples/configs/recipe_adam.yaml"]
-# Set the indexed FASTA path in the protocol before loading.
+cfg = Path("examples/configs")
+files = [cfg / f"{part}.yaml" for part in ("data", "sampler", "model", "train", "run")]
+# Set the indexed FASTA, BigWig and BED paths in the input files first.
+files += [cfg / "inputs/hg38.yaml", cfg / "inputs/atac_multitask.yaml"]
 config = experiment_config(resolve_references(load_experiment(files)))
 model = config.model_config_
 print(model.model_cls, model.loss_cls, model.metrics_cls)
@@ -2118,6 +2177,342 @@ Arguments passed to `CerberusDataModule.__init__` for hardware optimization:
     ```
     *Note: `PeakSampler` automatically creates a complexity-matched background set using a `RandomSampler` as the candidate pool, excluding the peaks themselves. Set `background_ratio=0.0` to disable background sampling.*
 
+## Training Settings by Model  [training_settings.md]
+
+# Training settings by model
+
+Use the [same five configuration files](usage.md) for one or many targets.
+The tables record the starting values from the former examples and
+`tools/train_*.py` defaults. They are useful for reproducing a run. Changing
+`backbone` alone keeps the shared window, sampler, optimizer and hardware
+settings. Use [the compatibility table](configuration.md#backbones-and-automatic-choices)
+to check which settings can stay fixed in a comparison.
+
+## Single-task reference
+
+The seven original single-task examples used seed 42, five chromosome folds
+(test 0, validation 1), batches of 32 for training and 128 for validation,
+50 epochs, patience 10, random reverse complementation, jitter 256 bp and
+`target_scale: 1.0`. They used one background example per peak. With
+`negative_peak`, only background examples reach the model.
+
+| Model or training goal | Input → output (bp) | Bin (bp) | Padded size | Sampler | log1p targets | Count pseudocount |
+|---|---|---|---|---|---|---|
+| BPNet | 2114 → 1000 | 1 | 2626 | `peak` | No | 150 |
+| Pomeranian | 2112 → 1024 | 1 | 2624 | `peak` | No | 150 |
+| Gopher | 2048 → 1024 | 4 | 2560 | `peak` | Yes | 1 |
+| ASAP | 2048 → 2048 | 4 | 2560 | `peak` | Yes | 1 |
+| BiasNet | 1128 → 1024 | 1 | 1640 | `negative_peak` | No | 1 |
+| ChromBPNet bias pretraining | 2114 → 1000 | 1 | 2626 | `negative_peak` | No | 1 |
+| Dalmatian | 2112 → 1024 | 1 | 2624 | `peak` | No | 1 |
+
+| Model or training goal | Optimizer | Learning rate | Weight decay | Adam ε | Scheduler | Warmup epochs | Min LR | Precision |
+|---|---|---|---|---|---|---|---|---|
+| BPNet, ChromBPNet bias | Adam | 0.001 | 0 | 1e-7 | default | 0 | 1e-6 | full |
+| Pomeranian | AdamW | 0.0005 | 0.01 | 1e-8 | cosine | 10 | 5e-6 | bf16 |
+| Gopher, ASAP | AdamW | 0.001 | 0.01 | 1e-8 | cosine | 10 | 1e-5 | bf16 |
+| BiasNet, Dalmatian | AdamW | 0.001 | 0.0001 | 1e-8 | default | 0 | 5e-6 | bf16 |
+
+By default BPNet, Pomeranian and the background BPNet use `profile_count`.
+BiasNet uses `mse_multinomial`, Dalmatian uses `dalmatian` with an MSE base,
+and Gopher and ASAP use `poisson`. Pomeranian is the only single-task example
+that overrides `metrics: auto`. See the [automatic choices](configuration.md#backbones-and-automatic-choices).
+
+The `default` schedule keeps the learning rate constant. Its warmup and minimum
+LR values are recorded for parity with older runs. All seven use
+`filter_bias_and_bn: true`, no gradient clipping and `val_loss` minimization.
+For Gopher and ASAP, the shared runner accounts for log1p targets in both the
+loss and metrics. See [metric conventions](configuration.md#override-the-objective-or-metrics)
+before comparing historical scores.
+
+## Reproduce a run
+
+### Shared single-task arguments
+
+Run this block once in Bash from the repository root. Choose a reference and
+one dataset from `examples/configs/inputs/` and check their paths first.
+Then run **one** of the commands below. Append `--dry-run` to preview the
+merged settings. You can also put the values directly in the shared files.
+
+```bash
+cfg=examples/configs
+single=(
+    "$cfg"/{data,sampler,model,train,run}.yaml
+    "$cfg/inputs/hg38.yaml" "$cfg/inputs/atac_k562.yaml"
+    --set model_config.task_structure=single
+    --set sampler_config.sampler_args.background_ratio=1.0
+    --set 'train_config.scheduler_args.num_epochs=${train_config.max_epochs}'
+    --set train_config.scheduler_args.warmup_epochs=0
+    --set train_config.scheduler_args.min_lr=1.0e-6
+    --set run.train.devices=auto --set run.train.in_memory=false
+    --set run.train.enable_checkpointing=true --set run.train.enable_progress_bar=true
+    --set run.train.log_every_n_steps=10 --set run.train.val_batch_size=128
+)
+```
+
+`devices=auto` follows the original tools and may select multiple GPUs. To
+use one CPU, append `--set run.train.accelerator=cpu --set run.train.devices=1 --set run.train.precision=full --set run.train.num_workers=0` to the model command.
+
+### BPNet
+
+The single-task example used 64 filters and pre-activation. The shared BPNet
+entry uses 512 filters and post-activation.
+
+```bash
+python tools/run_experiment.py "${single[@]}" --set run.dir=runs/bpnet \
+    --set model_config.backbone=bpnet --set model_config.count_pseudocount=150 \
+    --set model_config.backbone_args.bpnet.filters=64 \
+    --set model_config.backbone_args.bpnet.residual_architecture=residual_pre-activation_conv
+```
+
+### Pomeranian
+
+The original run used RMS normalization and Pomeranian metrics.
+
+```bash
+python tools/run_experiment.py "${single[@]}" --set run.dir=runs/pomeranian \
+    --set model_config.backbone=pomeranian --set model_config.count_pseudocount=150 \
+    --set model_config.backbone_args.pomeranian.norm=rms --set model_config.metrics=pomeranian \
+    --set data_config.input_len=2112 --set data_config.output_len=1024 \
+    --set sampler_config.padded_size=2624 --set run.train.precision=bf16 \
+    --set train_config.optimizer=adamw --set train_config.learning_rate=0.0005 \
+    --set train_config.weight_decay=0.01 --set train_config.adam_eps=1.0e-8 \
+    --set train_config.scheduler_type=cosine --set train_config.scheduler_args.warmup_epochs=10 \
+    --set train_config.scheduler_args.min_lr=5.0e-6
+```
+
+### Gopher
+
+```bash
+python tools/run_experiment.py "${single[@]}" --set run.dir=runs/gopher \
+    --set model_config.backbone=gopher \
+    --set data_config.input_len=2048 --set data_config.output_len=1024 \
+    --set data_config.output_bin_size=4 --set data_config.log_transform=true \
+    --set sampler_config.padded_size=2560 --set run.train.precision=bf16 \
+    --set train_config.optimizer=adamw --set train_config.weight_decay=0.01 \
+    --set train_config.adam_eps=1.0e-8 --set train_config.scheduler_type=cosine \
+    --set train_config.scheduler_args.warmup_epochs=10 --set train_config.scheduler_args.min_lr=1.0e-5
+```
+
+### ASAP
+
+```bash
+python tools/run_experiment.py "${single[@]}" --set run.dir=runs/asap \
+    --set model_config.backbone=asap \
+    --set data_config.input_len=2048 --set data_config.output_len=2048 \
+    --set data_config.output_bin_size=4 --set data_config.log_transform=true \
+    --set sampler_config.padded_size=2560 --set run.train.precision=bf16 \
+    --set train_config.optimizer=adamw --set train_config.weight_decay=0.01 \
+    --set train_config.adam_eps=1.0e-8 --set train_config.scheduler_type=cosine \
+    --set train_config.scheduler_args.warmup_epochs=10 --set train_config.scheduler_args.min_lr=1.0e-5
+```
+
+### BiasNet
+
+For the K562 warm start, append
+`--set 'model_config.pretrained=[{weights_path: pretrained/biasnet/scatac_kidney.pt, source: null, target: null}]'`
+when that file is available.
+
+```bash
+python tools/run_experiment.py "${single[@]}" --set run.dir=runs/biasnet \
+    --set model_config.backbone=biasnet --set sampler_config.sampler_type=negative_peak \
+    --set data_config.input_len=1128 --set data_config.output_len=1024 \
+    --set sampler_config.padded_size=1640 --set run.train.precision=bf16 --set run.train.strategy=auto \
+    --set train_config.optimizer=adamw --set train_config.weight_decay=0.0001 \
+    --set train_config.adam_eps=1.0e-8 --set train_config.scheduler_args.min_lr=5.0e-6
+```
+
+### ChromBPNet bias pretraining
+
+The quoted reference copies the four-layer BPNet settings from `bias_args`.
+Use the same split and branch settings for [calibration](usage.md#calibrate-a-pretrained-bias-branch).
+
+```bash
+python tools/run_experiment.py "${single[@]}" --set run.dir=runs/bias \
+    --set model_config.backbone=bpnet --set sampler_config.sampler_type=negative_peak \
+    --set 'model_config.backbone_args.bpnet=${model_config.bias_args}'
+```
+
+### Dalmatian
+
+Its internal BiasNet learns from background intervals. Keep the positive
+background ratio in the shared single-task arguments for this run.
+
+```bash
+python tools/run_experiment.py "${single[@]}" --set run.dir=runs/dalmatian \
+    --set model_config.backbone=dalmatian \
+    --set data_config.input_len=2112 --set data_config.output_len=1024 \
+    --set sampler_config.padded_size=2624 --set run.train.precision=bf16 \
+    --set train_config.optimizer=adamw --set train_config.weight_decay=0.0001 \
+    --set train_config.adam_eps=1.0e-8 --set train_config.scheduler_args.min_lr=5.0e-6
+```
+
+## Variants
+
+Append the overrides to the indicated command, using a fresh `run.dir`.
+Later `--set` values take precedence.
+
+### BPNet 1024
+
+For `--1024`, append these arguments to BPNet. The `bpnet_1024` entry uses
+77 filters and a 49 bp profile kernel.
+
+```bash
+--set model_config.backbone=bpnet_1024 \
+--set data_config.input_len=2112 --set data_config.output_len=1024 \
+--set sampler_config.padded_size=2624
+```
+
+### Stable BPNet
+
+For `--stable`, append these arguments to either BPNet command. Only the
+selected backbone's settings reach the model.
+
+```bash
+--set model_config.backbone_args.bpnet.activation=gelu \
+--set model_config.backbone_args.bpnet.weight_norm=true \
+--set model_config.backbone_args.bpnet_1024.activation=gelu \
+--set model_config.backbone_args.bpnet_1024.weight_norm=true \
+--set train_config.optimizer=adamw --set train_config.weight_decay=0.01 \
+--set train_config.scheduler_type=cosine --set train_config.scheduler_args.warmup_epochs=5 \
+--set train_config.scheduler_args.min_lr=1.0e-5
+```
+
+### Pomeranian K5
+
+For `--k5`, append this argument to Pomeranian. The window stays at 2112 → 1024 bp.
+
+```bash
+--set model_config.backbone=pomeranian_k5
+```
+
+## Multitask settings
+
+The former multitask ATAC example used 2114 → 1000 bp at bin 1, no log1p,
+jitter 256, peak sampling without added background, Adam at 0.001, ε = 1e-7,
+zero weight decay and the default schedule. These are the shared defaults.
+Set `run.train.accelerator=gpu` for the previous one-GPU runtime. To preserve
+the exact old split exclusions, supply the original blacklist and omit `gaps`
+if it was unused. For a frozen ChromBPNet, supply the matching branch weights
+and select `bias: frozen`. See [model migration](configuration.md#migrating-existing-experiments).
+
+Cherimoya and DeepPBMC had no separate single-task recipes. Use the shared
+training settings as a starting point and check their
+[window and output requirements](configuration.md#backbones-and-automatic-choices).
+
+### AlphaGenome fine-tuning
+
+This reproduces the former fine-tuning example. Supply local weights and the
+optional `cerberus[alphagenome]` dependency. A null weight path initializes
+randomly. Use the shared files directly, without the single-task arguments.
+The original runner used automatic device selection and zero data loader
+workers. Keep the original reference exclusions when replaying an experiment.
+
+```bash
+cfg=examples/configs
+python tools/run_experiment.py "$cfg"/{data,sampler,model,train,run}.yaml \
+    "$cfg/inputs/hg38.yaml" "$cfg/inputs/atac_multitask.yaml" \
+    --set model_config.backbone=alphagenome --set run.dir=runs/alphagenome \
+    --set run.train.devices=auto --set run.train.num_workers=0 \
+    --set model_config.backbone_args.alphagenome.weights=/path/to/model.safetensors \
+    --set data_config.input_len=2048 --set data_config.max_jitter=0 \
+    --set train_config.max_epochs=20 --set train_config.patience=4 \
+    --set train_config.optimizer=adamw --set train_config.learning_rate=1.0e-5 \
+    --set train_config.weight_decay=0.0001 --set train_config.adam_eps=1.0e-8 \
+    --set train_config.gradient_clip_val=1.0 --set train_config.filter_bias_and_bn=false \
+    --set train_config.checkpoint_monitor=val_count_loss
+```
+
+## Move the flags into YAML or --set
+
+| Legacy flag | Key or operation |
+|---|---|
+| `--genome`, `--species`, `--fasta` | `genome_config.name`, `.species`, `.fasta_path` |
+| `--blacklist`, `--gaps` | `genome_config.exclude_intervals.blacklist`, `.gaps` |
+| `--bigwig`, `--peaks` | `data_config.targets.signal`, `sampler_config.sampler_args.intervals_path` |
+| `--fold-type`, `--num-folds`, `--fold-bed` | `genome_config.fold_type`, `genome_config.fold_args.k` and `.path` for `bed_partition` |
+| `--test-fold`, `--val-fold` | `genome_config.fold_args.test_fold` and `.val_fold`. Set both for a single fold. |
+| `--output-dir`, `--multi` | Set `run.dir=ROOT/single-fold`. For all folds use `run.multi=true` and `run.dir=ROOT/multi-fold`. Fold `i` validates on `(i+1) % k`. |
+| `--seed`, `--silent` | `seed`, `run.train.enable_progress_bar=false` |
+| `--num-workers`, `--precision`, `--devices`, `--accelerator` | `run.train` with underscores. Use a numeric device count. On Apple Silicon set `accelerator=mps` explicitly to match the old auto-detection. BiasNet keeps `strategy: auto` on multiple GPUs. |
+| `--learning-rate`, `--weight-decay`, `--optimizer`, `--patience`, `--scheduler-type` | `train_config` with underscores |
+| `--warmup-epochs`, `--min-lr` | `train_config.scheduler_args.warmup_epochs` and `.min_lr` |
+| `--max-epochs` | `train_config.max_epochs`. The single-task arguments reference this value for the scheduler. |
+| `--batch-size` | `train_config.batch_size` and `run.train.val_batch_size` = 4 × batch size |
+| `--input-len`, `--output-len`, `--output-bin-size`, `--jitter` | `data_config.input_len`, `.output_len`, `.output_bin_size`, `.max_jitter`. Set `sampler_config.padded_size` = input length + 2 × jitter. |
+| `--sampler-type`, `--background-ratio` | `sampler_config.sampler_type` and `sampler_config.sampler_args.background_ratio` |
+| `--target-scale`, `--count-pseudocount` | `data_config.target_scale` and `model_config.count_pseudocount` = raw pseudocount × scale. Raw default is 150 for BPNet and Pomeranian, 1 elsewhere. Profile JSD uses zero. |
+| `--pseudocount-reads`, `--read-length`, `--input-scale`, `--total-reads` | Use `cerberus.pseudocount.resolve_read_coverage_pseudocount` and set its result as `model_config.count_pseudocount`. It replaces the raw calculation. |
+| `--pretrained` | `model_config.pretrained=[{weights_path: model.pt, source: null, target: null}]` |
+
+The old tools calculate some settings together. YAML references copy a value without
+arithmetic. When changing the batch size, jitter, window, scaling or BiasNet kernels,
+update the dependent values in the same overlay. Example for 2 reads of length 100,
+1 bp bins, target scale 2 and a CPM track normalized over 10 million reads:
+
+```python
+from cerberus.pseudocount import resolve_read_coverage_pseudocount
+
+pc = resolve_read_coverage_pseudocount(
+    reads_equiv=2, read_length=100, bin_size=1, target_scale=2,
+    input_scale="cpm", total_reads=10_000_000,
+)  # 40.0, or 10.0 for 4 bp bins
+```
+
+### Model-specific settings
+
+Set arguments under `model_config.backbone_args.<backbone>`. For example,
+`--set model_config.backbone_args.gopher.bottleneck_channels=16` changes only Gopher.
+
+- **ASAP** uses `residual_blocks`, `filters0`, `filters1` and `dropout`.
+- **BPNet** uses `filters`, `n_dilated_layers`, `conv_kernel_size`, `dil_kernel_size`,
+  `profile_kernel_size` and `residual_architecture`. See [variants](#variants) for
+  `--1024`, `--stable` and Pomeranian's `--k5`.
+- **ChromBPNet bias** takes its BPNet parameters from `model_config.bias_args` so the
+  external branch and the standalone background run use the same architecture.
+- **BiasNet** uses `filters`, `n_layers`, `dilations`, `conv_kernel_size`,
+  `dil_kernel_size`, `profile_kernel_size`, `dropout`, `residual` and `linear_head`.
+  Derive `input_len` as `output_len + sum(k - 1 for k in conv_kernel_size)
+  + sum(dilations) * (dil_kernel_size - 1) + profile_kernel_size - 1`.
+- **Dalmatian** uses `model_config.backbone_args.dalmatian.signal_preset`,
+  `signal_args` and `bias_args`. Set `model_config.loss_args.bias_weight` and
+  `.base_loss` (`mse_multinomial` or `poisson_multinomial`). For
+  `--pretrained-bias … --freeze-bias`, use
+  `--set 'model_config.pretrained=[{weights_path: bias.pt, source: null, target: bias_model}]' --set 'model_config.freeze=[{pattern: bias_model, eval_mode: true}]'`.
+
+### Replace an objective or use stranded BPNet
+
+For BPNet and Pomeranian, reproduce `--loss nb --alpha 0.2 --total-count 5` with
+
+```bash
+--set model_config.objective=negative_binomial \
+--set model_config.loss_args.alpha=0.2 --set model_config.loss_args.total_count=5
+```
+
+Use `profile_count` for BPNet loss, `poisson_multinomial` for Poisson count loss
+or `mse_multinomial` for BiasNet's default. For the ChromBPNet background run,
+`--set model_config.objective=profile_jsd --set model_config.count_pseudocount=0`
+trains only the profile and freezes the unused count head.
+
+For `--plus-bigwig` and `--minus-bigwig`, replace the signal, pair the strands
+on reverse complement and use one shared count head.
+
+```bash
+--set 'data_config.targets={minus: minus.bw, plus: plus.bw}' \
+--set 'data_config.reverse_complement_target_channel_pairs=[[plus, minus]]' \
+--set model_config.task_structure=stranded
+```
+
+With `data_config.reverse_complement=false`, leave the pairs empty. Stranded BPNet
+defaults to `mse_multinomial` and also accepts `poisson_multinomial` or `negative_binomial`.
+
+### Reproducibility
+
+The unified runner seeds Python, NumPy and torch before training. The original tools pass
+the seed to the sampler and inherit the process RNG state for model initialization.
+Match that state before comparing weights. The runner also checks for completed folds
+and writes a replayable `train.yaml`. Use a fresh `run.dir` for comparisons.
+
 ## Architecture Plan  [experiment_components.md]
 
 # Experiment architecture
@@ -2161,7 +2556,11 @@ the top-level `seed` (default 42) once before the first fold. Each stage outside
   configuration and Python step arguments. `--dry-run` prints the configuration and resolved commands.
   Checks that depend on a stage's future output wait until that output exists.
 
-See [Usage](usage.md) for a runnable example and [single-task presets](usage.md#single-task-training).
+[Single-task](usage.md#single-task-training) and [multitask](usage.md#multitask-training)
+runs share `data.yaml`, `sampler.yaml`, `model.yaml`, `train.yaml` and `run.yaml`.
+Use `inputs/` for reference and dataset paths. A preprocessing hand-off can
+provide the targets instead. The [model settings reference](training_settings.md)
+records historical choices without coupling the optimizer or sampler to a backbone.
 
 ### Hand-offs and saved runs
 
@@ -2247,7 +2646,7 @@ interfaces (✓), limited support (◐) and planned features (○).
 | Interface | Status and boundary |
 |---|---|
 | [Model configuration](configuration.md#model-configuration) | ✓ All built-in predictors and both architecture variants share `model.yaml`. The runner resolves `objective: auto` and `metrics: auto` from the output, checks compatibility with the protocol, and records the selected classes. |
-| [Training](workflow_map.html#all/train) | ✓ Select a class by dotted path and arguments, e.g. `model_cls` and `model_args`. Wrappers follow the same pattern for `accessibility_cls`, `trunk_cls` and `base_loss_cls`. |
+| [Training](workflow_map.html#all/train) | ✓ One shared file set supports every task structure. The runner expands the model choices into class paths and arguments. Existing class-path configurations and custom classes remain supported. |
 | [Task structure](workflow_map.html#all/film) | ✓ Select `multitask` heads, `film` conditioning, `single` for one target or `stranded` for two BPNet strands. FiLM and external bias support BPNet, Pomeranian, their variants and Cherimoya. ◐ Independent tasks train as separate runs. ○ Combining them into one multi-output model is planned. |
 | [Readout](workflow_map.html#all/quantity) | ✓ `Quantity` selects the per-task value and branch. `ContrastBasis` combines tasks. ◐ Custom bases are built in Python and passed to steps as saved files. |
 | [Attribution](workflow_map.html#all/attr) | ◐ Estimators depend on the model and readout. Use the existing [interpretation backends](interpret.md#models-outside-pytorch) for model access. |

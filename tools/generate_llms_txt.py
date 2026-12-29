@@ -21,6 +21,7 @@ NAV_PAGES = [
     ("Home", "README.md"),
     ("Quick Start", "usage.md"),
     ("Configuration", "configuration.md"),
+    ("Training Settings by Model", "training_settings.md"),
     ("Architecture Plan", "experiment_components.md"),
     ("Samplers", "samplers.md"),
     ("Core Components", "components.md"),

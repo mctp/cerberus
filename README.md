@@ -33,20 +33,26 @@ pip install -e .
 
 ## Running an experiment
 
-Set the data paths in `examples/configs/protocol_atac_multitask.yaml`. In
-[`model.yaml`](examples/configs/model.yaml), choose the backbone, task structure,
-bias, objective and metrics. Leave `objective` and `metrics` on `auto` to match the output type. For example, this command uses the default
-Pomeranian backbone with a composed objective.
+Single-task and multitask runs share [five configuration files](docs/usage.md#shared-training-files).
+Choose a backbone, task structure, bias, objective and metrics in
+[`model.yaml`](examples/configs/model.yaml). Leave `objective` and `metrics`
+on `auto` to match the output type.
+
+Set the reference and dataset paths in [`inputs/`](examples/configs/inputs/).
+This Bash example trains Pomeranian on multiple targets.
 
 ```bash
-python tools/run_experiment.py \
-    examples/configs/protocol_atac_multitask.yaml \
-    examples/configs/model.yaml \
-    examples/configs/recipe_adam.yaml \
-    examples/configs/run_gpu.yaml \
-    --set model_config.objective=composed \
-    --set run.dir=runs/pomeranian_composed
+cfg=examples/configs
+python tools/run_experiment.py "$cfg"/{data,sampler,model,train,run}.yaml \
+    "$cfg/inputs/hg38.yaml" "$cfg/inputs/atac_multitask.yaml" \
+    --set run.dir=runs/pomeranian_multi
 ```
+
+For [one target](docs/usage.md#single-task-training), replace `atac_multitask.yaml`
+with a single-track dataset such as `atac_k562.yaml`, add
+`--set model_config.task_structure=single` and choose a new run directory.
+See [training settings by model](docs/training_settings.md) for the former
+training defaults, variants and commands.
 
 Use `--set model_config.backbone=bpnet` and a fresh `run.dir` to switch backbones.
 [Model configuration](docs/configuration.md#model-configuration) lists the options.

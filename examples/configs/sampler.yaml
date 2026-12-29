@@ -1,0 +1,7 @@
+# The dataset supplies sampler_args.intervals_path. Adjust padded_size when
+# changing the input window or jitter. Use at least input_len + 2 * max_jitter.
+sampler_config:
+  sampler_type: peak
+  padded_size: 2626
+  sampler_args:
+    background_ratio: 0.0  # use 1.0 for equal numbers of peaks and background

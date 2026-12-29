@@ -11,6 +11,7 @@ Open the [workflow map](workflow_map.html) to find a component, compare the five
 model outputs and jump to the source, configuration or test for a specific choice.
 
 Follow the [Quick Start](usage.md) to run an experiment with `tools/run_experiment.py`.
+See [Training settings by model](training_settings.md) for the original training defaults and runnable examples.
 The [data flow diagram](components.md#data-flow) shows how a sampled interval
 becomes a training batch. See [From training to prediction](components.md#from-training-to-prediction)
 to load a trained model and compare its predictions with observations.

@@ -39,7 +39,11 @@ the top-level `seed` (default 42) once before the first fold. Each stage outside
   configuration and Python step arguments. `--dry-run` prints the configuration and resolved commands.
   Checks that depend on a stage's future output wait until that output exists.
 
-See [Usage](usage.md) for a runnable example and [single-task presets](usage.md#single-task-training).
+[Single-task](usage.md#single-task-training) and [multitask](usage.md#multitask-training)
+runs share `data.yaml`, `sampler.yaml`, `model.yaml`, `train.yaml` and `run.yaml`.
+Use `inputs/` for reference and dataset paths. A preprocessing hand-off can
+provide the targets instead. The [model settings reference](training_settings.md)
+records historical choices without coupling the optimizer or sampler to a backbone.
 
 ### Hand-offs and saved runs
 
@@ -125,7 +129,7 @@ interfaces (✓), limited support (◐) and planned features (○).
 | Interface | Status and boundary |
 |---|---|
 | [Model configuration](configuration.md#model-configuration) | ✓ All built-in predictors and both architecture variants share `model.yaml`. The runner resolves `objective: auto` and `metrics: auto` from the output, checks compatibility with the protocol, and records the selected classes. |
-| [Training](workflow_map.html#all/train) | ✓ Select a class by dotted path and arguments, e.g. `model_cls` and `model_args`. Wrappers follow the same pattern for `accessibility_cls`, `trunk_cls` and `base_loss_cls`. |
+| [Training](workflow_map.html#all/train) | ✓ One shared file set supports every task structure. The runner expands the model choices into class paths and arguments. Existing class-path configurations and custom classes remain supported. |
 | [Task structure](workflow_map.html#all/film) | ✓ Select `multitask` heads, `film` conditioning, `single` for one target or `stranded` for two BPNet strands. FiLM and external bias support BPNet, Pomeranian, their variants and Cherimoya. ◐ Independent tasks train as separate runs. ○ Combining them into one multi-output model is planned. |
 | [Readout](workflow_map.html#all/quantity) | ✓ `Quantity` selects the per-task value and branch. `ContrastBasis` combines tasks. ◐ Custom bases are built in Python and passed to steps as saved files. |
 | [Attribution](workflow_map.html#all/attr) | ◐ Estimators depend on the model and readout. Use the existing [interpretation backends](interpret.md#models-outside-pytorch) for model access. |
