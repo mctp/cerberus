@@ -2101,6 +2101,11 @@ def test_end_to_end_train_evaluate_interpret(
         comparison["results"]
     )
 
+    for name in ("test_metrics", "test_contrast_metrics"):
+        cell = comparison["results"][f"evaluate/{name}.json"]["0"]
+        assert "measured_differently" not in cell
+        assert all(row["difference"] == 0 for row in cell["numbers"].values())
+
     # The checks of the attribution: the same readout, named the same way.
     checks = json.loads((out / "interpret" / "attribution_checks.json").read_text())
     assert checks["expected_ig"] == {"n_references": 2, "steps": 2, "steps_fine": 6}
@@ -2888,8 +2893,14 @@ def test_whole_ensemble_uses_each_exported_version(
 ):
     from cerberus import model_ensemble
     from cerberus.interval import Interval
+    from tools.compare_runs import configuration
 
     out = _run(tiny, tmp_path / "ensemble", "--set", "run.multi=true")
+    # A separate single-fold request last wrote the root design.
+    _write(out / "train.yaml", {"genome_config": {"fold_args": {"test_fold": 2}}})
+    assert "fold_0" in configuration(out, 0)[1]
+    assert "fold_1" in configuration(out, 1)[1]
+    (out / "train.yaml").unlink()
     for fold in range(3):
         logs = out / f"fold_{fold}/lightning_logs"
         published = logs / "version_0/hparams.yaml"
@@ -2900,6 +2911,9 @@ def test_whole_ensemble_uses_each_exported_version(
         (logs / "version_5").mkdir()
         raw["model_config"]["count_pseudocount"] = 123
         _write(logs / "version_5/hparams.yaml", raw)
+        assert (
+            configuration(out, fold)[0]["model_config"]["count_pseudocount"] == fold + 1
+        )
 
     seen = []
     build = model_ensemble.instantiate_model

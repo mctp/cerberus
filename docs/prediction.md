@@ -482,9 +482,13 @@ evaluate:
 
 - **The component.** `cerberus.components.diff` and `label` over the configurations of the
   two runs: `single component: objective`, `confounded: architecture + recipe`, or
-  `protocol also differs`. A run the entry trained is read from its `train.yaml` (what was
-  asked); a run trained by a `tools/train_*.py` from the `hparams.yaml` Lightning wrote for
-  its first trained fold (what was built), read as a file, without building the model. Two
+  `protocol also differs`. The selected fold is the requested fold or the
+  first common one. The comparison uses `train.yaml` when it describes
+  that fold or a multi-fold run. If another single-fold invocation replaced
+  it, or if it is absent, the comparison reads the selected fold's published
+  `hparams.yaml`. `cerberus.fold_log_dir` reads
+  the version named by `model.json`. Legacy comparisons without that record
+  use the highest numeric Lightning version with a configuration. Two
   runs recorded the same way are compared on every key, so a value one of them wrote and the
   other left to its default is reported; two recorded different ways are compared on the
   keys both files have, and the table says so.
@@ -492,6 +496,33 @@ evaluate:
   directory whose top level has `run_dir` and `folds` — paired by its path relative to the
   run directory. A cell that holds an estimate with its interval is read as the estimate, so
   `summary.absolute.occlusion.readout_drop` is one row of the table.
+- **Comparable scores.** The file and fold settings must agree, including the
+  split, task order, readout branch, pseudocount and contrast weights. When
+  they differ, the table keeps both scores and leaves the difference blank.
+  JSON records `measured_differently` in that fold, with a `null` difference
+  and no paired interval. Older contrast reports without a basis definition
+  need to be scored again to compare their weights.
+- **Standard scores.** `cerberus.configured_objective` supplies the effective
+  metric arguments, including injected pseudocounts. The report separates
+  `loss_config` from `metrics_config` and records the actual `metric_names`.
+  Changing only the loss weight `classification_weight` from 10 to 0 leaves
+  an unchanged Pearson metric comparable. The loss and its terms retain
+  both values with null differences. A change to the metric collection alone
+  leaves the same loss comparable. JSON lists affected keys in `withheld`
+  for partial comparisons. Changes to shared settings such as target revisions,
+  partition, scale, transform, bin size or pseudocount affect the entire fold.
+  Older reports cannot separate the two families reliably. Re-export them
+  for this check.
+- **Held-out regions.** For metrics and contrasts the fold's `n_regions`
+  and `region_fingerprint` must both match. Once these agree, a different
+  sampler seed alone does not block the scores. Randomized analyses such as
+  attribution still check the seed. All test peaks and a selected
+  subset can have the same split and seed but measure different regions.
+  Even equal counts cannot establish a match. A missing fingerprint in
+  either report also withholds the difference. Re-export the affected
+  scores with the original inputs to compare them. Other folds and files
+  remain eligible. The nested `across_tasks` counts describe defined
+  correlations, so they can vary between models on identical regions.
 - **The paired difference.** Where both runs wrote per-locus rows (the edit panel, the
   attribution checks), the difference is taken on the loci both scored and averaged with a
   95% interval from resampling 1-Mb genomic blocks. A locus whose value a tool could not

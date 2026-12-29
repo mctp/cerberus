@@ -26,6 +26,8 @@ As a step of the evaluate stage of the run that is reported
   directory whose top level has ``run_dir`` and ``folds``. Files are paired by their path
   relative to the run directory, so `evaluate/test_metrics.json` of one run is read against
   the same file of the other.
+- **Which regions.** Held-out metrics and contrasts need the same target windows,
+  including repeated draws. Without both fingerprints, only the raw scores are shown.
 - **Which folds.** Those both runs trained, unless ``--fold`` names one.
 - **The component.** The configuration of a run is its ``train.yaml`` (what was asked); for a
   run trained by a `tools/train_*.py` it is the ``hparams.yaml`` of the fold (what was
@@ -50,6 +52,7 @@ from _step_cli import StepParser, add_run_dir_argument, write_record
 import cerberus
 from cerberus import components
 from cerberus.interpret import paired_difference
+from cerberus.model_ensemble import fold_log_dir
 
 logger = logging.getLogger(__name__)
 
@@ -93,27 +96,25 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def configuration(run_dir: Path) -> tuple[dict[str, Any], str]:
-    """What a run recorded of its design, and where it was read.
-
-    ``<run>/train.yaml`` is the experiment configuration the entry wrote (what was asked).
-    A run trained by a ``tools/train_*.py`` has none; the ``hparams.yaml`` Lightning wrote
-    for its first trained fold is read instead (what was built). The file is read as it is,
-    without building the model: the keys of the component table are the keys of that file.
-    """
+def configuration(run_dir: Path, fold: int | None = None) -> tuple[dict[str, Any], str]:
+    """Use the requested design only when it describes the selected fold."""
     asked = run_dir / "train.yaml"
-    if asked.exists():
-        return yaml.safe_load(asked.read_text()), str(asked)
-    fold = trained_folds(run_dir)[0]
-    built = sorted(
-        (run_dir / f"fold_{fold}").glob("lightning_logs/version_*/hparams.yaml")
-    )
-    if not built:
+    if asked.is_file():
+        design = yaml.safe_load(asked.read_text())
+        test = design.get("genome_config", {}).get("fold_args", {}).get("test_fold", 0)
+        if fold is None or design.get("run", {}).get("multi") or test == fold:
+            return design, str(asked)
+    if fold is None:
+        fold = trained_folds(run_dir)[0]
+    directory = run_dir / f"fold_{fold}"
+    try:
+        built = fold_log_dir(directory) / "hparams.yaml"
+    except FileNotFoundError as error:
         raise FileNotFoundError(
             f"{run_dir} has neither train.yaml nor a hparams.yaml of fold {fold}: "
             "it records nothing of how it was trained"
-        )
-    return yaml.safe_load(built[-1].read_text()), str(built[-1])
+        ) from error
+    return yaml.safe_load(built.read_text()), str(built)
 
 
 def shared_components(
@@ -137,8 +138,12 @@ def shared_components(
         _nest({key: value for key, value in flat_a.items() if key in kept}),
         _nest({key: value for key, value in flat_b.items() if key in kept}),
     )
+    label = components.label(changed)
+    if shared_keys and label == "identical":
+        label = "identical on shared keys" if kept else "no shared keys"
     return {
-        "label": components.label(changed),
+        "label": label,
+        "uncompared_keys": sorted(set(flat_a) ^ set(flat_b)) if shared_keys else [],
         "changed": {
             unit: [list(row) for row in rows] for unit, rows in changed.items()
         },
@@ -175,8 +180,32 @@ def results(run_dir: Path) -> dict[str, dict[str, Any]]:
     return found
 
 
-#: What a result file says about how it was measured, outside its folds.
-MEASUREMENT = ("split", "seed", "loci", "modes", "edits", "expected_ig", "quantity")
+#: Measurement settings can be recorded at file or fold level.
+MEASUREMENT = (
+    "split",
+    "seed",
+    "loci",
+    "modes",
+    "edits",
+    "expected_ig",
+    "quantity",
+    "test_fold",
+    "val_fold",
+    "tasks",
+    "branch",
+    "pseudocount",
+    "basis",
+    "basis_definitions",
+    "methods",
+    "estimator",
+    "metrics_config",
+    "loss_config",
+    "target_scale",
+    "target_revisions",
+    "partition_fingerprint",
+    "output_bin_size",
+    "log_transform",
+)
 
 
 def how_measured(
@@ -188,12 +217,31 @@ def how_measured(
     estimator). Two files that differ there are not comparable, however well their numbers
     line up.
     """
-    return {
-        key: (a.get(key), b.get(key))
-        for key in MEASUREMENT
-        if key in a or key in b
-        if a.get(key) != b.get(key)
+    mismatch = {
+        key: (a.get(key), b.get(key)) for key in MEASUREMENT if a.get(key) != b.get(key)
     }
+    # Only the two held-out score reports require identical region multisets.
+    # Edit panels and attribution checks pair their own per-locus rows.
+    required = []
+    if any(
+        "region_fingerprint" in fold
+        or "bases" in fold
+        or ("metrics" in fold and ("n_regions" in fold or "test_fold" in fold))
+        for fold in (a, b)
+    ):
+        required.extend(("n_regions", "region_fingerprint"))
+    if any("metrics" in fold and "test_fold" in fold for fold in (a, b)):
+        required.extend(("tasks", "target_scale", "pseudocount", "metrics_config"))
+    if "bases" in a or "bases" in b:
+        required.append("basis_definitions")
+    for key in required:
+        left, right = a.get(key), b.get(key)
+        if left != right or left is None:
+            mismatch[key] = (
+                left if left is not None else "unknown",
+                right if right is not None else "unknown",
+            )
+    return mismatch
 
 
 def numbers(fold: Mapping[str, Any], prefix: str = "") -> dict[str, float]:
@@ -208,7 +256,7 @@ def numbers(fold: Mapping[str, Any], prefix: str = "") -> dict[str, float]:
     """
     flat: dict[str, float] = {}
     for key, value in fold.items():
-        if key == ROWS and not prefix:
+        if key in MEASUREMENT or (key == ROWS and not prefix):
             continue  # the rows of the fold; a "rows" of a basis holds numbers
         path = f"{prefix}{key}"
         if isinstance(value, Mapping):
@@ -268,8 +316,14 @@ def paired(
 
 def compare(run_dir: Path, against: Path, args: argparse.Namespace) -> dict[str, Any]:
     """One comparison: the components, the numbers of each result, and paired differences."""
-    here, here_from = configuration(run_dir)
-    there, there_from = configuration(against)
+    folds = set(trained_folds(run_dir, args.fold)) & set(
+        trained_folds(against, args.fold)
+    )
+    if not folds:
+        raise ValueError(f"{run_dir} and {against} share no trained fold")
+
+    here, here_from = configuration(run_dir, min(folds))
+    there, there_from = configuration(against, min(folds))
     # Two runs recorded different ways (an experiment configuration against a hparams.yaml)
     # are compared on the keys they share; two of a kind on every key.
     shared_keys = here_from.endswith("train.yaml") != there_from.endswith("train.yaml")
@@ -282,12 +336,6 @@ def compare(run_dir: Path, against: Path, args: argparse.Namespace) -> dict[str,
             Path(here_from).name,
             Path(there_from).name,
         )
-    folds = set(trained_folds(run_dir, args.fold)) & set(
-        trained_folds(against, args.fold)
-    )
-    if not folds:
-        raise ValueError(f"{run_dir} and {against} share no trained fold")
-
     mine, theirs = results(run_dir), results(against)
     shared_files = sorted(set(mine) & set(theirs))
     if not shared_files:
@@ -298,40 +346,62 @@ def compare(run_dir: Path, against: Path, args: argparse.Namespace) -> dict[str,
     compared: dict[str, Any] = {}
     for name in shared_files:
         measured = how_measured(mine[name], theirs[name])
-        if measured:
-            logger.warning(
-                "%s was measured differently in the two runs: %s. Its numbers are put "
-                "next to each other all the same",
-                name,
-                "; ".join(
-                    f"{key}: {here!r} against {there!r}"
-                    for key, (here, there) in measured.items()
-                ),
-            )
         per_fold: dict[str, Any] = {}
         for fold in sorted(folds):
             a = mine[name]["folds"].get(str(fold))
             b = theirs[name]["folds"].get(str(fold))
             if a is None or b is None:
                 continue
+            mismatch = measured | how_measured(a, b)
+            if (
+                ("metrics" in a or "bases" in a)
+                and a.get("region_fingerprint")
+                and "region_fingerprint" not in mismatch
+                and "n_regions" not in mismatch
+            ):
+                # The sampler seed cannot change the score once the exact
+                # window multiset is known. Random edit panels still need it.
+                mismatch.pop("seed", None)
             here_numbers, there_numbers = numbers(a), numbers(b)
+            shared = sorted(set(here_numbers) & set(there_numbers))
+            withheld = set(shared) if mismatch else set()
+            if (
+                mismatch
+                and mismatch.keys() <= {"loss_config", "metrics_config"}
+                and "metric_names" in a
+                and "metric_names" in b
+            ):
+                # A loss component can have any name. Use the keys actually
+                # emitted by the metric collections, never a prefix heuristic.
+                left = {f"metrics.{name}" for name in a["metric_names"]}
+                right = {f"metrics.{name}" for name in b["metric_names"]}
+                scores = {key for key in shared if key.startswith("metrics.")}
+                withheld = set()
+                if "loss_config" in mismatch:
+                    withheld |= scores - (left & right)
+                if "metrics_config" in mismatch:
+                    withheld |= scores & (left | right)
             cell: dict[str, Any] = {
                 "numbers": {
                     key: {
                         "run": here_numbers[key],
                         "against": there_numbers[key],
-                        "difference": here_numbers[key] - there_numbers[key],
+                        "difference": None
+                        if key in withheld
+                        else here_numbers[key] - there_numbers[key],
                     }
-                    for key in sorted(set(here_numbers) & set(there_numbers))
+                    for key in shared
                 }
             }
-            if a.get(ROWS) and b.get(ROWS):
+            if mismatch:
+                cell["measured_differently"] = mismatch
+                if len(withheld) != len(shared):
+                    cell["withheld"] = sorted(withheld)
+            elif a.get(ROWS) and b.get(ROWS):
                 cell["paired"] = paired(a[ROWS], b[ROWS])
             per_fold[str(fold)] = cell
         if per_fold:
             compared[name] = per_fold
-            if measured:
-                compared[name]["measured_differently"] = measured
     return {
         "against": str(against),
         "configurations": {"run": here_from, "against": there_from},
@@ -361,9 +431,28 @@ def table(comparison: Mapping[str, Any]) -> list[str]:
             lines.append(f"  - {unit}: {key}: {here!r} vs {there!r}")
     for name, per_fold in comparison["results"].items():
         for fold, cell in per_fold.items():
+            lines += ["", f"### {name}, fold {fold}"]
+            if "measured_differently" in cell:
+                mismatch = cell["measured_differently"]
+                fields = ", ".join(mismatch)
+                if "withheld" in cell:
+                    affected = ", ".join(cell["withheld"]) or "no shared scores"
+                    lines += [
+                        "",
+                        f"Different {fields}. Difference withheld for {affected}.",
+                    ]
+                else:
+                    lines += [
+                        "",
+                        f"Difference withheld. Measurement differs or is unknown for {fields}.",
+                    ]
+                if "region_fingerprint" in mismatch:
+                    lines.append(
+                        "Region identity is missing. Re-export the affected scores to compare them."
+                        if "unknown" in mismatch["region_fingerprint"]
+                        else "The evaluated target windows or their repeat counts differ."
+                    )
             lines += [
-                "",
-                f"### {name}, fold {fold}",
                 "",
                 "| metric | run | against | difference | paired difference [95%] |",
                 "|---|---|---|---|---|",
@@ -374,7 +463,7 @@ def table(comparison: Mapping[str, Any]) -> list[str]:
                 interval = ""
                 # A paired difference is named by the row it comes from (mode, method,
                 # metric); the same numbers are summarized under a key that ends with it.
-                name = next(
+                paired_name = next(
                     (
                         other
                         for other in paired_rows
@@ -382,16 +471,18 @@ def table(comparison: Mapping[str, Any]) -> list[str]:
                     ),
                     None,
                 )
-                row = paired_rows.get(name) if name is not None else None
+                row = paired_rows.get(paired_name) if paired_name is not None else None
                 if row is not None:
-                    seen.add(name or "")
+                    seen.add(paired_name or "")
                     interval = (
                         f"{row['mean']:+.4g} [{row['low']:+.4g}, {row['high']:+.4g}] "
                         f"n={row['n']}"
                     )
+                delta = value["difference"]
+                difference = "" if delta is None else f"{delta:+.4g}"
                 lines.append(
                     f"| {key} | {value['run']:.4g} | {value['against']:.4g} | "
-                    f"{value['difference']:+.4g} | {interval} |"
+                    f"{difference} | {interval} |"
                 )
             # A paired metric the summary does not hold (a per-locus metric only).
             for key, row in paired_rows.items():

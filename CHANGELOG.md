@@ -34,7 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added the `dinucleotide` reference option alongside the differential BPNet
   script's historical two-base block shuffle.
 - Automatic resume protects inference-only weights. Train-fitted normalization
-  records the split and checks cache inputs.
+  records the split and checks cache inputs. Run comparisons with incompatible
+  measurements retain raw scores and omit differences.
 - Added seven single-task training presets for `tools/run_experiment.py` under
   `examples/configs/single_task/`, with dataset overlays, BPNet and Pomeranian
   variants and a guide to translating the original CLI flags. The original
@@ -591,7 +592,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   timm cosine schedule applies the new curve from the first resumed step.
   Later hand-offs consume only the new stage's files.
 - Ensembles select models by interval centre and each exported test and
-  validation split.
+  validation split. Comparisons ignore a root single-fold `train.yaml` for
+  another fold. Phase 2 plots read the published fold version.
 - Training and training-only normalization default to validation after test,
   wrap at the last fold and reject identical folds when `k > 1`.
 - Shared multi-task input preparation, device parsing and global rank-zero
@@ -599,6 +601,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Resume validates the actual partition before skipping or continuing a
   fold. New checkpoints retain the original model settings, seed and
   partition even when interrupted before the first export.
+- Held-out scores track target revisions and partition identity. A loss-only
+  change preserves comparisons of unchanged metrics. Equal scored windows
+  allow different sampler seeds without relaxing randomized analyses.
 - Differential BPNet checks reused Phase 2 splits before interpretation.
 - Merging, normalization, training and held-out selection now agree on
   summits in unambiguous ten-column MACS files named `.bed` or `.bed.gz`.
@@ -607,7 +612,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   interrupted extension can continue. Train-fitted targets and Phase 1
   reuse check genome partitions. Differential Phase 2 detects unused
   profile parameters for automatic multi-device strategies.
-- Both metric reports identify the scored windows and measurement settings per fold.
+- Standard reports record the loss, metric definitions, task order,
+  pseudocount and target scale. Incompatible measurements retain raw
+  scores without differences. ChromBPNet reports only the requested
+  folds and plots their exported versions.
+- Held-out metrics and contrast reports now identify the sampled target
+  windows per fold. `compare_runs` keeps raw scores and withholds differences
+  and paired intervals for a fold with different counts, coordinates or
+  repeat counts, or missing region evidence. Reordering the same draws has
+  no effect on the fingerprint.
 - **A fold index outside the partition is rejected.**
   `partition_intervals_by_fold` raises a `ValueError` for a `test_fold` or
   `val_fold` that is not one of the folds; it used to return an empty

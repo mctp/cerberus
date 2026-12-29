@@ -24,6 +24,7 @@ from tools.compare_runs import (  # noqa: E402
     compare,
     configuration,
     how_measured,
+    main,
     numbers,
     paired,
     results,
@@ -202,7 +203,8 @@ def test_two_runs_recorded_different_ways_are_compared_on_what_they_share():
     write is not a difference of design."""
     other = {**_CONFIG, "run": {"dir": "elsewhere", "multi": True}}
     changed = shared_components(_CONFIG, other, shared_keys=True)
-    assert changed["label"] == "identical"
+    assert changed["label"] == "identical on shared keys"
+    assert "run.multi" in changed["uncompared_keys"]
     assert changed["shared_keys_only"] is True
     # model_config (four leaves, loss_args.alpha among them), train_config and seed.
     assert changed["n_keys_compared"] == 6
@@ -313,3 +315,249 @@ def test_two_results_measured_differently_are_reported_as_such():
     assert how_measured(a, {**a, "expected_ig": {"steps": 25}}) == {
         "expected_ig": (None, {"steps": 25})
     }
+
+
+@pytest.mark.parametrize("where", ["file", "fold", "basis"])
+def test_report_retains_raw_scores_but_withholds_incompatible_differences(
+    tmp_path, capsys, where
+):
+    runs = [
+        _run(tmp_path, name, rows=[0.1, 0.2], config=_CONFIG) for name in ("a", "b")
+    ]
+    for i, run in enumerate(runs):
+        (run / "ensemble_metadata.yaml").write_text("folds: [0, 1]")
+        path = run / "evaluate/edit_panel.json"
+        result = json.loads(path.read_text())
+        result["folds"]["1"] = dict(result["folds"]["0"])
+        if where == "file":
+            result["split"] = ["test", "val"][i]
+        elif where == "fold":
+            result["folds"]["1"].update(
+                quantity={"branch": ["total", "accessibility"][i]}, pseudocount=i + 1
+            )
+        else:
+            result["folds"]["1"]["basis_definitions"] = {
+                "same": {"weights_sha256": str(i)}
+            }
+        path.write_text(json.dumps(result))
+
+    output = tmp_path / "result.json"
+    main(
+        ["--run-dir", str(runs[0]), "--against", str(runs[1]), "--output", str(output)]
+    )
+    rendered = capsys.readouterr().out
+    assert "### evaluate/edit_panel.json, fold 1" in rendered
+    assert "Difference withheld" in rendered
+    cells = json.loads(output.read_text())["comparisons"][0]["results"][
+        "evaluate/edit_panel.json"
+    ]
+    assert ("paired" in cells["0"]) == (where != "file")
+    assert "paired" not in cells["1"]
+    assert "pseudocount" not in cells["1"]["numbers"]
+    drop = cells["1"]["numbers"]["summary.absolute.occlusion.readout_drop"]
+    assert drop["run"] == pytest.approx(0.15) and drop["difference"] is None
+
+
+def test_legacy_comparison_uses_requested_fold_and_numeric_versions(tmp_path):
+    runs = [
+        _run(tmp_path, name, rows=[0.1, 0.2], config=_CONFIG) for name in ("a", "b")
+    ]
+    for run in runs:
+        (run / "train.yaml").unlink()
+        (run / "ensemble_metadata.yaml").write_text("folds: [0, 1]")
+        for fold in (0, 1):
+            for version in (9, 10):
+                directory = run / f"fold_{fold}/lightning_logs/version_{version}"
+                directory.mkdir(parents=True)
+                (directory / "hparams.yaml").write_text(f"seed: {version}")
+    args = build_parser().parse_args(
+        ["--run-dir", str(runs[0]), "--against", str(runs[1]), "--fold", "1"]
+    )
+    report = compare(runs[0], runs[1], args)
+    assert report["configurations"]["run"].endswith(
+        "fold_1/lightning_logs/version_10/hparams.yaml"
+    )
+
+
+@pytest.mark.parametrize("report", ["metrics", "bases"])
+@pytest.mark.parametrize(
+    "change", ["count", "coordinates", "one_legacy", "both_legacy"]
+)
+def test_region_mismatch_withholds_only_the_affected_result_and_fold(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], report: str, change: str
+):
+    runs = [
+        _run(tmp_path, name, rows=[0.2, 0.4], config=_CONFIG) for name in ("a", "b")
+    ]
+    for i, run in enumerate(runs):
+        (run / "ensemble_metadata.yaml").write_text("folds: [0, 1]")
+        same = {
+            "n_regions": 3,
+            "region_fingerprint": "same",
+            report: {"score": 0.6 - 0.2 * i},
+        }
+        if report == "bases":
+            same["basis_definitions"] = {"absolute": {"weights_sha256": "same"}}
+        other = dict(same)
+        if change == "both_legacy" or (i and change == "one_legacy"):
+            del other["region_fingerprint"]
+        elif i and change == "count":
+            other["n_regions"] = 2
+        elif i and change == "coordinates":
+            other["region_fingerprint"] = "shifted"
+        record = {
+            "run_dir": str(run),
+            "split": "test",
+            "folds": {"0": same, "1": other},
+        }
+        (run / "evaluate/custom.json").write_text(json.dumps(record))
+
+    output = tmp_path / "result.json"
+    main(
+        ["--run-dir", str(runs[0]), "--against", str(runs[1]), "--output", str(output)]
+    )
+    table_text = capsys.readouterr().out
+    reason = "n_regions" if change == "count" else "region_fingerprint"
+    assert table_text.count("Difference withheld") == 1 and reason in table_text
+    comparison = json.loads(output.read_text())["comparisons"][0]["results"]
+    assert "paired" in comparison["evaluate/edit_panel.json"]["0"]
+    cells = comparison["evaluate/custom.json"]
+    key = f"{report}.score"
+    assert cells["0"]["numbers"][key]["difference"] == pytest.approx(0.2)
+    assert "paired" not in cells["1"]
+    assert set(cells["1"]["measured_differently"]) == {reason}
+    if "legacy" in change:
+        assert "unknown" in cells["1"]["measured_differently"][reason]
+        assert "Region identity is missing" in table_text
+    elif change == "coordinates":
+        assert "target windows or their repeat counts differ" in table_text
+    scores = cells["1"]["numbers"][key]
+    assert scores["run"] == 0.6 and scores["against"] == pytest.approx(0.4)
+    assert scores["difference"] is None
+
+
+def test_only_held_out_score_reports_require_region_identity():
+    a = {"n_regions": 3, "summary": {"edit": 0.8}}
+    assert how_measured(a, {**a, "n_regions": 2}) == {}
+    assert how_measured({"metrics": {"x": 1}}, {"metrics": {"x": 2}}) == {}
+    assert (
+        how_measured(
+            {
+                "n_regions": 3,
+                "region_fingerprint": "same",
+                "across_tasks": {"n_regions": 2},
+            },
+            {
+                "n_regions": 3,
+                "region_fingerprint": "same",
+                "across_tasks": {"n_regions": 3},
+            },
+        )
+        == {}
+    )
+
+
+@pytest.mark.parametrize(
+    "field", ["tasks", "target_scale", "pseudocount", "metrics_config"]
+)
+def test_standard_scores_compare_measurement_definitions_not_the_backbone(field: str):
+    fold = {
+        "test_fold": 0,
+        "n_regions": 7,
+        "region_fingerprint": "same",
+        "metrics": {"loss": 0.5},
+        "tasks": ["A", "B"],
+        "target_scale": 1.0,
+        "pseudocount": 0.1,
+        "metrics_config": {"loss_cls": "mse", "metrics_args": {}},
+    }
+    assert how_measured(fold, {**fold, "model_cls": "new architecture"}) == {}
+    assert field in how_measured(fold, {**fold, field: "changed"})
+    legacy = {key: value for key, value in fold.items() if key != field}
+    assert how_measured(legacy, legacy)[field] == ("unknown", "unknown")
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["loss", "metrics", "seed", "tracks", "partition", "log_transform", "legacy"],
+)
+def test_standard_loss_and_metrics_are_compared_independently(
+    tmp_path: Path, change: str
+):
+    runs = [
+        _run(tmp_path, name, rows=[0.2, 0.3], config=_CONFIG) for name in ("a", "b")
+    ]
+    for i, run in enumerate(runs):
+        fold: dict[str, Any] = {
+            "test_fold": 0,
+            "val_fold": 1,
+            "n_regions": 2,
+            "region_fingerprint": "windows",
+            "target_revisions": [["a.bw", 100, int(change == "tracks") * i]],
+            "partition_fingerprint": "different"
+            if change == "partition" and i
+            else "same",
+            "log_transform": bool(i and change == "log_transform"),
+            "tasks": ["a", "b"],
+            "target_scale": 1.0,
+            "pseudocount": 1.0,
+            "metric_names": ["pearson"],
+            "metrics_config": {
+                "metrics_cls": "Pearson",
+                "metrics_args": {
+                    "delta_count_pseudocount": 3 if i and change == "metrics" else 1
+                },
+            },
+            "loss_config": {
+                "loss_cls": "KL",
+                "loss_args": {
+                    "classification_weight": 0
+                    if i and change in ("loss", "legacy")
+                    else 10
+                },
+            },
+            "metrics": {
+                "loss": 3 + i,
+                "classification": 1 + i,
+                "pearson": 0.5 + 0.2 * i,
+            },
+        }
+        if change == "legacy":
+            fold["metrics_config"].update(fold.pop("loss_config"))
+            del fold["metric_names"]
+        record = {
+            "run_dir": str(run),
+            "seed": 10 + i,
+            "split": "test",
+            "folds": {"0": fold},
+        }
+        (run / "evaluate/scores.json").write_text(json.dumps(record))
+        panel = run / "evaluate/edit_panel.json"
+        panel.write_text(json.dumps({**json.loads(panel.read_text()), "seed": 10 + i}))
+
+    args = build_parser().parse_args(
+        ["--run-dir", str(runs[0]), "--against", str(runs[1])]
+    )
+    report = compare(runs[0], runs[1], args)
+    assert (
+        "seed"
+        in report["results"]["evaluate/edit_panel.json"]["0"]["measured_differently"]
+    )
+    scores = report["results"]["evaluate/scores.json"]["0"]
+    values = scores["numbers"]
+    assert values["metrics.loss"]["run"] == 3
+    assert values["metrics.loss"]["against"] == 4
+    for key in ("metrics.loss", "metrics.classification"):
+        assert values[key]["difference"] == (
+            -1 if change in ("metrics", "seed") else None
+        )
+    if change in ("loss", "seed"):
+        assert values["metrics.pearson"]["difference"] == pytest.approx(-0.2)
+    else:
+        assert values["metrics.pearson"]["difference"] is None
+    if change == "loss":
+        assert scores["withheld"] == ["metrics.classification", "metrics.loss"]
+        assert (
+            "Difference withheld for metrics.classification, metrics.loss"
+            in "\n".join(table(report))
+        )
