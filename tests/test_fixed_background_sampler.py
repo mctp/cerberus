@@ -115,6 +115,12 @@ class TestFixedBackgroundSampler(unittest.TestCase):
         ]
         self.assertEqual(len(bg), 2)
 
+    def test_background_sampler_is_independent_of_order(self):
+        sampler = self._make()
+        sampler.samplers.reverse()
+        train, _, _ = sampler.split_folds(test_fold=0, val_fold=1)
+        self.assertIsInstance(train.background_sampler, FixedBackgroundSampler)
+
     def test_peak_interval_sources_separates_post_split(self):
         """PEAK_INTERVAL_SOURCES is the shared peak/background predicate.
 

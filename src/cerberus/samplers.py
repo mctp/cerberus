@@ -431,6 +431,14 @@ class MultiSampler(BaseSampler):
         sampler_idx, interval_idx = self._indices[idx]
         return self.samplers[sampler_idx][interval_idx]
 
+    @property
+    def background_sampler(self) -> Sampler | None:
+        """The negative source in a peak mixture, including after a fold split."""
+        for sampler in self.samplers:
+            if type(sampler).__name__ not in PEAK_INTERVAL_SOURCES:
+                return sampler
+        return None
+
     def get_interval_source(self, idx: int) -> str:
         """Return the class name of the sub-sampler that produced interval ``idx``.
 

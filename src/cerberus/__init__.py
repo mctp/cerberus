@@ -96,7 +96,7 @@ from .optim import (
     split_muon_parameters,
     warmup_cosine_scheduler,
 )
-from .output import reduce_peak_regression_tensors
+from .output import output_consumer, reduce_peak_regression_tensors
 from .predict_variants import (
     VariantResult,
     score_variants,
@@ -146,6 +146,7 @@ __all__ = [
     "load_vcf",
     "variant_to_ref_alt",
     "compute_variant_effects",
+    "output_consumer",
     "reduce_peak_regression_tensors",
     "PerTaskPearsonCorrCoef",
     "FlattenedPearsonCorrCoef",

@@ -10,6 +10,7 @@ in the stage-2 trainer's deferred work, not here.
 """
 
 import logging
+import math
 from typing import Any, cast
 
 import pytest
@@ -316,17 +317,19 @@ def test_profile_jsd_loss_handles_silent_targets():
 
 
 class _ConstantCountBiasModel(nn.Module):
-    """Tiny bias model whose log-count output is a single learnable scalar."""
+    """Tiny bias model with a constant prediction for each channel."""
 
-    def __init__(self, log_count: float):
+    def __init__(self, log_count: float | list[float]):
         super().__init__()
-        self.log_count = nn.Parameter(torch.tensor([log_count], dtype=torch.float32))
+        self.log_count = nn.Parameter(
+            torch.tensor(log_count, dtype=torch.float32).view(-1)
+        )
 
     def forward(self, x: torch.Tensor) -> ProfileCountOutput:
         batch = x.shape[0]
         return ProfileCountOutput(
-            logits=torch.zeros(batch, 1, 4, device=x.device),
-            log_counts=self.log_count.view(1, 1).expand(batch, 1),
+            logits=torch.zeros(batch, self.log_count.numel(), 4, device=x.device),
+            log_counts=self.log_count.expand(batch, -1),
         )
 
 
@@ -354,6 +357,53 @@ def test_estimate_bias_logcount_offset_matches_mean_residual():
     # = log(11) - 0 = log(11).
     expected = torch.log(torch.tensor([11.0, 11.0])).mean().item()
     assert delta == pytest.approx(expected, rel=1e-6)
+
+
+def test_bias_offset_weights_every_task_and_window_equally():
+    model = _ConstantCountBiasModel(log_count=0.25)
+
+    def batch(values: list[list[float]]):
+        return {
+            "inputs": torch.zeros(len(values), 4, 32),
+            "targets": torch.tensor(values).unsqueeze(-1),
+        }
+
+    batches = [batch([[1.0, 3.0], [2.0, 4.0]]), batch([[8.0, 10.0]])]
+    observed = torch.tensor([[1.0, 3.0], [2.0, 4.0], [8.0, 10.0]])
+    value = estimate_bias_logcount_offset(model, batches, 0.5, per_task=True)
+    assert value == pytest.approx((observed + 0.5).log().mean().item() - 0.25)
+    total = estimate_bias_logcount_offset(model, batches, 0.5)
+    assert total == pytest.approx((observed.sum(1) + 0.5).log().mean().item() - 0.25)
+
+
+def test_bias_offset_default_sums_predicted_and_observed_tracks():
+    """The original Python call compares one total per example."""
+    model = _ConstantCountBiasModel([math.log(2), math.log(3)])
+    batch = {
+        "inputs": torch.zeros(1, 4, 128),
+        "targets": torch.tensor([[[3.0], [6.0]]]),
+    }
+    # log(3 + 6 + 1) - log(2 + 3)
+    assert estimate_bias_logcount_offset(model, [batch]) == pytest.approx(math.log(2))
+
+
+def test_bias_offset_cap_does_not_fetch_another_batch():
+    model = _ConstantCountBiasModel(log_count=0.0)
+
+    def batches():
+        yield {"inputs": torch.zeros(1, 4, 32), "targets": torch.zeros(1, 1, 4)}
+        pytest.fail("Read beyond max_batches")
+
+    assert estimate_bias_logcount_offset(model, batches(), max_batches=1) == 0
+    with pytest.raises(ValueError, match="positive pseudocount"):
+        estimate_bias_logcount_offset(model, batches(), 0, max_batches=1)
+    assert model.training
+
+
+@pytest.mark.parametrize("option", ["auto", float("nan"), True])
+def test_bad_bias_offset_is_rejected(option: Any):
+    with pytest.raises(ValueError, match="bias_logcount_offset"):
+        ChromBPNet(bias_logcount_offset=option)
 
 
 def test_chrombpnet_importable_from_class_path():

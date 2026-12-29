@@ -20,6 +20,7 @@ from .config import (
     SamplerConfig,
 )
 from .dataset import CerberusDataset
+from .samplers import MultiSampler, create_sampler
 from .signal import UniversalExtractor
 
 logger = logging.getLogger(__name__)
@@ -366,6 +367,58 @@ class CerberusDataModule(pl.LightningDataModule):
             persistent_workers=(self.persistent_workers and self.num_workers > 0),
             multiprocessing_context=self.multiprocessing_context,
             drop_last=self.drop_last,
+        )
+
+    def train_background_dataloader(self) -> DataLoader:
+        """Centered training negatives, with the usual crop, scale and binning.
+
+        Reuse this split's fixed or sampled negatives. A peaks-only run needs
+        a separate matched sample, without adding negatives to training.
+        """
+        train = self.train_dataset
+        config = self.sampler_config
+        if config.sampler_type not in (
+            "peak",
+            "peak_fixed_background",
+            "negative_peak",
+        ):
+            raise ValueError(
+                "Adaptive bias calibration requires peak, peak_fixed_background "
+                "or negative_peak sampling"
+            )
+        assert train is not None and isinstance(train.sampler, MultiSampler)
+        background = train.sampler.background_sampler
+        if background is None:
+            negatives = config.model_copy(
+                update={
+                    "sampler_type": "negative_peak",
+                    "sampler_args": {**config.sampler_args, "background_ratio": 1.0},
+                }
+            )
+            sampler = create_sampler(
+                negatives,
+                self.genome_config.chrom_sizes,
+                train.folds,
+                train.exclude_intervals,
+                self.genome_config.fasta_path,
+                self.seed,
+            )
+            background, _, _ = sampler.split_folds(self.test_fold, self.val_fold)
+
+        # Separate readers keep open BigWig handles out of forked train workers.
+        # Count calibration needs linear targets even for log1p training.
+        dataset = CerberusDataset(
+            self.genome_config,
+            self.data_config.model_copy(update={"log_transform": False}),
+            sampler=background,
+            exclude_intervals=train.exclude_intervals,
+            is_train=False,
+        )
+        return DataLoader(
+            dataset,
+            batch_size=self.batch_size,
+            shuffle=bool(len(dataset)),
+            generator=torch.Generator().manual_seed(self.seed),
         )
 
     def val_dataloader(self) -> DataLoader:

@@ -15,7 +15,7 @@ architecture       CNN, Pomeranian (``norm``: rms or group), Cherimoya; AlphaGen
                    (``AlphaGenomeFinetune``)
 task_structure     shared trunk with one head per task, FiLM, independent (N single-task models
                    stacked as one N-output model)
-tn5_bias           none, frozen, profile_only
+tn5_bias           none, frozen, profile_only, fixed or adaptive bias count offset
 objective          profile + count, plus any combination of terms (softmax KL, cosine, PCA or
                    lineage weighting, ...)
 recipe             optimizer, schedule, Base/Fine stages, checkpoint selection rule, augmentation
@@ -131,7 +131,12 @@ COMPONENTS: tuple[Component, ...] = (
         ("shared", "film", "independent"),
         "train",
     ),
-    Component("tn5_bias", "Tn5 bias", ("none", "frozen", "profile_only"), "train"),
+    Component(
+        "tn5_bias",
+        "Tn5 bias",
+        ("none", "frozen", "profile_only", "fixed_offset", "adaptive_offset"),
+        "train",
+    ),
     Component(
         "objective",
         "Objective",

@@ -44,14 +44,10 @@ from cerberus.config import (
     SamplerConfig,
     TrainConfig,
 )
-from cerberus.datamodule import CerberusDataModule
 from cerberus.download import download_human_reference
 from cerberus.genome import create_genome_config
-from cerberus.models.bpnet import BPNet
-from cerberus.models.chrombpnet import estimate_bias_logcount_offset
-from cerberus.pretrained import load_pretrained_weights
 from cerberus.train import fold_pairs, train_single
-from cerberus.utils import get_precision_kwargs, resolve_device
+from cerberus.utils import get_precision_kwargs
 
 
 def _run_prediction_evaluation(args: argparse.Namespace, model_root: Path) -> None:
@@ -83,122 +79,6 @@ def _run_prediction_evaluation(args: argparse.Namespace, model_root: Path) -> No
         "Running prediction-time evaluation; outputs will be written to %s", eval_dir
     )
     subprocess.run(cmd, check=True)
-
-
-def _estimate_bias_offset(
-    args: argparse.Namespace,
-    genome_config,
-    data_config: DataConfig,
-    count_pseudocount_scaled: float,
-    test_fold: int,
-    val_fold: int,
-) -> float:
-    """Estimate the ChromBPNet bias-count scalar offset on non-peak training data.
-
-    Constructs a standalone BPNet matching the stage-1 bias architecture,
-    loads the pretrained bias weights into it, samples non-peak regions via
-    a temporary CerberusDataModule, and returns the mean log-count residual
-    suitable for ``ChromBPNet.bias_logcount_offset``.
-
-    Two known limitations for future refactor:
-
-    - Under DDP every rank repeats this estimation independently.  The
-      result is deterministic across ranks (seeded sampler) so consistency
-      is preserved -- it is wasteful but correct.  A future refactor could
-      gate the estimation to rank 0 and broadcast the scalar, but
-      torch.distributed is not initialised at this point in the tool.
-    - The training dataloader applies jitter, so the offset is averaged
-      over jittered windows rather than fixed centred windows.  Reference
-      ``chrombpnet-pytorch`` behaves the same way (it iterates the same
-      training loader).  Statistical efficiency only -- the mean still
-      converges to the right scalar.
-    """
-    # TODO: ``residual_architecture`` is shared with the accessibility
-    # branch (single CLI flag in stage 2).  If the user overrides it here
-    # but stage-1 trained the bias with a different residual variant, the
-    # subsequent ``load_pretrained_weights`` raises on shape mismatch.
-    # A bias-prefixed flag (``--bias-residual-architecture``) would let
-    # them diverge cleanly.
-    bias_model = BPNet(
-        input_len=data_config.input_len,
-        output_len=data_config.output_len,
-        output_bin_size=data_config.output_bin_size,
-        input_channels=["A", "C", "G", "T"],
-        output_channels=["signal"],
-        filters=args.bias_filters,
-        n_dilated_layers=args.bias_layers,
-        conv_kernel_size=args.bias_conv_kernel_size,
-        dil_kernel_size=args.bias_dil_kernel_size,
-        profile_kernel_size=args.bias_profile_kernel_size,
-        predict_total_count=True,
-        activation="relu",
-        weight_norm=False,
-        residual_architecture=args.residual_architecture,
-    )
-    load_pretrained_weights(
-        bias_model,
-        [
-            PretrainedConfig(
-                weights_path=args.pretrained_bias,
-                source=args.pretrained_bias_source,
-                target=None,
-            )
-        ],
-    )
-
-    # TODO: ``padded_size`` reuses the main trainer's ``max_jitter``, which
-    # forces background intervals to support the same ±jitter that peak
-    # training needs.  For pure offset evaluation we don't need jitter; a
-    # data_config copy with ``max_jitter=0`` would let the sampler use
-    # narrower background regions and tighten the estimate.
-    padded_size = data_config.input_len + 2 * data_config.max_jitter
-    if args.negatives is not None:
-        # Estimate the offset on the same fixed negative set used for training.
-        negative_sampler_config = SamplerConfig(
-            sampler_type="interval",
-            padded_size=padded_size,
-            sampler_args={
-                "intervals_path": args.negatives,
-            },
-        )
-    else:
-        negative_sampler_config = SamplerConfig(
-            sampler_type="negative_peak",
-            padded_size=padded_size,
-            sampler_args={
-                "intervals_path": args.peaks,
-                "background_ratio": 1.0,
-            },
-        )
-    datamodule = CerberusDataModule(
-        genome_config=genome_config,
-        data_config=data_config,
-        sampler_config=negative_sampler_config,
-        test_fold=test_fold,
-        val_fold=val_fold,
-        seed=args.seed,
-    )
-    datamodule.prepare_data()
-    datamodule.setup(
-        batch_size=args.batch_size,
-        num_workers=0,
-        in_memory=False,
-    )
-
-    device = resolve_device()
-    logging.info(
-        "Estimating bias log-count offset on non-peak training data with device=%s",
-        device,
-    )
-    delta = estimate_bias_logcount_offset(
-        bias_model,
-        datamodule.train_dataloader(),
-        count_pseudocount=count_pseudocount_scaled,
-        device=device,
-        max_batches=args.adjust_bias_max_batches,
-    )
-    logging.info("Estimated bias_logcount_offset=%.6f", delta)
-    return delta
 
 
 def get_args() -> argparse.Namespace:
@@ -559,7 +439,8 @@ def main() -> None:
     model_args = {
         "input_channels": ["A", "C", "G", "T"],
         "output_channels": ["signal"],
-        "bias_logcount_offset": 0.0,
+        "bias_logcount_offset": "adaptive" if calibrate else 0.0,
+        "bias_calibration_max_batches": args.adjust_bias_max_batches,
         "bias_count_mode": args.bias_count_mode,
         "accessibility_args": {
             "filters": args.filters,
@@ -639,24 +520,11 @@ def main() -> None:
         fold_pairs(args.num_folds) if args.multi else [(args.test_fold, args.val_fold)]
     )
     for test, val in pairs:
-        fold_model = model_config
-        if calibrate:
-            offset = _estimate_bias_offset(
-                args, genome_config, data_config, count_pseudocount_scaled, test, val
-            )
-            fold_model = model_config.model_copy(
-                update={
-                    "model_args": {
-                        **model_config.model_args,
-                        "bias_logcount_offset": offset,
-                    }
-                }
-            )
         train_single(
             genome_config=genome_config,
             data_config=data_config,
             sampler_config=sampler_config,
-            model_config=fold_model,
+            model_config=model_config,
             train_config=train_config,
             num_workers=args.num_workers,
             in_memory=False,

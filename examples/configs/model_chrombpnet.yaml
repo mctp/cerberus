@@ -13,6 +13,8 @@ model_config:
                                                       # (model_bias.yaml); keys left out take
                                                       # the same defaults
     bias_count_mode: profile_and_counts               # or profile_only
+    # bias_logcount_offset: adaptive  # omit to skip calibration, or set a fixed shift
+    # bias_calibration_max_batches: 32  # omit to use all training negatives
   pretrained:
     - {weights_path: /path/to/bias_run/fold_0/model.pt, source: null, target: bias_model}
   freeze:

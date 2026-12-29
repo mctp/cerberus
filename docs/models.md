@@ -1232,19 +1232,69 @@ Both sub-BPNets apply Xavier/Glorot uniform initialisation (`BPNet._tf_style_rei
 
 ### `bias_logcount_offset` calibration
 
-The companion helper `estimate_bias_logcount_offset(bias_model, dataloader)` returns the mean residual between observed log-counts and the bias model's predicted log-counts. Apply via:
+Use the same setting on `ChromBPNet` and `MultitaskChromBPNet`. It belongs to the
+wrapper, so changing `accessibility_cls` between BPNet, Pomeranian, CherimoyaNative
+and compatible FiLM trunks keeps the calibration rule. A standalone trunk has no
+bias contribution to calibrate.
+
+| `model_config.model_args.bias_logcount_offset` | Effect at the start of a new fit |
+|---|---|
+| Omitted | No calibration. A new wrapper starts at zero. Loading an entire pretrained wrapper preserves its stored shift. |
+| `none` or `0` | Explicitly use zero, including after loading a whole wrapper. |
+| A number such as `-0.35` | Set that fixed shift in natural-log units. |
+| `adaptive` | Estimate one scalar from this fold's training background after loading the bias branch. |
+
+Only `profile_and_counts` uses the shift. `profile_only` skips the fit.
+The shift changes the bias term in `logaddexp` and leaves the pretrained
+parameters, profile logits and accessibility readout untouched. Freeze a
+pretrained bias branch to keep its parameters fixed during optimization.
+
+The offset is the mean of `log(observed count + pseudocount) - predicted bias log count`
+over the training background, including the final partial batch. The loader uses
+linear counts before any log1p transform and applies `target_scale` once.
+The count loss determines the units. For a loss without `count_per_channel`,
+the accessibility head supplies the default. A scalar bias can serve either case.
+
+| Count target | Observations for a window with scaled counts 1, 4 and 9 |
+|---|---|
+| Total, e.g. `BPNetLoss` | Sum the tracks first. Compare one prediction with `log(14 + pc)`. |
+| Per task, e.g. `MultitaskBPNetLoss` | Compare with `log(1 + pc)`, `log(4 + pc)` and `log(9 + pc)` separately. A shared prediction is used three times. |
+
+Here `pc` is the base loss's effective `count_pseudocount`, including an explicit
+override inside nested `ComposedLoss` or `UncertaintyWeightedLoss`. Raw log-count
+losses such as Poisson use zero. With a zero pseudocount, a zero observed count
+makes the log undefined and training stops before the first step.
+
+`CerberusDataModule.train_background_dataloader()` uses centered windows once
+per sampled region, without jitter or reverse-complement augmentation.
+`peak_fixed_background` uses the supplied negatives in the training split.
+`peak` reuses sampled negatives when present. For a peaks-only sampler it
+draws a separate 1:1 matched background using `negative_peak`, leaving training
+unchanged. A `negative_peak` sampler already contains only background. Other
+samplers and empty background sets cannot supply an adaptive estimate.
+Set `model_args.bias_calibration_max_batches` to a positive integer to limit
+the pass, or omit it for the full background. DDP rank zero estimates once
+and broadcasts the result.
+
+The requested setting stays in `train.yaml`. The fitted number is in the
+fold's `hparams.yaml` and the `bias_logcount_offset` buffer in its checkpoint
+and `model.pt`. Resume and inference reuse the buffer. A new fit with
+`adaptive` replaces any inherited offset. The original pretrained file is
+unchanged.
+
+For manual calibration with linear, scaled targets, the wrapper uses the
+accessibility head's `predict_total_count` setting. Trunks without that switch
+default to per-task counts. Pass `per_task` explicitly for a custom head.
 
 ```python
-from cerberus.models import ChromBPNet
-from cerberus.models.chrombpnet import estimate_bias_logcount_offset
-
-delta = estimate_bias_logcount_offset(
-    chrombpnet.bias_model,
-    background_dataloader,
-    count_pseudocount=1.0,        # matches reference log1p
-)
+delta = chrombpnet.estimate_bias_offset(background_dataloader, count_pseudocount=1.0)
 chrombpnet.bias_logcount_offset.fill_(delta)
 ```
+
+The standalone `cerberus.models.chrombpnet.estimate_bias_logcount_offset` only
+receives the bias branch. Its original default compares one total per window,
+using `logsumexp` across predicted channels. Pass `per_task=True` to compare
+each task separately.
 
 In `chrombpnet-pytorch` the offset is applied by mutating `bias.linear.bias` directly. Cerberus stores it as a separate buffer on the parent `ChromBPNet`, so the loaded bias `state_dict` is preserved intact and the calibration participates in `ChromBPNet.state_dict()` round-trips. The forward math is identical.
 

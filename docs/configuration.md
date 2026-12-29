@@ -477,6 +477,23 @@ class ModelConfig(BaseModel):
     count_pseudocount: float = 0.0
 ```
 
+## Bias count calibration
+
+Set the shift in the existing ChromBPNet wrapper's `model_args`. The BPNet,
+Pomeranian and FiLM model examples leave this option commented out.
+
+```yaml
+model_config:
+  model_args:
+    bias_logcount_offset: adaptive  # omit to disable, or use a fixed number
+```
+
+To change one run, use `--set model_config.model_args.bias_logcount_offset=adaptive`.
+The [bias calibration options](models.md#bias_logcount_offset-calibration) explain
+total and per-task counts, the background sampler and the optional
+`bias_calibration_max_batches` limit. The offset shifts the predicted bias
+count. The pseudocount below sets the observed count scale.
+
 ## Choosing `count_pseudocount`
 
 The value `count_pseudocount` consumes depends on the count loss it

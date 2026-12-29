@@ -372,14 +372,13 @@ def test_bpnet_reverse_alphabetical_conditions_keep_b_minus_a(monkeypatch, tmp_p
     assert "noise_floor" not in model["loss_args"]
 
 
-def test_chrombpnet_calibrates_the_training_split_of_each_fold(monkeypatch, tmp_path):
+def test_chrombpnet_requests_calibration_for_each_fold(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
     from tools import train_chrombpnet as tool
 
     calls = []
     monkeypatch.setattr(tool, "create_genome_config", _Fake)
-    monkeypatch.setattr(
-        tool, "_estimate_bias_offset", lambda *args: 10 * args[-2] + args[-1]
-    )
     for name in (
         "export_accessibility_checkpoints",
         "plot_training_curves",
@@ -399,14 +398,16 @@ def test_chrombpnet_calibrates_the_training_split_of_each_fold(monkeypatch, tmp_
             "--pretrained-bias",
             "bias.pt",
             "--adjust-bias-logcounts",
+            "--adjust-bias-max-batches",
+            "3",
         ],
     )
     tool.main()
-    assert [kw["model_config"].model_args["bias_logcount_offset"] for kw in calls] == [
-        1,
-        12,
-        20,
-    ]
+    assert [(c["test_fold"], c["val_fold"]) for c in calls] == [(0, 1), (1, 2), (2, 0)]
+    for call in calls:
+        args = call["model_config"].model_args
+        assert args["bias_logcount_offset"] == "adaptive"
+        assert args["bias_calibration_max_batches"] == 3
 
 
 @pytest.mark.parametrize(

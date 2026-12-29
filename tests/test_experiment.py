@@ -238,6 +238,60 @@ def test_swap_matrix_builds_and_steps(
     assert torch.isfinite(loss)
 
 
+@pytest.mark.parametrize("trunk", sorted(TRUNKS))
+@pytest.mark.parametrize("task_structure", TASK_STRUCTURES)
+def test_swap_matrix_bias_offset_changes_only_bias_counts(
+    trunk: str, task_structure: str
+):
+    block = model_block(trunk, "profile_and_counts", task_structure=task_structure)
+    config = ModelConfig.model_validate(block)
+    x = torch.randn(2, 4, INPUT_LEN)
+    torch.manual_seed(10)
+    default = instantiate_model(config, _data_config()).eval()
+    args = {**config.model_args, "bias_logcount_offset": -0.7}
+    fixed = config.model_copy(update={"model_args": args})
+    change = components.diff(
+        {"model_config": block}, {"model_config": {**block, "model_args": args}}
+    )
+    assert components.label(change) == "single component: tn5_bias"
+    torch.manual_seed(10)
+    shifted = instantiate_model(fixed, _data_config()).eval()
+    assert default.state_dict()["bias_logcount_offset"].item() == 0
+    acc = default.get_submodule("accessibility_model")(x)
+    bias = default.get_submodule("bias_model")(x)
+    assert torch.equal(default(x).logits, shifted(x).logits)
+    torch.testing.assert_close(
+        default(x).log_counts, torch.logaddexp(acc.log_counts, bias.log_counts)
+    )
+    torch.testing.assert_close(
+        shifted(x).log_counts, torch.logaddexp(acc.log_counts, bias.log_counts - 0.7)
+    )
+
+
+@pytest.mark.parametrize(
+    ("trunk", "shared_bias", "expected_counts"),
+    [("bpnet", True, [14.0]), ("cherimoya", False, [1.0, 4.0, 9.0])],
+)
+def test_swap_matrix_bias_offset_follows_the_output_head(
+    trunk: str, shared_bias: bool, expected_counts: list[float]
+):
+    """A scalar bias can contribute to a total or to each task."""
+    from cerberus.models import ChromBPNet
+
+    args = model_block(trunk, "profile_and_counts")["model_args"]
+    model = ChromBPNet(
+        input_len=INPUT_LEN, output_len=OUTPUT_LEN, shared_bias=shared_bias, **args
+    ).eval()
+    x = torch.zeros(1, 4, INPUT_LEN)
+    targets = torch.tensor([[[1.0], [4.0], [9.0]]])
+    bias = model.bias_model(x).log_counts
+    assert bias.shape == (1, 1)
+    assert model(x).log_counts.shape == (1, len(expected_counts))
+    expected = (torch.tensor(expected_counts) + 0.5).log().mean() - bias.item()
+    actual = model.estimate_bias_offset([{"inputs": x, "targets": targets}], 0.5)
+    assert actual == pytest.approx(expected.item(), abs=1e-6)
+
+
 def test_swap_matrix_labels_the_parts_of_a_conditioned_model():
     """Within FiLM conditioning, where the task enters is the task structure and the trunk's
     own arguments are the architecture. Heads against FiLM changes the class that is built,
@@ -1327,6 +1381,223 @@ def test_end_to_end_seed_and_folds(
         _run(tiny, outside, "--set", "genome_config.fold_args.test_fold=3")
     assert "test_fold=3 is not one of the 3 folds" in capsys.readouterr().err
     assert not outside.exists()
+
+
+@pytest.mark.filterwarnings("ignore")
+@pytest.mark.parametrize(
+    ("mode", "offset", "expected"),
+    [
+        ("profile_and_counts", None, 0.0),
+        ("profile_and_counts", "none", 0.0),
+        ("profile_and_counts", -0.5, -0.5),
+        ("profile_only", "adaptive", 0.0),
+    ],
+)
+def test_bias_offset_without_a_fit_does_not_read_background(
+    tiny: dict[str, Any],
+    tmp_path: Path,
+    mode: str,
+    offset: float | str | None,
+    expected: float,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from cerberus.datamodule import CerberusDataModule
+
+    def unexpected_pass(self: CerberusDataModule):
+        pytest.fail("No background pass expected")
+
+    monkeypatch.setattr(
+        CerberusDataModule, "train_background_dataloader", unexpected_pass
+    )
+    config = load_experiment([tiny["config"]])
+    model = model_block("bpnet", mode)
+    if offset is not None:
+        model["model_args"]["bias_logcount_offset"] = offset
+    config["model_config"] = model
+    run = _run({"config": _write(tmp_path / "model.yaml", config)}, tmp_path / "fit")
+    assert _weights(run)["bias_logcount_offset"].item() == expected
+
+
+@pytest.mark.parametrize("ratio", [0.0, 0.5])
+def test_training_background_with_or_without_sampled_negatives(
+    tiny: dict[str, Any], tmp_path: Path, ratio: float
+):
+    from cerberus.datamodule import CerberusDataModule
+    from cerberus.dataset import CerberusDataset
+
+    peaks = tmp_path / "sparse.bed"
+    peaks.write_text(
+        "".join(f"{chrom}\t990\t1010\n{chrom}\t2990\t3010\n" for chrom in _CHROMS)
+    )
+    config = experiment_config(
+        load_experiment(
+            [tiny["config"]],
+            [
+                f"sampler_config.sampler_args.intervals_path={peaks}",
+                f"sampler_config.sampler_args.background_ratio={ratio}",
+                "data_config.reverse_complement_mode=paired",
+            ],
+        )
+    )
+    data = CerberusDataModule(
+        config.genome_config, config.data_config, config.sampler_config
+    )
+    data.setup(batch_size=8, num_workers=0)
+    assert data.train_dataset is not None and data.train_dataset.sampler is not None
+    sampler = data.train_dataset.sampler
+    before = list(sampler)
+
+    dataset = data.train_background_dataloader().dataset
+    assert isinstance(dataset, CerberusDataset) and dataset.sampler is not None
+    background = list(dataset.sampler)
+    assert len(dataset) == len(background)
+    assert list(sampler) == before
+    assert len(background) == (1 if ratio else 2)
+    assert all(region.chrom == "chr3" for region in background)
+    assert all(
+        abs(region.start + INPUT_LEN // 2 - peak) >= INPUT_LEN
+        for region in background
+        for peak in (1000, 3000)
+    )
+    if ratio:
+        assert background[0] in before
+
+
+@pytest.mark.filterwarnings("ignore")
+@pytest.mark.parametrize(
+    ("trunk", "objective", "pc"),
+    [
+        ("bpnet", {}, 0.5),
+        ("pomeranian_group", {}, 0.5),
+        ("cherimoya", {}, 0.5),
+        ("pomeranian_group", {"loss_args": {"count_pseudocount": 2.5}}, 2.5),
+        (
+            "cherimoya",
+            {
+                "loss_cls": "cerberus.loss.UncertaintyWeightedLoss",
+                "loss_args": {
+                    "base_loss_cls": "cerberus.loss.ComposedLoss",
+                    "base_loss_args": {
+                        "base_loss_cls": "cerberus.models.bpnet.MultitaskBPNetLoss",
+                        "base_loss_args": {"count_pseudocount": 2.5},
+                    },
+                },
+            },
+            2.5,
+        ),
+        (
+            "cherimoya",
+            {
+                "loss_cls": "cerberus.loss.PoissonMultinomialLoss",
+                "loss_args": {"count_per_channel": True},
+            },
+            0.0,
+        ),
+    ],
+)
+def test_adaptive_bias_fits_training_background_once_per_fold(
+    tiny: dict[str, Any],
+    tmp_path: Path,
+    trunk: str,
+    objective: dict[str, Any],
+    pc: float,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Only the fixed negative at 250 has the known background signal.
+    The three chromosomes rotate through train, validation and test.
+    """
+    from cerberus.datamodule import CerberusDataModule
+
+    config = load_experiment([tiny["config"]])
+    negatives = tmp_path / "fixed.bed"
+    negatives.write_text("".join(f"{chrom}\t240\t260\n" for chrom in _CHROMS))
+    config["sampler_config"].update(
+        sampler_type="peak_fixed_background",
+        sampler_args={
+            "intervals_path": str(tiny["root"] / "peaks.bed"),
+            "background_intervals_path": str(negatives),
+        },
+    )
+    depths = np.array([1, 4, 9])
+    scale, predicted = 0.125, 1.25
+    config["data_config"]["target_scale"] = scale
+    for task, depth in zip(TASKS, depths, strict=True):
+        path = tmp_path / f"{task}.bw"
+        bw = pybigtools.open(str(path), "w")  # type: ignore[attr-defined]
+        bw.write(
+            _CHROMS,
+            iter(
+                row
+                for i, chrom in enumerate(_CHROMS, 1)
+                for row in [(chrom, 0, 400, float(depth * i)), (chrom, 400, 6000, 20.0)]
+            ),
+        )
+        config["data_config"]["targets"][task] = str(path)
+
+    model = model_block(trunk, "profile_and_counts")
+    wrapper = instantiate_model(ModelConfig.model_validate(model), _data_config())
+    bias = wrapper.get_submodule("bias_model").state_dict()
+    bias["count_dense.weight"].zero_()
+    bias["count_dense.bias"].fill_(predicted)
+    weights = tmp_path / "bias.pt"
+    torch.save(bias, weights)
+    model.update(
+        pretrained=[
+            {"weights_path": str(weights), "target": "bias_model", "source": None}
+        ],
+        freeze=[{"pattern": "bias_model", "eval_mode": True}],
+        count_pseudocount=0.5,
+        **objective,
+    )
+    config["model_config"] = model
+    source = {"config": _write(tmp_path / "adapt.yaml", config)}
+    settings = (
+        "--set",
+        "model_config.model_args.bias_logcount_offset=adaptive",
+        "--set",
+        "run.multi=true",
+    )
+    out = _run(source, tmp_path / "fit", *settings)
+    x = torch.randn(2, 4, INPUT_LEN)
+    for fold, chrom in enumerate((3, 1, 2)):
+        expected = np.log(depths * chrom * OUTPUT_LEN * scale + pc).mean() - predicted
+        restored, hparams = fold_model(out, fold, "cpu")
+        assert hparams.model_config_.model_args[
+            "bias_logcount_offset"
+        ] == pytest.approx(expected)
+        state = _weights(out, fold)
+        assert state["bias_logcount_offset"].item() == pytest.approx(expected)
+        assert all(torch.equal(state[f"bias_model.{k}"], v) for k, v in bias.items())
+        acc = restored.get_submodule("accessibility_model")(x)
+        raw = restored.get_submodule("bias_model")(x)
+        torch.testing.assert_close(restored(x).logits, acc.logits + raw.logits)
+        torch.testing.assert_close(
+            restored(x).log_counts,
+            torch.logaddexp(acc.log_counts, raw.log_counts + expected),
+        )
+
+    def unexpected_pass(self: CerberusDataModule):
+        pytest.fail("Resume must restore the saved offset without refitting")
+
+    if trunk == "bpnet":
+        monkeypatch.setattr(
+            CerberusDataModule, "train_background_dataloader", unexpected_pass
+        )
+        original = _weights(out)["bias_logcount_offset"]
+        _run(
+            source,
+            out,
+            *settings,
+            "--set",
+            "run.train.resume=true",
+            "--set",
+            "train_config.max_epochs=2",
+        )
+        assert torch.equal(_weights(out)["bias_logcount_offset"], original)
+        _, resumed = fold_model(out, 0, "cpu")
+        assert (
+            resumed.model_config_.model_args["bias_logcount_offset"] == original.item()
+        )
 
 
 @pytest.mark.filterwarnings("ignore")

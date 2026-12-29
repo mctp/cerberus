@@ -178,6 +178,7 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 - **`compute_channel_log_counts()`** — Compute per-channel total counts in log space.
 - **`compute_obs_total_log_counts()`** — Computes observed total log-counts from raw target counts.
 - **`declared_output()`** — The :class:`ModelOutput` type a model returns, from its ``forward`` annotation.
+- **`output_consumer()`** — Follow a loss or metric's declared wrappers to the part reading the output.
 - **`accepted_outputs()`** — The output types a loss or a metric collection reads, or ``None`` when it says
 - **`check_output_contract()`** — Refuse a combination whose parts do not read the same output type.
 

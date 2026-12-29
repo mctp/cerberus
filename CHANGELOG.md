@@ -22,6 +22,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   adapter is introduced.
 
 ### Added
+- ChromBPNet wrappers accept `model_args.bias_logcount_offset` as `none`, a
+  fixed number or `adaptive` in the model preset. Calibration is off by
+  default. Adaptive fitting uses the training background once per fold,
+  follows the base loss's count units and pseudocount through nested wrappers
+  via `cerberus.output_consumer`, and restores the shift on resume.
+  The standalone Python helper keeps its
+  total-count default and accepts `per_task=True` for per-task calibration.
+  The legacy `--adjust-bias-logcounts` uses the same centered training
+  negatives without augmentation and reuses sampled backgrounds when present.
 - Both metric exporters accept `--regions` for a held-out BED independent
   of the training sampler. `export_contrast_metrics --metrics-output`
   also writes standard scores with one forward per batch.
@@ -30,7 +39,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added `cerberus.fold_pairs` and `model_config.loss_args.noise_floor` for
   split-specific training statistics. Differential training pairs the two
   phases by fold and preserves B minus A after sorting signal channels.
-  ChromBPNet calibrates its optional bias offset separately per fold.
 - Added the `dinucleotide` reference option alongside the differential BPNet
   script's historical two-base block shuffle.
 - Automatic resume protects inference-only weights. Train-fitted normalization

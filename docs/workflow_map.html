@@ -241,7 +241,7 @@ const nodes = {
   train: topic('Train','engine','Select the trunk, task structure, optional bias, loss and recipe. Each new training design needs a new run directory.','module.py train.py','model_bpnet recipe_adam','experiment'),
   trunk: topic('Architecture / trunk','trunk','The trunk extracts features from DNA. A different model family may also require new input windows, losses, metrics and readouts.','models/bpnet.py models/pomeranian.py models/cherimoya_native.py models/alphagenome.py models/deeppbmc.py models/gopher.py models/asap.py models/dalmatian.py','model_bpnet model_pomeranian_bias alphagenome_finetune','experiment'),
   film: topic('Task structure · FiLM','task-structure','Choose task heads or MultitaskFiLM. With a bias wrapper, set accessibility_cls to MultitaskFiLM. Without it, set model_cls. Keep the trunk inside trunk_cls and match sites to the layers. Both presets below return ProfileCountOutput. Retrain after switching.','models/film.py models/pomeranian.py models/chrombpnet.py','model_pomeranian_film model_pomeranian_bias','film experiment'),
-  bias: topic('Tn5 bias','bias','Use a bare model or a ChromBPNet wrapper. Choose profile_only or profile_and_counts. A frozen bias branch needs compatible weights from a separate bias run.','models/chrombpnet.py models/bpnet.py models/biasnet.py models/dalmatian.py','model_bias model_chrombpnet model_pomeranian_bias','chrombpnet'),
+  bias: topic('Tn5 bias','bias','In a ChromBPNet model preset, omit model_args.bias_logcount_offset to keep the loaded shift, use none to reset it, a number for a fixed shift or adaptive to fit on training negatives. New models start at zero. profile_only skips calibration.','models/chrombpnet.py module.py datamodule.py samplers.py output.py models/bpnet.py models/biasnet.py models/dalmatian.py','model_chrombpnet model_pomeranian_bias model_pomeranian_film model_bias','chrombpnet experiment fixed_background_sampler'),
   init: topic('Weights & freezing','initialization','Load compatible weights and freeze selected modules. AlphaGenome loads its trunk through model_args.weights in alphagenome.py. To restore the original epoch and optimizer use Resume training.','pretrained.py freeze.py models/alphagenome.py','model_pomeranian_bias alphagenome_finetune','pretrained freeze'),
   loss: topic('Loss & metrics','objective','loss_cls chooses the objective. ComposedLoss adds cross-task terms. metrics_cls selects what the run reports. Use loss_args.noise_floor for a training-fold pseudocount.','loss.py metrics.py models/bpnet.py pseudocount.py','objective_composed objective_softmax_kl','composed_loss output_contract'),
   recipe: topic('Recipe & seed','recipe','Choose the optimizer, learning-rate schedule, augmentation, selection rule and seed. Hold them fixed in an architecture comparison.','optim.py transform.py ema.py train.py','recipe_adam run_gpu','train_config'),
@@ -344,6 +344,12 @@ addRoute('tracks',prepare,'Existing tracks to trained model',
 addRoute('bias',training,'Train a Tn5 bias model',
   'The bias preset fits single-task BPNet on background regions of one track. Use its weights to initialize a matching bias branch in a separate run.',[
     ['sampler','negative_peak','tracks','folds'],['fit','bias weights','data bias','trunk recipe'],save
+  ]);
+addRoute('calibration',training,'Calibrate bias counts',
+  'Use --set model_config.model_args.bias_logcount_offset=adaptive with BPNet, Pomeranian, CherimoyaNative or FiLM. Match the bias weights to the split. The base loss sets total or per-task counts and the pseudocount. Resume restores the fitted shift. Profiles stay unchanged.',[
+    ['init','loaded bias branch','config','trunk'],
+    ['bias','offset per fold','sampler folds','data loss'],
+    ['fit','trained folds','profile','recipe'],save
   ]);
 addRoute('film',training,'Train with FiLM',
   'The Pomeranian preset loads a frozen bias branch. MultitaskFiLM conditions the accessibility trunk on each task. Switch the model preset and fit a new run to compare with task heads.',[

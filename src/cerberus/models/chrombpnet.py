@@ -9,8 +9,10 @@ implementation.
 """
 
 import logging
+import math
 from collections.abc import Iterable
-from typing import Any, cast
+from itertools import islice
+from typing import Any, Literal, cast
 
 import torch
 import torch.nn as nn
@@ -162,9 +164,10 @@ class ChromBPNet(nn.Module):
         bias_args (dict[str, Any] | None): Optional overrides for the
             bias :class:`BPNet`.  Same semantics as
             ``accessibility_args``.
-        bias_logcount_offset (float): Initial value for the additive
-            offset applied to bias log-counts before ``logaddexp``
-            combination. Default: ``0.0``.
+        bias_logcount_offset: A fixed log-count shift, ``"none"`` (zero),
+            or ``"adaptive"`` to fit the shift from training background at
+            fit start. Defaults to zero. Inference reads the saved buffer.
+        bias_calibration_max_batches: Optional positive cap for the adaptive fit.
         bias_count_mode (str): How the bias branch contributes to count
             predictions. ``"profile_and_counts"`` preserves reference
             ChromBPNet behavior by adding bias to both profile shape and count
@@ -206,6 +209,8 @@ class ChromBPNet(nn.Module):
         )
     """
 
+    bias_logcount_offset: torch.Tensor
+
     def __init__(
         self,
         input_len: int = 2114,
@@ -215,13 +220,14 @@ class ChromBPNet(nn.Module):
         output_channels: list[str] | None = None,
         accessibility_args: dict[str, Any] | None = None,
         bias_args: dict[str, Any] | None = None,
-        bias_logcount_offset: float = 0.0,
+        bias_logcount_offset: float | Literal["none", "adaptive"] = 0.0,
         bias_count_mode: str = "profile_and_counts",
         accessibility_count_mode: str = "log_counts",
         count_pseudocount: float = 1.0,
         accessibility_l2: float = 0.0,
         shared_bias: bool = False,
         accessibility_cls: str | type[nn.Module] = _DEFAULT_ACCESSIBILITY_CLS,
+        bias_calibration_max_batches: int | None = None,
     ):
         super().__init__()
         allowed_bias_count_modes = {"profile_and_counts", "profile_only"}
@@ -237,6 +243,19 @@ class ChromBPNet(nn.Module):
                 f"{sorted(allowed_accessibility_count_modes)}, "
                 f"got {accessibility_count_mode!r}"
             )
+        if bias_logcount_offset in ("none", "adaptive"):
+            bias_logcount_offset = 0.0
+        elif type(bias_logcount_offset) not in (int, float) or not math.isfinite(
+            bias_logcount_offset
+        ):
+            raise ValueError(
+                "bias_logcount_offset must be none, adaptive or a finite number"
+            )
+        if bias_calibration_max_batches is not None and (
+            type(bias_calibration_max_batches) is not int
+            or bias_calibration_max_batches < 1
+        ):
+            raise ValueError("bias_calibration_max_batches must be a positive integer")
         if count_pseudocount < 0:
             raise ValueError("count_pseudocount must be >= 0")
         if accessibility_l2 < 0:
@@ -246,7 +265,9 @@ class ChromBPNet(nn.Module):
         if output_channels is None:
             output_channels = ["signal"]
 
-        accessibility_class = resolve_model_class(accessibility_cls, "accessibility_cls")
+        accessibility_class = resolve_model_class(
+            accessibility_cls, "accessibility_cls"
+        )
         accessibility_is_bpnet = issubclass(accessibility_class, BPNet)
         if accessibility_l2 > 0 and not accessibility_is_bpnet:
             raise ValueError(
@@ -281,6 +302,7 @@ class ChromBPNet(nn.Module):
             output_channels=["bias"] if shared_bias else output_channels,
         )
 
+        self.bias_calibration_max_batches = bias_calibration_max_batches
         self.shared_bias = shared_bias
         self.bias_count_mode = bias_count_mode
         self.accessibility_count_mode = accessibility_count_mode
@@ -312,6 +334,31 @@ class ChromBPNet(nn.Module):
             bias_count_mode,
             accessibility_count_mode,
             shared_bias,
+        )
+
+    def estimate_bias_offset(
+        self,
+        background: Iterable[dict[str, Any]],
+        count_pseudocount: float,
+        *,
+        per_task: bool | None = None,
+    ) -> float:
+        """Use the loss's count units, or the accessibility head for manual fits.
+
+        A scalar bias contributes to either a total or each task. Trunks without
+        a total-count switch (CherimoyaNative and MultitaskFiLM) return one
+        count per task.
+        """
+        if per_task is None:
+            per_task = not getattr(
+                self.accessibility_model, "predict_total_count", False
+            )
+        return estimate_bias_logcount_offset(
+            self.bias_model,
+            background,
+            count_pseudocount,
+            max_batches=self.bias_calibration_max_batches,
+            per_task=per_task,
         )
 
     def accessibility_regularization_loss(self) -> torch.Tensor | None:
@@ -400,7 +447,7 @@ class ChromBPNet(nn.Module):
             # Deviation vs chrombpnet-pytorch: reference bakes this offset into
             # bias_model.linear.bias before training; we apply it at forward time
             # from a wrapper-level buffer.  Forward math is identical.
-            offset: torch.Tensor = self.bias_logcount_offset.to(  # type: ignore[union-attr]
+            offset = self.bias_logcount_offset.to(
                 dtype=bias_log_counts_raw.dtype,
                 device=bias_log_counts_raw.device,
             )
@@ -446,7 +493,7 @@ class MultitaskChromBPNet(ChromBPNet):
         input_len, output_len, output_bin_size, input_channels,
         accessibility_args, bias_args, bias_logcount_offset, bias_count_mode,
         accessibility_count_mode, count_pseudocount, accessibility_l2,
-        accessibility_cls: forwarded to :class:`ChromBPNet`.
+        accessibility_cls, bias_calibration_max_batches: forwarded to :class:`ChromBPNet`.
             ``predict_total_count=False`` is pinned only for accessibility
             classes that take that argument; others (e.g.
             ``CherimoyaNative``) already predict one count per task.
@@ -466,12 +513,13 @@ class MultitaskChromBPNet(ChromBPNet):
         output_channels: list[str] | None = None,
         accessibility_args: dict[str, Any] | None = None,
         bias_args: dict[str, Any] | None = None,
-        bias_logcount_offset: float = 0.0,
+        bias_logcount_offset: float | Literal["none", "adaptive"] = 0.0,
         bias_count_mode: str = "profile_and_counts",
         accessibility_count_mode: str = "log_counts",
         count_pseudocount: float = 1.0,
         accessibility_l2: float = 0.0,
         accessibility_cls: str | type[nn.Module] = _DEFAULT_ACCESSIBILITY_CLS,
+        bias_calibration_max_batches: int | None = None,
     ):
         if output_channels is None or len(output_channels) < 2:
             raise ValueError(
@@ -519,6 +567,7 @@ class MultitaskChromBPNet(ChromBPNet):
             accessibility_args=acc_kw,
             bias_args=bias_kw,
             bias_logcount_offset=bias_logcount_offset,
+            bias_calibration_max_batches=bias_calibration_max_batches,
             bias_count_mode=bias_count_mode,
             accessibility_count_mode=accessibility_count_mode,
             count_pseudocount=count_pseudocount,
@@ -535,6 +584,8 @@ def estimate_bias_logcount_offset(
     count_pseudocount: float = 1.0,
     device: torch.device | str | None = None,
     max_batches: int | None = None,
+    *,
+    per_task: bool = False,
 ) -> float:
     """Estimate the scalar bias-branch log-count calibration offset.
 
@@ -563,6 +614,9 @@ def estimate_bias_logcount_offset(
             forward passes.  Defaults to ``next(bias_model.parameters()
             ).device``.
         max_batches: Optional cap on the number of batches consumed.
+        per_task: By default compare one total per window, summing predicted
+            counts across channels in log space. Set True to compare each
+            task to its own prediction or to the shared scalar prediction.
 
     Returns:
         Mean residual ``log(observed) - log(predicted)`` across the
@@ -581,59 +635,50 @@ def estimate_bias_logcount_offset(
     except StopIteration as exc:
         raise ValueError("bias_model has no parameters") from exc
 
+    original_device = first_param.device
     if device is None:
-        device = first_param.device
+        device = original_device
     device = torch.device(device)
 
     was_training = bias_model.training
     bias_model.eval()
     bias_model.to(device)
 
-    deltas: list[torch.Tensor] = []
-    for batch_idx, batch in enumerate(dataloader):
-        if max_batches is not None and batch_idx >= max_batches:
-            break
-
-        inputs_obj = batch.get("inputs")
-        targets_obj = batch.get("targets")
-        if not isinstance(inputs_obj, torch.Tensor) or not isinstance(
-            targets_obj, torch.Tensor
-        ):
-            raise TypeError(
-                "estimate_bias_logcount_offset expects batch['inputs'] and "
-                "batch['targets'] to be torch.Tensor instances"
+    total = torch.zeros((), device=device)
+    count = 0
+    try:
+        for batch in islice(dataloader, max_batches):
+            inputs, targets = batch["inputs"], batch["targets"]
+            if not isinstance(inputs, torch.Tensor) or not isinstance(
+                targets, torch.Tensor
+            ):
+                raise TypeError("Bias calibration requires tensor inputs and targets")
+            predicted = bias_model(inputs.to(device)).log_counts.float()
+            if predicted.ndim != 2:
+                raise ValueError("Expected bias_model log_counts to have shape (B, C)")
+            observed = observed_log_counts(
+                targets.to(device).float(), count_pseudocount, per_task=per_task
             )
+            if per_task:
+                predicted = _resolve_branch_shapes(
+                    "bias log_counts", predicted, observed
+                )
+            else:
+                predicted = torch.logsumexp(predicted, dim=1)
+            residual = observed - predicted
+            total += residual.sum()
+            count += residual.numel()
+    finally:
+        bias_model.train(was_training)
+        if original_device != device:
+            bias_model.to(original_device)
 
-        inputs = inputs_obj.to(device)
-        targets = targets_obj.to(device)
-        pred_log_counts = bias_model(inputs).log_counts.float()
-        if pred_log_counts.ndim != 2:
-            raise ValueError(
-                f"Expected bias_model log_counts to have shape (B, C), got "
-                f"{tuple(pred_log_counts.shape)}"
-            )
-
-        # Sum predicted log-counts across channels in log-space (logsumexp) so
-        # a multi-channel bias model maps to a single total-count scalar; for
-        # the standard single-channel ATAC bias this collapses to the
-        # identity.
-        if pred_log_counts.shape[1] == 1:
-            pred_total_log_counts = pred_log_counts[:, 0]
-        else:
-            pred_total_log_counts = torch.logsumexp(pred_log_counts, dim=1)
-
-        target_total_log_counts = observed_log_counts(
-            targets.float(), count_pseudocount, per_task=False
-        )
-        deltas.append(target_total_log_counts - pred_total_log_counts)
-
-    if was_training:
-        bias_model.train()
-
-    if not deltas:
+    if not count:
         raise ValueError("No batches were available to estimate bias log-count offset")
-
-    # Deviation vs chrombpnet-pytorch: reference mutates
-    # ``bias_model.linear.bias += delta`` here; we return the scalar so the
-    # caller can assign it to ``chrombpnet.bias_logcount_offset``.
-    return torch.cat(deltas).mean().item()
+    offset = (total / count).item()
+    if not math.isfinite(offset):
+        raise ValueError(
+            "Non-finite bias log-count offset. Check background counts and "
+            "count_pseudocount (zero counts require a positive pseudocount)."
+        )
+    return offset

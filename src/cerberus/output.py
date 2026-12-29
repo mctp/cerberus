@@ -760,6 +760,13 @@ def declared_output(model: type | object) -> type | None:
     )
 
 
+def output_consumer(part: object) -> object:
+    """Follow a loss or metric's declared wrappers to the part reading the output."""
+    while isinstance(forwards := getattr(part, "accepts_from", None), str):
+        part = getattr(part, forwards, None)
+    return part
+
+
 def accepted_outputs(part: object) -> tuple[type, ...] | None:
     """The output types a loss or a metric collection reads, or ``None`` when it says
     nothing.
@@ -768,11 +775,7 @@ def accepted_outputs(part: object) -> tuple[type, ...] | None:
     forwards to another part (``UncertaintyWeightedLoss``, ``ComposedLoss``) declares
     ``accepts_from``, the attribute that holds the part it wraps.
     """
-    forwards = getattr(part, "accepts_from", None)
-    if isinstance(forwards, str):
-        wrapped = getattr(part, forwards, None)
-        return accepted_outputs(wrapped) if wrapped is not None else None
-    accepts = getattr(part, "accepts", None)
+    accepts = getattr(output_consumer(part), "accepts", None)
     if accepts is None:
         return None
     types = tuple(accepts) if isinstance(accepts, (tuple, list)) else (accepts,)

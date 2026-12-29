@@ -161,6 +161,8 @@ def test_flatten_keeps_lists_and_empty_mappings_as_leaves():
     [
         ("model_config.model_args.accessibility_args.filters", ("architecture",)),
         ("model_config.model_args.bias_args.filters", ("tn5_bias",)),
+        ("model_config.model_args.bias_logcount_offset", ("tn5_bias",)),
+        ("model_config.model_args.bias_calibration_max_batches", ("tn5_bias",)),
         ("model_config.model_args.accessibility_l2", ("objective",)),
         ("model_config.model_args.output_channels", (PROTOCOL,)),
         ("model_config.model_cls", ("architecture", "task_structure", "tn5_bias")),

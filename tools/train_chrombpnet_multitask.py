@@ -313,9 +313,8 @@ def get_args() -> argparse.Namespace:
         "--bias-logcount-offset",
         type=float,
         default=0.0,
-        help="Initial scalar offset applied to the bias log-count head before "
-        "logaddexp combination. Use estimate_bias_logcount_offset() to calibrate "
-        "from data, or pass an explicit value.",
+        help="Fixed log-count shift for the shared bias branch. For manual "
+        "calibration use estimate_bias_logcount_offset(..., per_task=True).",
     )
     parser.add_argument(
         "--bias-count-mode",

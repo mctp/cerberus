@@ -10,6 +10,7 @@ from __future__ import annotations
 import pytest
 import torch
 
+from cerberus import output_consumer
 from cerberus.loss import (
     BPAITACPoissonNLLLoss,
     ComposedLoss,
@@ -100,14 +101,16 @@ def test_every_loss_and_collection_reads_the_type_of_its_table_row(
 def test_a_wrapper_reads_what_it_wraps():
     """``UncertaintyWeightedLoss`` and ``ComposedLoss`` declare the loss they hold."""
     wrapper = UncertaintyWeightedLoss(
-        base_loss_cls="cerberus.models.bpnet.MultitaskBPNetLoss", base_loss_args={}
+        base_loss_cls="cerberus.loss.ComposedLoss",
+        base_loss_args={"base_loss_cls": "cerberus.models.bpnet.MultitaskBPNetLoss"},
     )
+    assert isinstance(wrapper.base, ComposedLoss)
+    assert output_consumer(wrapper) is wrapper.base.base
     assert accepted_outputs(wrapper) == (
         ProfileCountOutput,
         FactorizedProfileCountOutput,
     )
-    composed = ComposedLoss(base_loss_cls="cerberus.models.bpnet.MultitaskBPNetLoss")
-    assert accepted_outputs(composed) == accepted_outputs(wrapper)
+    assert accepted_outputs(wrapper.base) == accepted_outputs(wrapper)
     # The class alone holds no wrapped loss, so it declares nothing.
     assert accepted_outputs(UncertaintyWeightedLoss) is None
 

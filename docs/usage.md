@@ -30,6 +30,35 @@ path: they still work and are documented below, but an experiment that is writte
 configuration is the one the plan, the records (`<stage>.yaml`), the component comparison
 (`cerberus.components`) and the evaluation steps all read.
 
+## Calibrate a pretrained bias branch
+
+Fill in the protocol paths and the matching bias checkpoint in the model file.
+Uncomment `bias_logcount_offset: adaptive` in that file or set it for one run.
+
+```bash
+python tools/run_experiment.py \
+    examples/configs/protocol_atac_multitask.yaml \
+    examples/configs/recipe_adam.yaml \
+    examples/configs/model_pomeranian_bias.yaml \
+    --set model_config.model_args.bias_logcount_offset=adaptive \
+    --set run.dir=runs/pomeranian_calibrated
+```
+
+For BPNet, use `model_chrombpnet.yaml` in place of `model_pomeranian_bias.yaml`.
+For Cherimoya, keep the same wrapper and set both
+`--set model_config.model_args.accessibility_cls=cerberus.models.cherimoya_native.CherimoyaNative`
+and `--set 'model_config.model_args.accessibility_args={}'` to clear the previous
+trunk's arguments. Use input and output lengths supported by both branches.
+Leave the setting out to skip calibration, or use
+`--set model_config.model_args.bias_logcount_offset=-0.35` for a fixed value.
+See [how the scalar is fitted](models.md#bias_logcount_offset-calibration).
+
+**Match the pretrained split.** `run.multi` refits the shift for each fold but
+uses the same `pretrained` path for all folds. If the bias model was trained
+on this dataset, run each fold separately with the matching test and validation
+split and its own `fold_k/model.pt`. A single external checkpoint is appropriate
+when its training data are independent of the held-out regions.
+
 ## Single-task training
 
 Choose one preset from
@@ -586,7 +615,7 @@ are trained.
     python tools/train_chrombpnet_bias.py --bigwig signal.bw --peaks regions.bed --output-dir models/chrombpnet_bias
     ```
 
-*   `tools/train_chrombpnet.py`: ChromBPNet stage 2 — load the stage-1 bias checkpoint, freeze it via `ModelConfig.freeze=[FreezeSpec(pattern="bias_model", eval_mode=True)]`, optionally calibrate the bias-count offset, then train the full ChromBPNet on peaks. Exports an accessibility-only `chrombpnet_wo_bias.pt` next to each `model.pt`.
+*   `tools/train_chrombpnet.py` loads and freezes the stage-1 bias checkpoint. `--adjust-bias-logcounts` uses the same training-fold estimator as `bias_logcount_offset: adaptive`. `--adjust-bias-max-batches` limits the pass. Training exports an accessibility-only `chrombpnet_wo_bias.pt` next to each `model.pt`.
     ```bash
     python tools/train_chrombpnet.py \
         --bigwig signal.bw --peaks regions.bed \

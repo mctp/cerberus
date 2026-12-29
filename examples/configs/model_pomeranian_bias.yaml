@@ -9,6 +9,8 @@ model_config:
     accessibility_args: {norm: group, gate: true}
     bias_args: {filters: 128, n_dilated_layers: 4}
     bias_count_mode: profile_and_counts
+    # bias_logcount_offset: adaptive  # omit to skip calibration, or set a fixed shift
+    # bias_calibration_max_batches: 32  # omit to use all training negatives
   pretrained:
     - {weights_path: /path/to/bias_run/fold_0/model.pt, source: null, target: bias_model}
   freeze:

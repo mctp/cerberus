@@ -1,7 +1,7 @@
 import inspect
 import logging
 import math
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytorch_lightning as pl
 import torch
@@ -21,12 +21,16 @@ from cerberus.config import (
     SamplerConfig,
     TrainConfig,
 )
+from cerberus.datamodule import CerberusDataModule
 from cerberus.ema import ExponentialMovingAverage
 from cerberus.loss import CerberusLoss
 from cerberus.optim import build_optimizer, warmup_cosine_scheduler
-from cerberus.output import check_output_contract
+from cerberus.output import check_output_contract, output_consumer
 from cerberus.plots import save_count_scatter
 from cerberus.utils import import_class
+
+if TYPE_CHECKING:
+    from cerberus.models.chrombpnet import ChromBPNet
 
 logger = logging.getLogger(__name__)
 
@@ -145,6 +149,49 @@ class CerberusModule(pl.LightningModule):
             # constructed schedule, including warmup and any noise range.
             checkpoint["lr_schedulers"][0] = {}
             self._extend_cosine = True
+
+    def on_fit_start(self) -> None:
+        """Resolve the requested bias shift after weights load and before logging."""
+        config = self.hparams["model_config"]
+        if not config or "bias_logcount_offset" not in config["model_args"]:
+            return
+
+        wrapper = cast("ChromBPNet", self.model)
+        if wrapper.bias_count_mode == "profile_only":
+            return
+        args = config["model_args"]
+        offset = wrapper.bias_logcount_offset
+        requested = args["bias_logcount_offset"]
+        if not self.trainer.ckpt_path and requested == "adaptive":
+            # Only rank zero reads background. Use the already loaded branch
+            # on its assigned device and leave the training RNG untouched.
+            value = 0.0
+            if self.trainer.is_global_zero:
+                data = getattr(self.trainer, "datamodule", None)
+                if not isinstance(data, CerberusDataModule):
+                    raise ValueError(
+                        "Adaptive bias calibration requires a CerberusDataModule"
+                    )
+                loss = output_consumer(self.criterion)
+                # Raw log-count losses (Poisson, NB) have no pseudocount.
+                pc = 0.0
+                if getattr(loss, "uses_count_pseudocount", False):
+                    pc = getattr(loss, "count_pseudocount", config["count_pseudocount"])
+                with torch.random.fork_rng(devices=[]):
+                    value = wrapper.estimate_bias_offset(
+                        data.train_background_dataloader(),
+                        pc,
+                        per_task=getattr(loss, "count_per_channel", None),
+                    )
+            offset.fill_(self.trainer.strategy.broadcast(value))
+        elif not self.trainer.ckpt_path:
+            # An explicit shift also takes precedence over a whole-model warm start.
+            offset.fill_(0.0 if requested == "none" else float(requested))
+
+        # On resume Lightning has already restored the calibrated buffer.
+        args["bias_logcount_offset"] = offset.item()
+        self.save_hyperparameters({"model_config": config})
+        logger.info("Using bias log-count offset %.6g", args["bias_logcount_offset"])
 
     def on_train_start(self) -> None:
         if self._extend_cosine:
