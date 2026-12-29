@@ -1,13 +1,10 @@
+import argparse
 import os
 import random
-import sys
 import time
 from pathlib import Path
 
 import pyfaidx
-
-# Add src to path
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../../src")))
 
 from cerberus.interval import Interval
 from cerberus.sequence import compute_intervals_gc
@@ -24,8 +21,6 @@ def generate_random_intervals(chrom_sizes, num_intervals, width=2048, seed=42):
 
     for chrom in selected_chroms:
         size = chrom_sizes[chrom]
-        if size < width:
-            continue
         start = rng.randint(0, size - width)
         end = start + width
         intervals.append(Interval(chrom, start, end))
@@ -33,28 +28,30 @@ def generate_random_intervals(chrom_sizes, num_intervals, width=2048, seed=42):
     return intervals
 
 
-def main():
-    fasta_path = Path("tests/data/genome/hg38/hg38.fa")
-    if not fasta_path.exists():
-        print(f"Error: {fasta_path} not found.")
-        return
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Compare sorted and shuffled interval reads"
+    )
+    parser.add_argument("--num-intervals", type=int, default=1_000_000)
+    args = parser.parse_args()
+    if args.num_intervals < 1:
+        parser.error("--num-intervals must be positive")
+    fasta_path = (
+        Path(os.environ.get("CERBERUS_DATA_DIR", "tests/data")) / "genome/hg38/hg38.fa"
+    )
+    if not fasta_path.is_file():
+        parser.error(f"Missing FASTA: {fasta_path}")
 
-    print(f"Loading genome index from {fasta_path}...")
-    fasta = pyfaidx.Fasta(str(fasta_path))
-    chrom_sizes = {k: len(fasta[k]) for k in fasta.keys()}
-
-    # Filter for standard chroms to avoid tiny scaffolds if any
-    chrom_sizes = {k: v for k, v in chrom_sizes.items() if "chr" in k and "_" not in k}
-
-    N = 1_000_000
-
-    print(f"Generating {N} random intervals...")
-    intervals = generate_random_intervals(chrom_sizes, N, width=2048)
-
-    # Baseline: Unsorted (Random)
-    random.shuffle(intervals)
-    intervals_unsorted = list(intervals)  # Copy
-    intervals_sorted = sorted(intervals, key=lambda x: (x.chrom, x.start))
+    with pyfaidx.Fasta(str(fasta_path)) as fasta:
+        chrom_sizes = {
+            k: len(fasta[k])
+            for k in fasta.keys()
+            if "chr" in k and "_" not in k and len(fasta[k]) >= 2048
+        }
+    if not chrom_sizes:
+        parser.error("No chromosomes long enough for 2048 bp intervals")
+    intervals_unsorted = generate_random_intervals(chrom_sizes, args.num_intervals)
+    intervals_sorted = sorted(intervals_unsorted, key=lambda x: (x.chrom, x.start))
 
     iterations = 3
     print(f"Running {iterations} iterations to account for warmup...")

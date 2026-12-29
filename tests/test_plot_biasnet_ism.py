@@ -10,14 +10,16 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 import torch
 import torch.nn as nn
+import yaml
 
 _TOOLS_DIR = Path(__file__).resolve().parent.parent / "tools"
 if str(_TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(_TOOLS_DIR))
 
-from tools.plot_biasnet_ism import _batch_forward_center  # noqa: E402
+from tools.plot_biasnet_ism import _batch_forward_center, load_biasnet  # noqa: E402
 
 
 class _ConstantLogitsModel(nn.Module):
@@ -38,10 +40,12 @@ class _ConstantLogitsModel(nn.Module):
 
     def forward(self, x: torch.Tensor):
         from cerberus.output import ProfileCountOutput
+
         batch = x.shape[0]
         logits = torch.full(
             (batch, self.n_channels, self.length),
-            self.value, dtype=torch.float32,
+            self.value,
+            dtype=torch.float32,
         )
         return ProfileCountOutput(
             logits=logits,
@@ -71,15 +75,28 @@ def test_batch_forward_center_chunks_obey_batch_size():
     assert np.allclose(out, 1.5)
 
 
-def test_load_biasnet_recognises_chrombpnet_bias_model_name():
-    """The model-name dispatch in load_biasnet covers the
-    ChromBPNetBiasBPNet checkpoint type so stage-1 ChromBPNet bias
-    branches can be plotted alongside standalone BiasNet runs."""
-    import inspect
-    from tools.plot_biasnet_ism import load_biasnet
-    # Body-source inspection guards the dispatch branch without needing
-    # a real checkpoint on disk.  This is the lightest possible regression
-    # guard: a future refactor that drops the name has to update the test.
-    src = inspect.getsource(load_biasnet)
-    assert "ChromBPNetBiasBPNet" in src
-    assert "cerberus.models.bpnet.BPNet" in src
+@pytest.mark.parametrize("by_name", [True, False], ids=["model-name", "class-path"])
+def test_load_chrombpnet_bias_checkpoint(tmp_path: Path, by_name: bool):
+    from cerberus.models.bpnet import BPNet
+
+    geometry = dict(input_len=256, output_len=128, output_bin_size=1)
+    options = dict(filters=4, n_dilated_layers=2)
+    model = BPNet(input_len=256, output_len=128, filters=4, n_dilated_layers=2).eval()
+    config = {
+        "name": "ChromBPNetBiasBPNet" if by_name else "custom",
+        "model_args": options,
+    }
+    if not by_name:
+        config["model_cls"] = "cerberus.models.bpnet.BPNet"
+    (tmp_path / "hparams.yaml").write_text(
+        yaml.safe_dump({"model_config": config, "data_config": geometry})
+    )
+    torch.save(model.state_dict(), tmp_path / "model.pt")
+
+    loaded = load_biasnet(tmp_path, device=torch.device("cpu"))
+    assert isinstance(loaded, BPNet) and not loaded.training
+    x = torch.randn(2, 4, 256)
+    with torch.no_grad():
+        actual, expected = loaded(x), model(x)
+    torch.testing.assert_close(actual.logits, expected.logits)
+    torch.testing.assert_close(actual.log_counts, expected.log_counts)

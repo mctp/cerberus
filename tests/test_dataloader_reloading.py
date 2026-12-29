@@ -1,91 +1,97 @@
-import os
+"""Exercise the same training loader with Lightning and both storage modes."""
 
+from pathlib import Path
+from unittest.mock import call, patch
+
+import pyfaidx
 import pytest
 import pytorch_lightning as pl
 import torch
-from torch.utils.data import DataLoader, Dataset
+
+from cerberus.config import DataConfig, SamplerConfig
+from cerberus.datamodule import CerberusDataModule
+from cerberus.genome import create_genome_config
+from cerberus.sequence import InMemorySequenceExtractor, SequenceExtractor
 
 
-class RandomDataset(Dataset):
-    def __init__(self, size, length):
-        self.len = size
-        self.data = torch.randn(size, length)
-        self.resample_count = 0
+@pytest.fixture
+def datamodule(tmp_path: Path) -> CerberusDataModule:
+    fasta = tmp_path / "genome.fa"
+    fasta.write_text("".join(f">chr{i}\n{'ACGT' * 256}\n" for i in range(1, 6)))
+    pyfaidx.Fasta(str(fasta)).close()
+    return CerberusDataModule(
+        create_genome_config(
+            "test", fasta, "human", fold_args={"k": 5, "test_fold": 0, "val_fold": 1}
+        ),
+        DataConfig(
+            inputs={},
+            targets={},
+            input_len=16,
+            output_len=16,
+            max_jitter=0,
+            output_bin_size=1,
+            encoding="ACGT",
+            log_transform=False,
+            reverse_complement=False,
+            use_sequence=True,
+            target_scale=1.0,
+        ),
+        SamplerConfig(
+            sampler_type="random", padded_size=16, sampler_args={"num_intervals": 40}
+        ),
+        pin_memory=False,
+        seed=17,
+    )
 
-    def __getitem__(self, index):
-        return self.data[index]
 
-    def __len__(self):
-        return self.len
+@pytest.mark.parametrize("in_memory", [False, True])
+def test_loader_storage_mode(datamodule: CerberusDataModule, in_memory: bool):
+    datamodule.setup(batch_size=4, in_memory=in_memory)
+    ds = datamodule.train_dataset
+    assert ds is not None
+    assert isinstance(
+        ds.sequence_extractor,
+        InMemorySequenceExtractor if in_memory else SequenceExtractor,
+    )
+    batch = next(iter(datamodule.train_dataloader()))
+    assert batch["inputs"].shape == (4, 4, 16)
+    # The fixture repeats ACGT. Decode the expected bases from the interval
+    # coordinates independently of the storage and encoding implementations.
+    for x, interval in zip(batch["inputs"], batch["intervals"], strict=True):
+        start = int(interval.split(":")[1].split("-")[0])
+        expected = torch.eye(4)[torch.arange(start, start + 16) % 4].T
+        torch.testing.assert_close(x, expected)
 
-    def resample(self, seed):
-        self.resample_count += 1
-        print(f"Resampled with seed {seed}")
 
-
-class MockDataModule(pl.LightningDataModule):
+class _TinyModel(pl.LightningModule):
     def __init__(self):
         super().__init__()
-        self.train_dataset = RandomDataset(32, 64)
-        self._is_initialized = True
-        self.batch_size = 4
-        self.num_workers = 0
+        self.layer = torch.nn.Linear(16, 1)
 
-    def train_dataloader(self):
-        if self.trainer:
-            try:
-                rank = self.trainer.global_rank
-                epoch = self.trainer.current_epoch
-                seed = int(epoch + rank)
-                self.train_dataset.resample(seed=seed)
-            except:
-                pass
-        return DataLoader(self.train_dataset, batch_size=self.batch_size)
-
-
-class MockModel(pl.LightningModule):
-    def __init__(self):
-        super().__init__()
-        self.layer = torch.nn.Linear(64, 1)
-
-    def forward(self, x):
-        return self.layer(x)
-
-    def training_step(self, batch, batch_idx):
-        loss = self(batch).sum()
-        return loss
+    def training_step(self, batch: dict[str, torch.Tensor], batch_idx: int):
+        return self.layer(batch["inputs"]).square().mean()
 
     def configure_optimizers(self):
         return torch.optim.SGD(self.parameters(), lr=0.01)
 
 
-@pytest.mark.skipif(
-    os.environ.get("RUN_SLOW_TESTS") is None, reason="Skipping slow tests"
-)
-def test_reloading_dataloaders_integration():
-    """
-    Verify that reloading dataloaders triggers resampling in train_dataloader.
-    """
-    import warnings
-
-    warnings.filterwarnings("ignore", ".*GPU available but not used.*")
-    warnings.filterwarnings("ignore", ".*does not have many workers.*")
-
-    dm = MockDataModule()
-    model = MockModel()
-
-    # Run for 2 epochs to ensure reloading happens
+@pytest.mark.filterwarnings("ignore:.*does not have many workers.*")
+@pytest.mark.filterwarnings("ignore:.*GPU available but not used.*")
+def test_reloading_dataloaders_integration(datamodule: CerberusDataModule):
+    datamodule.setup(batch_size=4)
+    ds = datamodule.train_dataset
+    assert ds is not None
     trainer = pl.Trainer(
         max_epochs=2,
+        limit_train_batches=1,
+        limit_val_batches=0,
         enable_checkpointing=False,
         logger=False,
         accelerator="cpu",
         devices=1,
-        reload_dataloaders_every_n_epochs=1,  # CRITICAL
+        reload_dataloaders_every_n_epochs=1,
     )
-    trainer.fit(model, datamodule=dm)
-
-    # We expect resample to be called at least once per epoch
-    assert dm.train_dataset.resample_count >= 2, (
-        f"Resample should be called at least twice, got {dm.train_dataset.resample_count}"
-    )
+    with patch.object(ds, "resample", wraps=ds.resample) as resample:
+        trainer.fit(_TinyModel(), datamodule=datamodule)
+    assert trainer.global_step == 2
+    assert resample.call_args_list == [call(seed=17), call(seed=18)]

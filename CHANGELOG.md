@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   best validation score across log versions for testing and model export.
 
 ### Internal development notes
+- Restore numerical ASAP checks for the RMSNorm model, exercise real bias
+  checkpoints, loader reloads and storage modes, and check both states of
+  training switches. Separate throughput measurements from correctness tests.
 - The uncommitted OVR prototype and its unsupported configurations are
   documented under `docs/internal/history/`. Source snapshots are retained
   for historical reconstruction; no checkpoint migration or compatibility

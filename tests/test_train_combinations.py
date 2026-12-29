@@ -118,51 +118,18 @@ def test_train_combinations(
         "max_jitter": 0,
     }
 
-    # Call train — mock instantiate so the generic MockModule is used directly
-    try:
-        with patch("cerberus.train.instantiate", return_value=mock_module):
-            trainer = train(
-                model_config=model_config,
-                data_config=data_config,
-                datamodule=mock_datamodule,
-                train_config=train_config,
-                **trainer_kwargs,
-            )
-    except Exception as e:
-        pytest.fail(
-            f"train() failed with enable_checkpointing={enable_checkpointing}, logger={use_logger}. Error: {e}"
+    with patch("cerberus.train.instantiate", return_value=mock_module):
+        trainer = train(
+            model_config=model_config,
+            data_config=data_config,
+            datamodule=mock_datamodule,
+            train_config=train_config,
+            **trainer_kwargs,
         )
 
-    # Check logger
-    if use_logger:
-        assert trainer.logger is not None
-    else:
-        # If use_logger is False, trainer.logger might be a DummyLogger or None depending on PL version
-        # But typically trainer.loggers should be empty or contain dummy
-        # PL 2.0+: trainer.logger is None if logger=False?
-        # Let's check logic in entrypoints.py:
-        # if trainer_kwargs.get("logger") is True or None: ...
-        # If we pass False, it stays False.
-        pass
-
-    # Check checkpointing
-    # trainer.checkpoint_callback (deprecated?) -> trainer.checkpoint_callbacks (list) or check callbacks list
-    checkpoint_callbacks = [
-        c
-        for c in trainer.callbacks  # type: ignore[union-attr]
-        if isinstance(c, ModelCheckpoint)
-    ]
-
-    if enable_checkpointing:
-        assert len(checkpoint_callbacks) > 0, (
-            "ModelCheckpoint should be present when enable_checkpointing=True"
-        )
-    else:
-        # If enable_checkpointing=False, we expect NO ModelCheckpoint
-        # BUT entrypoints.py unconditionally adds ModelCheckpoint in _configure_callbacks!
-        # This is likely the bug.
-        # If the user passes enable_checkpointing=False, PL might disable its default checkpointer,
-        # but our explicit callback will still be there.
-        # If the user intention is to DISABLE checkpointing, we should probably respect that.
-        # However, checking strictly what happens now:
-        pass
+    assert (trainer.logger is not None) == use_logger
+    assert (
+        any(isinstance(cb, ModelCheckpoint) for cb in trainer.checkpoint_callbacks)
+        == enable_checkpointing
+    )
+    assert any(tmp_path.rglob("*.ckpt")) == enable_checkpointing

@@ -120,6 +120,5 @@ def test_configure_optimizers_invalid_opt(base_config):
         train_config=config,
     )
 
-    # timm raises Exception/KeyError
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError, match=r"(?i)optimizer .*not found"):
         module.configure_optimizers()

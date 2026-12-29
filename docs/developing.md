@@ -64,6 +64,18 @@ Benchmark scripts in `tests/benchmark/` are excluded by default
 RUN_SLOW_TESTS=1 python tests/benchmark/bench_sampler_context_length.py
 ```
 
+The default suite includes numerical ASAP checks, a small CPU training run
+that verifies resampling across epochs, and disk and memory storage checks.
+To measure batch throughput with the existing hg38 and mdapca2b_ar caches
+under `tests/data/` or `CERBERUS_DATA_DIR`, run the following from the repo root
+after installing the project. Add `--in-memory` only if RAM can hold the genome
+and both tracks.
+
+```bash
+python tests/benchmark/bench_batch_size.py
+python tests/benchmark/benchmark_gc_sorting.py --num-intervals 2000
+```
+
 ## Type checking
 
 ```bash
