@@ -28,12 +28,17 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import numpy as np
 import torch
 
-from cerberus.interpret.backend import GradientBackend, ReadoutBackend, has_gradient, module_device
+from cerberus.interpret.backend import (
+    GradientBackend,
+    ReadoutBackend,
+    has_gradient,
+    module_device,
+)
 from cerberus.interpret.readout import WeightedReadout
 
 Quadrature = Literal["trapezoid", "gausslegendre"]
@@ -422,7 +427,9 @@ def deep_lift_shap(
         additional_nonlinear_ops: Passed to tangermeme.
     """
     try:
-        from tangermeme.deep_lift_shap import deep_lift_shap as tangermeme_deep_lift_shap  # pyright: ignore[reportMissingImports]
+        from tangermeme.deep_lift_shap import (  # pyright: ignore[reportMissingImports]
+            deep_lift_shap as tangermeme_deep_lift_shap,
+        )
     except ImportError as exc:  # pragma: no cover - exercised only without extras
         raise _tangermeme_missing() from exc
     batch, single = _as_batch(x)
@@ -487,7 +494,9 @@ def ism(
         Zero at the observed base and outside ``[start, end)``.
     """
     try:
-        from tangermeme.saturation_mutagenesis import saturation_mutagenesis  # pyright: ignore[reportMissingImports]
+        from tangermeme.saturation_mutagenesis import (  # pyright: ignore[reportMissingImports]
+            saturation_mutagenesis,
+        )
     except ImportError as exc:  # pragma: no cover - exercised only without extras
         raise _tangermeme_missing() from exc
     batch, single = _as_batch(x)
@@ -497,7 +506,7 @@ def ism(
         raise ValueError(f"Need 0 <= start < end <= {length}, got start={start}, end={end}")
     target, target_device = _scalar_target(readout, weights, device)
     with _tangermeme_device(target_device) as device_name:
-        native, mutated = saturation_mutagenesis(
+        outputs = saturation_mutagenesis(
             _Column(target),
             torch.as_tensor(batch),
             start=start,
@@ -506,6 +515,8 @@ def ism(
             raw_outputs=True,
             device=device_name,
         )
+    # raw_outputs returns a pair. The single-output _Column rules out lists of tensors.
+    native, mutated = cast(tuple[torch.Tensor, torch.Tensor], outputs)
     native_np = native.detach().float().cpu().numpy()[:, 0]
     mutated_np = mutated.detach().float().cpu().numpy()[..., 0]
     result = np.zeros_like(batch)

@@ -1,6 +1,6 @@
 """``tools/check_attributions.py``: the checks an attribution map must pass on a trained run.
 
-The tool is run on a trained run through the entry in ``tests/integration/test_experiment.py``. Here its
+The tool is run on a trained run through the entry in ``tests/integration/test_experiment_pipeline.py``. Here its
 command line and its summary are held to values that are known in advance.
 """
 

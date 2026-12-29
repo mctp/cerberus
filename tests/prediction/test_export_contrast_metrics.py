@@ -1,6 +1,6 @@
 """``tools/export_contrast_metrics.py``: held-out log counts scored on contrast bases.
 
-The tool is run through the entry, on a trained run, in ``tests/integration/test_experiment.py``. Here its
+The tool is run through the entry, on a trained run, in ``tests/integration/test_experiment_pipeline.py``. Here its
 parts are held to values that are known in advance.
 """
 

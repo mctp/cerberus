@@ -86,6 +86,49 @@ subdirectories of `tests/data/`. Set `CERBERUS_DATA_DIR` to use another cache.
 Pytest retains downloaded files for reuse. It never prunes these directories,
 even if an old shell sets `CERBERUS_PRUNE_DOWNLOADS`. Manage cache space manually.
 
+### Experiment tests
+
+The model swap matrix stays in `tests/integration/test_experiment.py`.
+The other `test_experiment_*.py` files cover configuration, examples, training,
+resume, hand-offs, evaluation and the full pipeline. To check just the
+comparison between training and held-out scoring, run
+
+```bash
+pytest -v tests/integration/test_experiment_pipeline.py::test_held_out_metrics_match_training_and_validation
+```
+
+The pipeline fixture trains once per module. Checks that rerun a stage or
+exercise a failure write to separate copies of the completed run.
+
+### CPU checks on pull requests
+
+The `CPU tests` workflow runs unit tests, Pyright and integration tests
+on Python 3.12. It installs the CPU builds of PyTorch and torchvision,
+the development extras and the AlphaGenome port. Local slow tests run
+with the integration tier. The workflow excludes `real_data` throughout.
+
+To reproduce the checks from the repository root in a fresh Python 3.12
+virtual environment with Node.js available, run
+
+```bash
+python -m pip install uv==0.12.13
+uv pip install --python "$(command -v python)" --torch-backend cpu -r .github/requirements-ci.txt
+(
+  set -e
+  xml_dir=$(mktemp -d)
+  trap 'rm -f "$xml_dir/unit.xml" "$xml_dir/integration.xml"; rmdir "$xml_dir"' EXIT
+  python -m pytest tests/ --strict-markers -q -ra -m "unit and not real_data" --junitxml="$xml_dir/unit.xml"
+  npx --yes pyright@1.1.409 tests/ src/ benchmarks/
+  RUN_SLOW_TESTS=1 RUN_VERY_SLOW_TESTS=1 python -m pytest tests/ --strict-markers -q -ra -m "integration and not real_data" --junitxml="$xml_dir/integration.xml"
+  python .github/check_test_results.py "$xml_dir/unit.xml" "$xml_dir/integration.xml"
+)
+```
+
+Pytest fails the job on test failures or collection errors. The final step
+checks both JUnit XML files for skipped tests and fails the job on any skip.
+The workflow keeps the files in `$RUNNER_TEMP` and uploads no reports.
+The local commands above remove their temporary files on exit.
+
 ## Benchmarks
 
 Run timing scripts directly. `benchmarks/data/` covers loading, sequence

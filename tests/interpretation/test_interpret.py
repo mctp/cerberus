@@ -9,9 +9,6 @@ from cerberus import interpret as ci
 from cerberus.interpret.stats import _average_ranks
 from cerberus.models import MultitaskChromBPNet
 
-captum = pytest.importorskip("captum")
-pytest.importorskip("tangermeme")
-
 LENGTH = 1040  # central 1000 bp (50 windows of 20 bp) plus 20 bp flanks
 LEFT = (LENGTH - 1000) // 2
 
@@ -266,6 +263,7 @@ def test_backend_expected_ig_is_bit_identical_to_benchmark(quadrature, steps):
 @pytest.mark.parametrize("batch_size", [2, 32])
 def test_captum_expected_ig_matches_backend(quadrature, steps, batch_size):
     """Captum and the backend implementation agree for the same nodes and references."""
+    captum = pytest.importorskip("captum")
     model = _Conv()
     x = _one_hot(5, 200)
     refs = ci.shuffled_references(x, 5, seed=1)
@@ -287,6 +285,7 @@ def test_captum_trapezoid_weights_still_need_rescaling():
     If a Captum release fixes the weights, this test fails and the rescaling
     in ``_captum_path_integrals`` must be removed.
     """
+    pytest.importorskip("captum")
     from captum.attr._utils.approximation_methods import approximation_parameters
 
     step_sizes, alphas = approximation_parameters("riemann_trapezoid")
@@ -296,6 +295,7 @@ def test_captum_trapezoid_weights_still_need_rescaling():
 
 
 def test_expected_ig_engine_selection():
+    pytest.importorskip("captum")
     model = _Conv()
     x = _one_hot(5, 200)
     refs = ci.shuffled_references(x, 2, seed=1)
@@ -314,6 +314,7 @@ def test_expected_ig_engine_selection():
 
 
 def test_expected_ig_is_exact_for_an_additive_model():
+    pytest.importorskip("captum")
     x = _one_hot(6, 200)
     weight = torch.randn(2, 4, 200, generator=torch.Generator().manual_seed(0))
     refs = ci.shuffled_references(x, 4, seed=2)
@@ -390,6 +391,7 @@ def test_saturating_model_underestimates_window_effects():
 
 def test_selective_window_is_found_by_every_method():
     """Task 0 depends on window 10 only, task 1 on window 30: a selective locus."""
+    pytest.importorskip("captum")
     x = _one_hot(9)
     weight = _motif_weights(x, [[10], [30]], strength=0.1)
     backend = _backend(_Linear(weight))
@@ -518,6 +520,7 @@ def test_weighted_readout_is_the_weighted_sum():
 
 
 def test_saliency_and_input_x_gradient_match_backend_gradient():
+    pytest.importorskip("captum")
     model = _Conv()
     x = _one_hot(14, 120)
     weights = ci.readout_weights(1, 3, "mean_ovr")
@@ -531,6 +534,7 @@ def test_saliency_and_input_x_gradient_match_backend_gradient():
 
 
 def test_ism_returns_readout_differences():
+    pytest.importorskip("tangermeme")
     model = _Conv()
     x = _one_hot(15, 120)
     weights = ci.readout_weights(0, 3, "mean_ovr")
@@ -552,6 +556,7 @@ def test_ism_returns_readout_differences():
 
 
 def test_deep_lift_shap_conserves_the_readout_difference():
+    pytest.importorskip("tangermeme")
     model = _Conv(activation=nn.ReLU)
     x = _one_hot(16, 150)
     weights = ci.readout_weights(1, 3, "mean_ovr")
@@ -570,6 +575,7 @@ def test_deep_lift_shap_conserves_the_readout_difference():
 
 
 def test_dinucleotide_references_are_seeded_shuffles():
+    pytest.importorskip("tangermeme")
     x = _one_hot(17, 300)
     refs = ci.dinucleotide_references(x, 6, seed=4)
     assert refs.shape == (6, 4, 300) and refs.dtype == np.float32
@@ -579,6 +585,8 @@ def test_dinucleotide_references_are_seeded_shuffles():
 
 
 def test_estimator_versions_names_both_libraries():
+    captum = pytest.importorskip("captum")
+    pytest.importorskip("tangermeme")
     versions = ci.estimator_versions()
     assert versions["captum"] == captum.__version__
     assert versions["tangermeme"] is not None
@@ -624,6 +632,7 @@ def test_map_agreement_uses_observed_base_projection():
 
 
 def test_step_convergence_is_exact_for_an_additive_model():
+    pytest.importorskip("captum")
     x = _one_hot(20, 200)
     weight = torch.randn(2, 4, 200, generator=torch.Generator().manual_seed(2))
     refs = ci.shuffled_references(x, 3, seed=2)
@@ -637,6 +646,8 @@ def test_step_convergence_is_exact_for_an_additive_model():
 
 
 def test_reference_convergence_reports_both_sets():
+    pytest.importorskip("captum")
+    pytest.importorskip("tangermeme")
     model = _Conv()
     x = _one_hot(21, 200)
     weights = ci.readout_weights(0, 3, "mean_ovr")
@@ -666,6 +677,7 @@ def test_contribution_offset_is_not_removed_by_base_centering():
 def test_check_locus_runs_the_three_checks_at_one_setting():
     """The checked setting is ``n_references`` references at ``steps[0]``: its map is
     compared with more steps and with an independent reference set."""
+    pytest.importorskip("captum")
     model = _Conv()
     x = _one_hot(23, 200)
     weights = ci.readout_weights(0, 3, "mean_ovr")
@@ -692,6 +704,7 @@ def test_check_locus_separates_the_steps_from_the_references():
     whatever the references; its hypothetical scores still carry the reference field, so
     reference convergence rises with the number of references. The two checks are
     independent, which is why both are run."""
+    pytest.importorskip("captum")
     x = _one_hot(24, 200)
     weight = torch.randn(2, 4, 200, generator=torch.Generator().manual_seed(3))
     backend = _backend(_Linear(weight))
@@ -708,6 +721,7 @@ def test_check_locus_separates_the_steps_from_the_references():
 
 def test_interpret_locus_takes_a_bank():
     """The default bank is the benchmark's; another one scores a shorter input."""
+    pytest.importorskip("captum")
     x = _one_hot(25)
     weight = _motif_weights(x, [[10], [30]], strength=0.1)
     backend = _backend(_Linear(weight))

@@ -1,7 +1,7 @@
 """``tools/compare_runs.py``: two runs side by side.
 
 The runs here are directories of files, without a model: the tool reads what the steps of a
-run wrote. ``tests/integration/test_experiment.py`` runs it through the entry on a trained run.
+run wrote. ``tests/integration/test_experiment_pipeline.py`` runs it through the entry on a trained run.
 """
 
 from __future__ import annotations

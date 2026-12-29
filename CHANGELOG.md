@@ -20,6 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   best validation score across log versions for testing and model export.
 
 ### Internal development notes
+- Split experiment tests by behavior and share one CPU run across pipeline
+  checks. Restore logging after shared fixtures and limit optional
+  interpretation imports to the cases that use them.
+- Run unit tests, Pyright and CPU integration tests on pull requests.
+  Fail the CPU job if either test suite reports a skip.
+  Narrow the ISM return type for the published tangermeme package.
 - Verify signed variant effects, dinucleotide counts, and per-head scores
   read back from the variant and motif CLIs. Check BED split windows after
   jitter and target cropping, and isolate training fits from held-out signal.

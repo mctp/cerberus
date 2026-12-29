@@ -19,18 +19,22 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
             item.add_marker(pytest.mark.unit)
 
 
-@pytest.fixture(autouse=True)
-def cerberus_logger_state():
-    """Leave the ``cerberus`` logger as the test found it.
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_protocol():
+    """Restore the library logger after fixture setup, the test and teardown.
 
-    ``cerberus.setup_logging`` adds a handler and sets ``propagate = False``, which is right
-    for a tool but hides every later ``caplog`` assertion in the same process. A test that
-    runs a tool's ``main`` therefore used to break tests that ran after it, in file order.
+    A module-scoped training fixture can call ``setup_logging`` before a
+    function-scoped fixture starts. Capture the original state before either
+    one, so later tests still receive warnings through ``caplog``.
     """
     logger = logging.getLogger("cerberus")
-    state = (list(logger.handlers), logger.propagate, logger.level)
-    yield
-    logger.handlers, logger.propagate, logger.level = state
+    handlers, propagate, level = list(logger.handlers), logger.propagate, logger.level
+    try:
+        return (yield)
+    finally:
+        logger.handlers = handlers
+        logger.propagate = propagate
+        logger.setLevel(level)
 
 
 @pytest.fixture(scope="session")

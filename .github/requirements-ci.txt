@@ -1,0 +1,11 @@
+-e .[dev,alphagenome]
+# CPU wheels must be a matching pair. Install with uv --torch-backend cpu.
+torch==2.10.0
+torchvision==0.25.0
+# Match the tested preprocessing and interpretation APIs.
+snapatac2==2.8.0
+# SnapATAC2 2.8 needs NumPy 1.x. PyArrow 27 rejects it at import time.
+pyarrow==23.0.0
+tangermeme==1.0.3
+modisco>=2.5.2
+numba>=0.64

@@ -2,7 +2,7 @@
 
 The loaders here are plain lists of batches, so the choice of loci is held to values that are
 known in advance. The tools are run on a trained run through the entry in
-``tests/integration/test_experiment.py``.
+``tests/integration/test_experiment_pipeline.py``.
 """
 
 from __future__ import annotations
