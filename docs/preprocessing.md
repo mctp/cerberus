@@ -139,29 +139,6 @@ the indexed `bulk_merge.narrowPeak.bed.gz` without changing its timestamp.
 Changing the selected peak files rebuilds the consensus. The scATAC merge
 excludes the all-cell call and files left by previously selected groups.
 
-### Consensus peak positions
-
-- **Per-task peaks.** The union includes regions unique to one task. Duplicate,
-  overlapping and touching intervals on one chromosome become one sampling
-  region. Each input can be plain or gzipped. BED regions without summit
-  information use their midpoint.
-- **Summits.** `cerberus.iter_peak_rows` applies the same rules to merging,
-  sampling and held-out BED selection. A filename containing
-  `narrowPeak` declares the format (`cerberus.is_narrowpeak`, case insensitive).
-  For a plain or gzipped BED, an unstranded MACS row is also recognized when
-  it has exactly ten columns, `.` for strand, integer score and offset, numeric
-  columns 7–9 and columns 7–8 that cannot represent a BED thick interval
-  inside the peak. Use a narrowPeak filename for ambiguous or stranded MACS
-  records. Ordinary BED and BED12 use the midpoint. For a recognized summit,
-  `-1` means unknown and uses the midpoint when sampled. Other offsets must
-  lie inside the peak. The example `chr1 850 1150 name 0 . 0 0 0 5` centers
-  on 855 even when supplied directly as `.bed.gz`.
-- **Consensus.** The merger takes the median of known absolute summit
-  positions, ignoring `-1` and
-  plain BED intervals, then writes the offset from the merged start. For
-  example, summits at 1020 and 1040 in a union spanning 900–1900 give offset
-  130. A 100 bp training window spans [980, 1080).
-
 ## scATAC pseudobulk normalisation
 
 For multi-task training on scATAC-seq cell-type pseudobulks, raw
@@ -441,3 +418,57 @@ Outputs per group:
 | `targets.json` | Ready-to-use `{group: {bigwig, peaks}}` spec for `tools/train_chrombpnet_multitask.py` |
 
 The output `targets.json` plugs directly into [tools/train_chrombpnet_multitask.py](usage.md#generic-training-tools).
+
+### Multi-task BigWigs and peak sets
+
+For raw tracks no normalization files are required.
+Use `tools/prepare_multitask.py` to turn a targets JSON file into the input
+fragment for the experiment runner. A task can name a BigWig directly or give
+both a BigWig and a BED. Relative paths use the working directory.
+
+```json
+{"A B": {"bigwig": "a.bw", "peaks": "a.bed"}, "A0": {"bigwig": "b.bw", "peaks": "b.bed.gz"}}
+```
+
+```bash
+python tools/prepare_multitask.py --targets-json targets.json --output runs/demo/inputs/tracks.yaml
+```
+
+The fragment sets `data_config.targets` and `sampler_config.sampler_args.intervals_path`.
+Spaces become underscores before names are checked and sorted. The example
+produces channels `A0` and `A_B`. The preparer uses the same
+consensus rule as bulk ATAC and scATAC preprocessing in `tools/_tracks_cli.py`.
+
+- **Per-task peaks.** The union includes regions unique to one task. Duplicate,
+  overlapping and touching intervals on one chromosome become one sampling
+  region. Each input can be plain or gzipped. BED regions without summit
+  information use their midpoint.
+- **Summits.** `cerberus.iter_peak_rows` applies the same rules to merging,
+  normalization, sampling and held-out BED selection. A filename containing
+  `narrowPeak` declares the format (`cerberus.is_narrowpeak`, case insensitive).
+  For a plain or gzipped BED, an unstranded MACS row is also recognized when
+  it has exactly ten columns, `.` for strand, integer score and offset, numeric
+  columns 7–9 and columns 7–8 that cannot represent a BED thick interval
+  inside the peak. Use a narrowPeak filename for ambiguous or stranded MACS
+  records. Ordinary BED and BED12 use the midpoint. For a recognized summit,
+  `-1` means unknown and uses the midpoint when sampled. Other offsets must
+  lie inside the peak. The example `chr1 850 1150 name 0 . 0 0 0 5` centers
+  on 855 even when supplied directly as `.bed.gz`.
+- **Consensus.** The merger takes the median of known absolute summit
+  positions, ignoring `-1` and
+  plain BED intervals, then writes the offset from the merged start. For
+  example, summits at 1020 and 1040 in a union spanning 900–1900 give offset
+  130. A 100 bp training window spans [980, 1080).
+- **Reuse.** The YAML points to `merged_peaks.<hash>.bed` or
+  `merged_peaks.<hash>.narrowPeak.bed` beside it. The latter name tells
+  `IntervalSampler` to read column 10. A region with no known summit in a
+  mixed set gets `-1`. Updated regions get a new file, so earlier runs keep
+  their inputs.
+- **Shared peaks.** Pass `--peaks shared.bed` or the existing scATAC
+  `bulk_merge.narrowPeak.bed.gz` to use that file directly. This skips the
+  merge, including when per-task files are also listed. To reproduce a historical sampling
+  distribution with repeated regions, pass the original BED explicitly.
+
+For a single invocation, add `examples/configs/multitask/inputs.yaml` to a
+multi-task protocol and set `preprocess.tracks.targets-json` to the JSON path.
+Leave the targets to the fragment so the runner can infer the channel names.

@@ -6,19 +6,25 @@
 # the fold flags refer to genome_config (with bed_partition, add
 # `fold-bed: ${genome_config.fold_args.path}`).
 #
-# Run this stage on its own first (--set run.stages=preprocess). The last step writes
-# data_config.yaml into its output directory: the normalized tracks and their count scale
-# (target_scale), as the data_config keys of a configuration. Give that file to the next
-# invocation after the protocol file, and training reads what these steps made:
+# The last step writes data_config.yaml into its output directory: the normalized tracks and
+# their count scale (target_scale), as the data_config keys of a configuration. run.handoff
+# below names that file, so this stage and training run in one invocation:
 #
 #   python tools/run_experiment.py examples/configs/protocol_atac_multitask.yaml \
-#       /path/to/pseudobulk_normalized/data_config.yaml \
-#       examples/configs/recipe_adam.yaml examples/configs/model_bpnet.yaml \
-#       examples/configs/run_gpu.yaml --set run.stages=train --set run.dir=runs/bpnet
+#       examples/configs/preprocess_scatac.yaml examples/configs/recipe_adam.yaml \
+#       examples/configs/model_bpnet.yaml examples/configs/run_gpu.yaml \
+#       --set run.dir=runs/bpnet
+#
+# With --set run.stages=preprocess only the tracks are made, and --set run.stages=train then
+# trains on them: the file exists by that time and is laid over before the first stage.
 #
 # Files merge key by key. The tasks are the groups of `groupby`; a target that the protocol
-# file names and data_config.yaml does not would stay, so leave data_config.targets out of
-# the protocol file, or give it the names of the groups.
+# file names and data_config.yaml does not is refused when the file is laid over, so leave
+# data_config.targets out of the protocol file, or give it the names of the groups.
+
+run:
+  handoff:
+    preprocess: [/path/to/pseudobulk_normalized/data_config.yaml]   # args[1] of `normalize`
 
 preprocess:
   pseudobulk:

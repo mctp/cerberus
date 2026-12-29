@@ -382,7 +382,11 @@ stages around training, and the checks the entry runs before anything starts.
 `run.multi`. With three folds these are `(0, 1)`, `(1, 2)` and `(2, 0)`.
 
 Use `cerberus.load_fold_config(Path("runs/demo/fold_0"))` to read the
-configuration of the exported weights during an extension.
+configuration of the exported weights during an extension. The runner
+reads each stage's new hand-offs with `cerberus.read_experiment_files`,
+merges them into the in-memory record and reapplies CLI overrides.
+An earlier hand-off can be moved after it was consumed without changing
+later stages. The runner still checks the task names, run settings and seed.
 
 ### Choosing the fold partition
 

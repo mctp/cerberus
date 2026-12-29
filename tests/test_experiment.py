@@ -22,6 +22,7 @@ import os
 import random
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -1172,6 +1173,30 @@ def test_end_to_end_trunk_bias_objective_pretraining(
     assert record["model_config"]["loss_cls"].endswith("MultitaskBPNetSoftmaxKLLoss")
 
 
+def _normalize_step(tiny: dict[str, Any], output: Path) -> dict[str, Any]:
+    """The normalization step of the preprocess stage, on the tracks of the tiny genome.
+
+    It fits the anchor weights on the training folds of the same split the model trains on,
+    and writes the normalized tracks and their count scale as ``data_config.yaml``.
+    """
+    return {
+        "tool": "scatac_normalize_pseudobulk",
+        "args": [str(tiny["root"]), str(output)],
+        "peaks": "${sampler_config.sampler_args.intervals_path}",
+        "library-size-source": "bigwig-sum",
+        "target-region-width": 0,
+        "top-k-percent": 1.0,
+        "gini-std-threshold": -10,
+        "min-anchor-peaks": 1,
+        "no-copy-peaks": True,
+        "species": "${genome_config.species}",
+        "fold-type": "${genome_config.fold_type}",
+        "num-folds": "${genome_config.fold_args.k}",
+        "test-fold": "${genome_config.fold_args.test_fold}",
+        "val-fold": "${genome_config.fold_args.val_fold}",
+    }
+
+
 @pytest.mark.filterwarnings("ignore")
 def test_end_to_end_preprocess_hands_its_tracks_to_training(
     tiny: dict[str, Any], tmp_path: Path
@@ -1182,26 +1207,7 @@ def test_end_to_end_preprocess_hands_its_tracks_to_training(
     normalized = tmp_path / "normalized"
     preprocess = _write(
         tmp_path / "preprocess.yaml",
-        {
-            "preprocess": {
-                "normalize": {
-                    "tool": "scatac_normalize_pseudobulk",
-                    "args": [str(tiny["root"]), str(normalized)],
-                    "peaks": "${sampler_config.sampler_args.intervals_path}",
-                    "library-size-source": "bigwig-sum",
-                    "target-region-width": 0,
-                    "top-k-percent": 1.0,
-                    "gini-std-threshold": -10,
-                    "min-anchor-peaks": 1,
-                    "no-copy-peaks": True,
-                    "species": "${genome_config.species}",
-                    "fold-type": "${genome_config.fold_type}",
-                    "num-folds": "${genome_config.fold_args.k}",
-                    "test-fold": "${genome_config.fold_args.test_fold}",
-                    "val-fold": "${genome_config.fold_args.val_fold}",
-                }
-            }
-        },
+        {"preprocess": {"normalize": _normalize_step(tiny, normalized)}},
     )
     out = tmp_path / "run"
     _run(tiny, out, str(preprocess), "--set", "run.stages=preprocess")
@@ -1220,6 +1226,7 @@ def test_end_to_end_preprocess_hands_its_tracks_to_training(
     hparams = yaml.safe_load(
         (out / "fold_0" / "lightning_logs" / "version_0" / "hparams.yaml").read_text()
     )
+    assert isinstance(hparams, dict)
     assert hparams["data_config"]["targets"] == {
         task: str((normalized / f"{task}.bw").resolve()) for task in TASKS
     }
@@ -1227,6 +1234,167 @@ def test_end_to_end_preprocess_hands_its_tracks_to_training(
         reported["target_scale"]
     )
     assert (out / "fold_0" / "model.pt").exists()
+
+
+def test_a_hand_off_file_may_only_carry_what_its_stage_made(tmp_path: Path):
+    """``run.handoff`` names, per stage, the configuration files that stage writes. They are
+    laid over when the stage has finished, and what they may change is limited: the stages
+    before them have already run."""
+    one = RunConfig.model_validate({"handoff": {"preprocess": "a.yaml"}})
+    assert one.handoff == {"preprocess": ["a.yaml"]}  # one file need not be a list
+    with pytest.raises(ValueError, match="do not name a stage"):
+        RunConfig.model_validate({"handoff": {"normalize": ["a.yaml"]}})
+
+    protocol = _write(
+        tmp_path / "protocol.yaml",
+        {"data_config": {"targets": {"B_cell": "raw_b.bw"}, "target_scale": 1.0}},
+    )
+    before = load_experiment([protocol])
+    # A file its stage did not write: the step that writes it failed, or the path is wrong.
+    with pytest.raises(ValueError, match="were not written"):
+        tool.lay_over([], [str(tmp_path / "none.yaml")], before)
+
+    handed = _write(
+        tmp_path / "handed.yaml",
+        {"data_config": {"targets": {"B_cell": "cpm_b.bw"}, "target_scale": 7.5}},
+    )
+    # What it is for: the tracks and the scale the stage made reach training.
+    record, experiment = tool.lay_over([], [str(handed)], before)
+    assert experiment["data_config"] == {
+        "targets": {"B_cell": "cpm_b.bw"},
+        "target_scale": 7.5,
+    }
+    assert record.get("run") == before.get("run") is None
+
+    # Files merge key by key, so the tasks of the two must agree: a target only the
+    # configuration names would be trained on a track the stage never wrote, and a target
+    # only the hand-off names would be one more task than the configuration asks for.
+    two = _write(
+        tmp_path / "two.yaml", {"data_config": {"targets": {"T_cell": "raw_t.bw"}}}
+    )
+    for files in ([protocol, two], [protocol]):
+        extra = _write(
+            tmp_path / "extra.yaml",
+            {"data_config": {"targets": {"B_cell": "cpm_b.bw", "NK": "cpm_nk.bw"}}},
+        )
+        hand = str(handed if files == [protocol, two] else extra)
+        with pytest.raises(ValueError, match="Files merge key by key"):
+            tool.lay_over([], [hand], load_experiment(files))
+    # A file an earlier invocation left behind is not read as this stage's result.
+    started = time.time()
+    os.utime(handed, (started - 3600, started - 3600))
+    with pytest.raises(ValueError, match="older than the stage"):
+        tool.lay_over([], [str(handed)], before, written_after=started)
+    os.utime(handed, (started, started))
+    tool.lay_over([], [str(handed)], before, written_after=started)
+    # And it cannot move the run the later stages read.
+    moved = _write(tmp_path / "moved.yaml", {"run": {"dir": "elsewhere"}})
+    with pytest.raises(ValueError, match="cannot change run"):
+        tool.lay_over([], [str(moved)], before)
+
+
+def test_a_hand_off_of_a_stage_that_does_not_run_cannot_add_one(
+    tiny: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    """Such a file is laid over before the first stage, so it is held to the same rule as one
+    laid over later: it carries what its stage made, not a stage of its own."""
+    fragment = _write(
+        tmp_path / "fragment.yaml",
+        {"evaluate": {"tracks": {"tool": "export_bigwig", "args": ["${run.dir}"]}}},
+    )
+    overlay = _write(
+        tmp_path / "overlay.yaml",
+        {"run": {"handoff": {"interpret": [str(fragment)]}}},
+    )
+    with pytest.raises(SystemExit):
+        _run(tiny, tmp_path / "run", str(overlay), "--dry-run")
+    assert "cannot change the stages" in capsys.readouterr().err
+
+
+@pytest.mark.filterwarnings("ignore")
+def test_end_to_end_all_four_stages_in_one_invocation(
+    tiny: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    """One command from tracks to attribution scores. The preprocess stage normalizes the
+    tracks and hands ``data_config.yaml`` to the stages after it, so training reads what the
+    stage made, nothing is named twice, and the evaluate and interpret steps run on that
+    model in the same invocation."""
+    normalized = tmp_path / "normalized"
+    both = _write(
+        tmp_path / "both.yaml",
+        {
+            "preprocess": {"normalize": _normalize_step(tiny, normalized)},
+            "evaluate": {
+                "metrics": {
+                    "tool": "export_metrics",
+                    "args": ["${run.dir}"],
+                    "seed": "${seed}",
+                    "device": "cpu",
+                    "output": "${run.dir}/evaluate/test_metrics.json",
+                }
+            },
+            "interpret": {
+                "attributions": {
+                    "tool": "export_tfmodisco_inputs",
+                    "run-dir": "${run.dir}",
+                    "split": "test",
+                    "seed": "${seed}",
+                    "n-examples": 2,
+                    "batch-size": 2,
+                    "num-workers": 0,
+                    "device": "cpu",
+                    "attribution-method": "ism",
+                    "quantity": "log_counts",
+                    "basis": "absolute",
+                    "basis-row": TASKS[0],
+                    "output-dir": "${run.dir}/interpret/a",
+                }
+            },
+            "run": {"handoff": {"preprocess": [str(normalized / "data_config.yaml")]}},
+        },
+    )
+    out = tmp_path / "run"
+    # The dry run says when the file is laid over, and that training is checked then.
+    _run(tiny, out, str(both), "--dry-run")
+    printed = capsys.readouterr().out
+    assert f"# preprocess hands over {normalized / 'data_config.yaml'}:" in printed
+    assert "# train: its blocks are checked when that file" in printed
+    assert not out.exists()
+
+    _run(tiny, out, str(both))
+    reported = json.loads((normalized / "normalization_metadata.json").read_text())
+    made = {task: str((normalized / f"{task}.bw").resolve()) for task in TASKS}
+    hparams = yaml.safe_load(
+        (out / "fold_0" / "lightning_logs" / "version_0" / "hparams.yaml").read_text()
+    )
+    assert isinstance(hparams, dict)
+    assert hparams["data_config"]["targets"] == made
+    assert hparams["data_config"]["target_scale"] == pytest.approx(
+        reported["target_scale"]
+    )
+
+    # Every stage ran, on the model this invocation trained.
+    assert json.loads((out / "evaluate" / "test_metrics.json").read_text())["folds"]
+    assert (out / "interpret" / "a" / "shap.npz").exists()
+    # The record of a stage holds what was handed over by the time it finished, so it
+    # repeats the run from that stage on and does not read the hand-off file again.
+    for stage in STAGES:
+        record = yaml.safe_load((out / f"{stage}.yaml").read_text())
+        assert isinstance(record, dict)
+        assert record["data_config"]["targets"] == made
+        assert record["run"]["stages"] == list(STAGES[list(STAGES).index(stage) :])
+        assert "handoff" not in record["run"]
+
+    # Trained again without preprocessing: the stage does not run, so its file, which exists
+    # by now, is laid over before the first stage.
+    again = tmp_path / "again"
+    _run(tiny, again, str(both), "--set", "run.stages=train")
+    assert not (again / "preprocess.yaml").exists()
+    repeated = yaml.safe_load(
+        (again / "fold_0" / "lightning_logs" / "version_0" / "hparams.yaml").read_text()
+    )
+    assert isinstance(repeated, dict)
+    assert repeated["data_config"]["targets"] == made
 
 
 @pytest.mark.filterwarnings("ignore")
@@ -1816,3 +1984,68 @@ def test_swap_matrix_resolves_noise_floor_per_fold(task_structure):
         assert isinstance(loss, DifferentialCountLoss)
         assert loss.delta_count_pseudocount == 3 * scale
     assert original.loss_args == block["loss_args"]
+
+
+def test_consumed_hand_off_is_independent_of_file_spelling(tmp_path):
+    for files in ("tracks.yaml", ["tracks.yaml"], ["${run.dir}/tracks.yaml"]):
+        record = {"run": {"dir": str(tmp_path), "handoff": {"preprocess": files}}}
+        tool.write_record(tmp_path, "train", record, ["train"], 0, True)
+        assert "handoff" not in load_experiment([tmp_path / "train.yaml"])["run"]
+
+
+def test_hand_off_checks_only_new_files_and_protects_resolved_run(tmp_path):
+    old = _write(tmp_path / "earlier.yaml", {"data_config": {"target_scale": 1}})
+    new = _write(tmp_path / "now.yaml", {"data_config": {"input_len": 32}})
+    record, _ = tool.lay_over([], [str(old)], load_experiment([]))
+    old.unlink()
+    _, merged = tool.lay_over(
+        ["data_config.input_len=64"],
+        [str(new)],
+        record,
+        written_after=new.stat().st_mtime,
+    )
+    assert merged["data_config"] == {"target_scale": 1, "input_len": 64}
+    protocol = _write(
+        tmp_path / "run.yaml",
+        {
+            "run": {"train": {"devices": "${data_config.target_scale}"}},
+            "data_config": {"target_scale": 1},
+        },
+    )
+    _write(new, {"data_config": {"target_scale": 2}})
+    with pytest.raises(ValueError, match="cannot change run"):
+        tool.lay_over([], [str(new)], load_experiment([protocol]))
+
+
+def test_multitask_input_step_replays_without_the_source_json(tiny, tmp_path):
+    spec = tmp_path / "targets.json"
+    spec.write_text(
+        json.dumps(
+            {
+                task: {
+                    "bigwig": str(tiny["root"] / f"{task}.bw"),
+                    "peaks": str(tiny["root"] / "peaks.bed"),
+                }
+                for task in TASKS
+            }
+        )
+    )
+    out = tmp_path / "multi"
+    _run(
+        tiny,
+        out,
+        str(Path(__file__).parents[1] / "examples/configs/multitask/inputs.yaml"),
+        "--set",
+        f"preprocess.tracks.targets-json={spec}",
+    )
+    config = load_experiment([out / "train.yaml"])
+    spec.unlink()
+    (out / "inputs/tracks.yaml").unlink()
+    assert "handoff" not in config["run"]
+    recorded = resolve_references(config)
+    bed = Path(recorded["sampler_config"]["sampler_args"]["intervals_path"])
+    assert bed.is_file() and bed.read_text() == (tiny["root"] / "peaks.bed").read_text()
+    assert (
+        experiment_config(recorded).model_config_.model_args["output_channels"] == TASKS
+    )
+    assert (out / "fold_0/model.pt").is_file()

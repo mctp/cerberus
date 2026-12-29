@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   adapter is introduced.
 
 ### Added
+- Added `prepare_multitask` to prepare named tracks and persistent BEDs through
+  `run.handoff`.
 - Added `cerberus.fold_pairs` and `model_config.loss_args.noise_floor` for
   split-specific training statistics.
 - Added seven single-task training presets for `tools/run_experiment.py` under
@@ -22,6 +24,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   training scripts remain available.
 - Added a searchable workflow map linking experiment components to their
   configuration, source files, output types and tests.
+- **`run.handoff`: a stage hands what it writes to the stages after it, so
+  preprocessing and training run in one invocation.** A step's output can be a
+  configuration file (`tools/scatac_normalize_pseudobulk.py` writes
+  `data_config.yaml`: the normalized tracks and their fitted `target_scale`).
+  `run.handoff` names such a file by the stage that writes it, and
+  `tools/run_experiment.py` lays it over the configuration when that stage has
+  finished, as if it had been passed after the files of the command line, with
+  the `--set` overrides applied again on top. The entry refuses a hand-off file
+  that was not written, one that is older than the stage that was to write it,
+  one that changes `run`, `seed` or the stages, and one whose targets are not
+  the targets of the configuration (a target of one and not the other would be
+  trained on a track the stage never wrote, or add a task the configuration
+  does not ask for). A hand-off file of a stage that the invocation does not
+  run was written earlier and is laid over before the first stage, so the same
+  configuration trains again with `--set run.stages=train`. When a hand-off
+  reaches training, the five blocks, the fold indices and the already-trained
+  check wait until it has been laid over; the `run` block and its precision
+  preset, the steps and their flags, the references and the stages are checked
+  before the first stage as before. Each `<stage>.yaml` holds the values that
+  were handed over and drops the hand-off entries already laid over, so a
+  recorded run repeats without reading those files again.
 - **The tool contract, and the flags of every step checked before the first
   stage.** Every tool that runs as a step exposes `build_parser()` (it opens
   no file) and `main(argv=None)`. `tools/run_experiment.py` gives the

@@ -479,7 +479,11 @@ stages around training, and the checks the entry runs before anything starts.
 `run.multi`. With three folds these are `(0, 1)`, `(1, 2)` and `(2, 0)`.
 
 Use `cerberus.load_fold_config(Path("runs/demo/fold_0"))` to read the
-configuration of the exported weights during an extension.
+configuration of the exported weights during an extension. The runner
+reads each stage's new hand-offs with `cerberus.read_experiment_files`,
+merges them into the in-memory record and reapplies CLI overrides.
+An earlier hand-off can be moved after it was consumed without changing
+later stages. The runner still checks the task names, run settings and seed.
 
 ### Choosing the fold partition
 
@@ -2350,6 +2354,7 @@ four rows are steps of the `preprocess` stage; the rest are keys of the training
 |---|---|---|
 | Signal tracks from scATAC fragments | ✓ Tn5 insertion sites<br>✓ fragment coverage<br>◐ `paired-insertion`: offered, fails in the SnapATAC2 backend<br>✓ Tn5 shift: default, none, custom<br>✓ blacklist<br>✓ raw, CPM, RPKM, BPM | step `scatac_pseudobulk`: `counting-strategy`, `shift-left`, `shift-right`, `no-shift`, `blacklist`, `normalization`, `groupby`, `groups` |
 | Peak set | ✓ shared consensus with median summit in `tools/_tracks_cli.py`<br>✓ `cerberus.iter_peak_rows` reads BED, unambiguous MACS and declared narrowPeak rows for merging, training and evaluation<br>◐ per-group peak calling requires `macs3` | step `scatac_pseudobulk`: `call-peaks`, `peak-qvalue`, `no-merge` |
+| Multi-task inputs | ✓ normalize and sort channel names in `tools/_multitask_inputs.py`<br>✓ three legacy trainers share reference, track and sampler construction.<br>✓ reuse a shared BED as supplied, or merge per-task peaks into a persistent consensus with summit-aware windows | step `prepare_multitask` with `targets-json`, optional `peaks` and `output`. See `examples/configs/multitask/inputs.yaml` |
 | Track normalization | ✓ constitutive-anchor weights fitted on the training folds or on all peaks<br>✓ anchor set per group or shared<br>✓ reference max, median, mean<br>✓ the normalized tracks and the fitted `target_scale` are written as `data_config.yaml`, a configuration file for the next invocation<br>◐ tracks that were CPM already (`input-scale: cpm`): `target_scale` is not known, and the file names the tracks only<br>◐ fitted for one split: with `run.multi`, the training folds of the other folds differ from the ones the fit used | step `scatac_normalize_pseudobulk`: `fit-peaks`, `anchor-set`, `reference-strategy`, and the fold flags as references to `genome_config` |
 | Signal tracks from bulk ATAC | ✓ Tn5 insertion sites from BAMs, in the layout of `scatac_pseudobulk` (one BigWig of raw counts per group, its peaks, the consensus set, `group_summary.tsv` with the library sizes and `insertion_qc.json`), so the normalization step reads it as it reads a pseudobulk directory<br>✓ several BAMs per group are pooled; blacklist; `mapq`; the shift of each strand<br>✓ the chromosomes to read are named (`chrom-sizes`, `species`, `chroms`), and only the positions that have an insertion are held, so a genome of contigs is neither read by surprise nor dense in memory<br>✓ a rerun keeps the groups that finished and redoes a group whose track is there without its peaks or its summary row<br>✓ peaks with MACS3 on the insertion sites, or the peaks that came with the data<br>◐ read coverage from BAM (`bamCoverage`, no Tn5 shift): a shell step, which the entry cannot check before it runs<br>◐ one process per run: a panel of large BAMs is read one BAM at a time | step `bulk_insertions`: `bam` (`NAME=FILE`, once per BAM), `chrom-sizes` or `species`, `chroms`, `blacklist`, `mapq`, `shift-forward`, `shift-reverse`, `call-peaks`, `peaks`, `peak-qvalue`, `macs-genome-size`, `no-merge`, `overwrite`.<br>Or: step `preprocess_bam_bed_for_cerberus`; its repeated flags go in `args: [--bam, r1.bam, --bed, peaks.bed]` |
 | Genome | ✓ human and mouse through the `species` short form<br>✓ any genome in the full form | `genome_config.species` with `fasta_path`, or `allowed_chroms` + `chrom_sizes` |
@@ -2445,7 +2450,7 @@ the tool contract (`tests/test_tool_contract.py`). On a small synthetic genome t
   left (`run.train.resume`);
 - normalizes the tracks in a `preprocess` invocation and trains on them in the next one, from
   the `data_config.yaml` the step wrote; runs all four stages in one invocation through
-  `run.handoff`, and refuses a hand-off file that was not written, one older than its stage,
+  `run.handoff`, applies each stage's files once, and refuses a hand-off file that was not written, one older than its stage,
   one whose targets are not the configuration's, one that would move the run and one that
   would add a stage; and refuses a fold that is already trained unless the run is continued;
 - trains a FiLM-conditioned Pomeranian behind a bias branch and runs the metrics and the
@@ -6122,6 +6127,7 @@ from .experiment import (
     dump_experiment,
     experiment_config,
     load_experiment,
+    read_experiment_files,
     resolve_references,
     selected_stages,
     step_arguments,
@@ -6341,6 +6347,7 @@ __all__ = [
     "load_fold_config",
     "fold_log_dir",
     "trained_folds",
+    "read_experiment_files",
     "dump_experiment",
     "resolve_references",
     "experiment_config",

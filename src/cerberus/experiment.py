@@ -91,6 +91,12 @@ class RunConfig(BaseModel):
     #: ``num_workers``, ``in_memory``, ``val_batch_size``, ``precision`` (``full``, ``mps`` or
     #: ``bf16``), ``accelerator``, ``devices`` and any ``pytorch_lightning.Trainer`` argument.
     train: dict[str, Any] = Field(default_factory=dict)
+    #: Configuration files that a stage of this run writes, by the stage that writes them
+    #: (``{preprocess: [.../data_config.yaml]}``). When the stage has finished, they are laid
+    #: over the configuration, as if they had been passed after the files of the command line,
+    #: and the overrides are applied again on top. Files of a stage that this invocation does
+    #: not run are laid over before the first stage, and must already exist.
+    handoff: dict[str, list[str]] = Field(default_factory=dict)
 
     @field_validator("stages", mode="before")
     @classmethod
@@ -104,6 +110,26 @@ class RunConfig(BaseModel):
     def _known(cls, value: list[str] | None) -> list[str] | None:
         if value is not None and (not value or set(value) - set(STAGES)):
             raise ValueError(f"expected one or more of {list(STAGES)}, got {value}")
+        return value
+
+    @field_validator("handoff", mode="before")
+    @classmethod
+    def _one_file(cls, value: Any) -> Any:
+        if isinstance(value, Mapping):
+            return {
+                stage: [files] if isinstance(files, str) else files
+                for stage, files in value.items()
+            }
+        return value
+
+    @field_validator("handoff")
+    @classmethod
+    def _written_by_a_stage(cls, value: dict[str, list[str]]) -> dict[str, list[str]]:
+        unknown = sorted(set(value) - set(STAGES))
+        if unknown:
+            raise ValueError(
+                f"{unknown} do not name a stage; expected one or more of {list(STAGES)}"
+            )
         return value
 
     @field_validator("train")
@@ -226,13 +252,34 @@ def step_arguments(step: Mapping[str, Any]) -> list[str]:
     return arguments
 
 
+def read_experiment_files(paths: Sequence[str | Path]) -> dict[str, Any]:
+    """Merge YAML files in order, before defaults, overrides and validation."""
+    experiment: dict[str, Any] = {}
+    for path in paths:
+        logger.debug("Reading configuration file %s", path)
+        try:
+            text = Path(path).read_text()
+            loaded = yaml.load(text, Loader=_Loader)
+        except yaml.YAMLError as error:
+            raise ValueError(f"{path}: {error}") from error
+        if not isinstance(loaded, Mapping):
+            raise ValueError(f"{path} does not hold a YAML mapping")
+        experiment = _merge(experiment, loaded)
+    return experiment
+
+
 def load_experiment(
-    paths: Sequence[str | Path], overrides: Sequence[str] = ()
+    paths: Sequence[str | Path] | Mapping[str, Any],
+    overrides: Sequence[str] = (),
+    *,
+    overlay: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Merge configuration files in order, then apply ``key=value`` overrides.
 
     - Files: each file is laid over the ones before it. Mappings merge key by key; any other
       value (a number, a list) replaces the earlier one. Merging never removes a key.
+    - A previously loaded record can replace the file list for a later stage.
+    - An optional pre-parsed hand-off (``overlay``) is merged after the files.
     - Overrides: ``"dotted.key=value"`` replaces whatever is at that key, a whole mapping
       included. The value is read as YAML: ``10``, ``1e-5``, ``true``, ``null``, ``[a, b]`` and
       ``{k: v}`` keep their types, anything else is a string.
@@ -253,17 +300,14 @@ def load_experiment(
         key, separator, _ = override.partition("=")
         if not separator or not key:
             raise ValueError(f"Expected key=value, got {override!r}")
-    experiment: dict[str, Any] = {}
-    source = ""
+    experiment = (
+        _merge({}, paths)
+        if isinstance(paths, Mapping)
+        else read_experiment_files(paths)
+    )
+    if overlay is not None:
+        experiment = _merge(experiment, overlay)
     try:
-        for path in paths:
-            source = str(path)
-            logger.debug("Reading configuration file %s", path)
-            with open(path) as handle:
-                loaded = yaml.load(handle, Loader=_Loader)
-            if not isinstance(loaded, Mapping):
-                raise ValueError(f"{path} does not hold a YAML mapping")
-            experiment = _merge(experiment, loaded)
         for source in overrides:
             key, _, text = source.partition("=")
             _set(experiment, key, yaml.load(text, Loader=_Loader))
