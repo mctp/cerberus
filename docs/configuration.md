@@ -1,12 +1,21 @@
 # Configuration
 
-Single-task and multitask experiments share [five files](usage.md#shared-training-files)
-in `examples/configs/`. Choose the model in `model.yaml`, set the window and
-folds in `data.yaml`, and set sampling, optimization and runtime options in
-`sampler.yaml`, `train.yaml` and `run.yaml`. The reference and target files
-in `inputs/` contain paths only. Supply one target for `single` or two or
-more for `multitask`. See [training settings by model](training_settings.md)
-to reproduce an older experiment.
+Start with the [shared YAML files](usage.md#shared-training-files) in
+`examples/configs/`. Set your reference and dataset paths in `inputs/`.
+Supply one target for `single` or at least two for `multitask`.
+
+| To change | Training block | File |
+|---|---|---|
+| [Model and objective](#model-configuration) | `model_config` | `model.yaml` |
+| [Reference genome and folds](#reference-genome-and-folds) | `genome_config` | `data.yaml` |
+| [Tracks and windows](#tracks-and-windows) | `data_config` | `data.yaml` |
+| [Sampling regions](#sampling-regions) | `sampler_config` | `sampler.yaml` |
+| [Optimizer and schedule](#training-settings) | `train_config` | `train.yaml` |
+
+Set the output directory and [runtime options](#runtime-settings) in `run.yaml`.
+The examples below show the blocks after merging the files. To reproduce an
+older experiment, see [training settings by model](training_settings.md).
+For notebooks and scripts, see the [Python API](#python-api).
 
 ## Model configuration
 
@@ -23,10 +32,10 @@ model_config:
   metrics: auto
 ```
 
-The protocol supplies the target names, input length, output length, bin size and
-target scale. Use DNA input (`use_sequence: true`, `inputs: {}`). The recipe supplies
-the optimizer, schedule and checkpoint monitor. Choosing a backbone leaves these
-settings unchanged. Adjust the protocol explicitly when the new model needs it.
+Use DNA input (`use_sequence: true`, `inputs: {}`). Changing the backbone
+leaves the target names, windows, bin size, target scale and optimizer settings
+unchanged. Check the [model requirements](#backbones-and-automatic-choices)
+before switching.
 
 For example, after setting the paths in `inputs/`, preview Gopher on the
 same targets with 4 bp bins. The final comments in the preview show the resolved
@@ -212,11 +221,268 @@ block with the complete class-path block from a saved run. It supplies `name`,
 and optional `count_pseudocount`, `pretrained` and `freeze`. Mixing the two forms
 in one block is an error.
 
-For Python callers, `ModelSelection` validates the same YAML options.
-`for_data(data_config, sampler_config)` returns the resolved `ModelConfig`
-used by the trainer. The runner does this automatically. To inspect the class
-choices alone, use `expand(targets, log_transform=False)` with the protocol's
-target transform. This skips window and sampler checks.
+`compare_runs` compares requested settings between two selector files, including
+inactive options. It expands the selection when comparing it with a class-path
+record. Use the fold's `hparams.yaml` to compare resolved per-fold settings.
+
+## Reference genome and folds
+
+Set the assembly name and the path to the indexed FASTA. Keep its `.fai`
+file beside it. Use `exclude_intervals` to name BED files of regions to skip.
+
+```yaml
+genome_config:
+  name: hg38
+  fasta_path: /path/to/hg38.fa
+  species: human
+  exclude_intervals: {blacklist: /path/to/blacklist.bed}
+  fold_type: chrom_partition
+  fold_args: {k: 5, test_fold: 0, val_fold: 1}
+```
+
+With `species: human` or `species: mouse`, the runner reads chromosome sizes
+from the index and uses the autosomes, X and Y by default. Set `allowed_chroms`
+to restrict that list. For another species, omit `species` and supply
+`allowed_chroms`, `chrom_sizes` and `exclude_intervals` explicitly.
+
+### Fold strategies
+
+`fold_args.k` sets the number of folds. An example belongs to the fold that
+contains its centre. A single run defaults to test fold 0 and validation fold
+`(test_fold + 1) % k`. With multiple folds, choose distinct test and validation
+folds. Set `run.multi: true` to use each fold once for testing, with the next
+fold for validation. Prediction uses the split saved with each model.
+
+- `chrom_partition` distributes whole chromosomes among folds, balancing
+  their total lengths. Each chromosome belongs to one fold.
+- `bed_partition` takes a four-column BED file with `chrom`, `start`, `end`
+  and `fold_id`. Use IDs from `0` to `k - 1` or Borzoi labels such as `fold3`.
+  The file can be gzip-compressed.
+
+```yaml
+genome_config:
+  fold_type: bed_partition
+  fold_args: {k: 8, path: /path/to/folds.bed.gz, test_fold: 3, val_fold: 4}
+```
+
+Regions in the same fold may overlap. Regions in different folds must be
+disjoint. Unassigned centres drop out of all splits. To prevent overlapping
+sequence windows across folds, leave a gap of at least
+`input_len + 2 * max_jitter` bp. The [Python API](#use-the-bundled-folds)
+shows how to locate the bundled human and mouse BED files.
+
+## Tracks and windows
+
+Use `inputs: {}` and `use_sequence: true` for DNA-only input. Give each target
+a unique name. Cerberus sorts these names to determine output channel order.
+The example below uses two targets for a multitask model.
+
+```yaml
+data_config:
+  inputs: {}
+  targets: {B_cell: /path/to/B_cell.bw, T_cell: /path/to/T_cell.bw}
+  use_sequence: true
+  encoding: ACGT
+  input_len: 2114
+  output_len: 1000
+  output_bin_size: 1
+  max_jitter: 256
+  reverse_complement: true
+  log_transform: false
+  target_scale: 1.0
+```
+
+| Setting | How to choose it |
+|---|---|
+| `inputs`, `targets` | Map names to BigWig files for continuous signal, or BigBed, BED or gzipped BED files for binary intervals. |
+| `input_len`, `output_len` | Set the input and target window lengths in bp to match the model. |
+| `output_bin_size` | Use `1` for base resolution or a larger bin size to pool the target signal. |
+| `max_jitter` | Set the largest training shift in bp in either direction. Use `0` to disable it. |
+| `target_scale`, `log_transform` | Multiply targets by `target_scale` before the optional `log(1 + x)` transform. Use `1.0` for no scaling. |
+| `target_fit`, `target_fit_id` | Keep the metadata path and ID supplied with fitted tracks. Training checks the fit against the selected tracks and split. Omit both for raw tracks. |
+
+### Reverse-complement channel swaps for stranded tracks
+
+With `reverse_complement: true`, the default `reverse_complement_mode: random`
+samples one orientation per region each epoch. Use `paired` to include both
+orientations and double only the training split.
+
+For stranded targets, reverse positions and swap channels. Replace the
+target mapping above and declare the pair as shown below.
+
+```yaml
+data_config:
+  targets: {plus: /path/to/plus.bw, minus: /path/to/minus.bw}
+  reverse_complement: true
+  reverse_complement_target_channel_pairs: [[plus, minus]]
+```
+
+Use `reverse_complement_input_channel_pairs` for stranded input tracks.
+Each name may appear in only one pair. Pair order is symmetric. DNA channels
+are handled automatically.
+
+## Sampling regions
+
+Set `padded_size` to at least `input_len + 2 * max_jitter`. For the windows
+above, that is `2114 + 2 × 256 = 2626` bp.
+
+```yaml
+sampler_config:
+  sampler_type: peak
+  padded_size: 2626
+  sampler_args:
+    intervals_path: /path/to/peaks.bed
+    background_ratio: 0.0
+```
+
+### Sampler arguments
+
+| `sampler_type` | What to put in `sampler_args` |
+|---|---|
+| `peak` | Set `intervals_path` to the peaks BED file. Set `background_ratio` to `0.0` for peaks alone or `1.0` for one complexity-matched background per peak. |
+| `negative_peak` | Supply the same keys as `peak` and a positive ratio to sample only background regions. |
+| `peak_fixed_background` | Supply `intervals_path` and `background_intervals_path` for separate peak and background BED files. |
+| `interval` | Supply `intervals_path` for a fixed list of regions. |
+| `sliding_window` | Set `stride` to the distance in bp between windows, for example `50`. |
+| `random` | Set `num_intervals` to the number of regions to draw, for example `10000`. |
+
+See [Samplers and randomness](samplers.md) for resampling and
+[custom complexity matching](samplers.md#complexitymatchedsampler).
+
+## Training settings
+
+Set the batch size, optimizer, schedule and stopping criteria in `train_config`.
+These example values give Adam a fixed learning rate and select the checkpoint
+with the lowest validation loss.
+
+```yaml
+train_config:
+  batch_size: 32
+  max_epochs: 50
+  patience: 10
+  optimizer: adam
+  learning_rate: 1.0e-3
+  weight_decay: 0.0
+  adam_eps: 1.0e-7
+  filter_bias_and_bn: true
+  scheduler_type: default
+  scheduler_args: {}
+  reload_dataloaders_every_n_epochs: 0
+  checkpoint_monitor: val_loss
+  checkpoint_mode: min
+```
+
+| Setting | How to choose it |
+|---|---|
+| `optimizer`, `optimizer_args` | Choose a timm optimizer or `muon_adamw`. For Muon, supply `muon_lr` and `muon_weight_decay`. Optional `muon_momentum` and `muon_exclude` control momentum and which modules stay on AdamW. |
+| `adam_eps`, `filter_bias_and_bn` | Set Adam's epsilon explicitly. Use `1.0e-7` to match Keras Adam. Enable filtering to exclude biases and batch normalization parameters from weight decay. |
+| `scheduler_type`, `scheduler_args` | `default` keeps the learning rate fixed. Choose a timm schedule or `warmup_cosine` with `warmup_epochs`, `start_factor`, `min_lr` and `constant_groups`. |
+| `gradient_clip_val`, `ema_decay` | Both default to `null`. Set a positive clipping threshold or a decay between 0 and 1 to use moving-average weights for validation, checkpoints and export. |
+| `reload_dataloaders_every_n_epochs` | Use `0` to keep the loaders or a positive epoch interval to reload them. |
+| `patience`, `checkpoint_monitor`, `checkpoint_mode` | Set how many validation checks to wait for improvement. Defaults for checkpoint selection are `val_loss` and `min`. Use `max` for a correlation. The latest complete epoch is saved separately in `last.ckpt`. |
+
+For a trainable loss, set `loss_lr`, `loss_momentum` and `loss_weight_decay`
+in `optimizer_args` for its separate SGD optimizer. See [Cherimoya](models.md#cherimoya-native)
+for an example.
+
+## Runtime settings
+
+Use `run.train` for hardware and data loading. You can also set
+`matmul_precision`, `compile` and `run_test` here.
+
+```yaml
+run:
+  dir: runs/example
+  multi: false
+  train:
+    devices: 1
+    precision: full
+    num_workers: 8
+    in_memory: false
+```
+
+### Loading data into memory
+
+Leave `in_memory: false` for quick checks or when the data exceeds available
+RAM. Set it to `true` for longer runs that fit in memory. The following
+benchmark illustrates the trade-off. Actual times depend on the data and hardware.
+
+| Mode | Setup time | Throughput (examples/s) |
+|---|---|---|
+| Disk-based | ~0.2 s | ~2,000 |
+| In-memory | ~100 s | ~16,000 |
+
+## Choosing `count_pseudocount`
+
+Set `model_config.count_pseudocount` in scaled units, after multiplying
+coverage by `data_config.target_scale`. A value of `1.0` with `target_scale: 1.0`
+gives `log(1 + count)` for an absolute log-count loss. For a value equivalent
+to one read, use the [Python helper](#calculate-pseudocounts) with your read
+length, bin size and coverage units.
+
+In legacy training tools such as `tools/train_bpnet.py`, `--pseudocount-reads`
+takes precedence over `--count-pseudocount`. Specify `--read-length` and
+`--input-scale` (`raw` or `cpm`). CPM also requires `--total-reads`.
+
+For log-fold changes, a pseudocount pulls low-coverage ratios toward one.
+To estimate a noise floor from the training fold, add `noise_floor` to the
+`loss_args` of a compatible objective.
+
+```yaml
+model_config:
+  loss_args:
+    noise_floor: {quantile: 0.1, n_samples: 2000}
+```
+
+Cerberus takes the largest per-channel quantile of scaled counts. Omit
+`noise_floor` to keep a fixed value. An explicit `delta_count_pseudocount`
+stays independent. Poisson and negative binomial losses use raw log counts.
+A positive pseudocount still protects their log-count metrics at zero coverage.
+
+## Freezing Parameters
+
+List exact module or parameter paths in `model_config.freeze`. Cerberus applies
+the rules once after loading any pretrained weights. A module path freezes the
+whole subtree. By default, it also disables dropout and stops batch normalization
+updates there. Set `eval_mode: false` on that rule to keep training behavior.
+A parameter path freezes just that parameter. Unknown paths raise an error.
+
+To tune only BPNet's count head, freeze its trunk and profile head.
+
+```yaml
+model_config:
+  backbone: bpnet
+  task_structure: single
+  freeze:
+    - {pattern: iconv}
+    - {pattern: res_layers}
+    - {pattern: profile_conv}
+```
+
+A rule such as `{pattern: iconv.weight}` freezes just one parameter.
+See [Models](models.md) for the module paths of each architecture.
+
+**Interaction with DDP.** A freeze that matches parameters promotes
+`ddp_find_unused_parameters_false` to `ddp_find_unused_parameters_true`.
+In Phase 2, both differential trainers also enable unused-parameter
+detection for a multi-device `auto` strategy. Their count-only loss leaves
+the profile head unused even without a freeze. Single-device `auto` and
+other explicit strategies are unchanged.
+
+### Static freezing
+
+Use a training callback for scheduled unfreezing or to train only one part of
+a frozen branch. For example, `--accessibility-count-head-only` in
+`tools/train_chrombpnet_multitask_differential.py` re-enables the accessibility
+count head when fitting starts.
+
+## Python API
+
+### Load a training configuration
+
+Set the paths in the example files first. Load the YAML files in the same
+order as on the command line, resolve references and read the training blocks.
+Use `config.model_config_` in Python and `model_config` in YAML.
 
 ```python
 from pathlib import Path
@@ -227,16 +493,165 @@ cfg = Path("examples/configs")
 files = [cfg / f"{part}.yaml" for part in ("data", "sampler", "model", "train", "run")]
 # Set the indexed FASTA, BigWig and BED paths in the input files first.
 files += [cfg / "inputs/hg38.yaml", cfg / "inputs/atac_multitask.yaml"]
-config = experiment_config(resolve_references(load_experiment(files)))
+experiment = resolve_references(load_experiment(files))
+config = experiment_config(experiment)
 model = config.model_config_
 print(model.model_cls, model.loss_cls, model.metrics_cls)
 ```
 
-`compare_runs` compares requested settings between two selector files, including
-inactive options. It expands the selection when comparing it with a class-path
-record. Use the fold's `hparams.yaml` to compare resolved per-fold settings.
+The runner resolves the short model form automatically. To resolve it
+yourself, use `ModelSelection` with the same data and sampler settings.
 
-## Experiment components
+```python
+from cerberus import ModelSelection
+
+selection = ModelSelection.model_validate(experiment["model_config"])
+resolved = selection.for_data(config.data_config, config.sampler_config)
+```
+
+To inspect just the class choices, call
+`selection.expand(config.data_config.targets, log_transform=config.data_config.log_transform)`.
+This skips the window and sampler checks.
+
+### Copy, validate and serialize
+
+Read fields as attributes. Use `model_copy` for trusted changes. Copy the
+nested block first, then replace it in a copy of the parent configuration.
+
+```python
+train = config.train_config.model_copy(update={"learning_rate": 1e-4})
+updated = config.model_copy(update={"train_config": train})
+print(updated.train_config.learning_rate)
+```
+
+`model_copy` skips validation of updates. For edited or external values,
+validate the complete mapping. Use `by_alias=True` to preserve the YAML key
+`model_config` when exporting the five resolved blocks.
+
+```python
+from cerberus import CerberusConfig
+
+settings = updated.model_dump(mode="json", by_alias=True)
+settings["data_config"]["max_jitter"] = 0
+checked = CerberusConfig.model_validate(settings)
+```
+
+For the schema and validation rules, see the [architecture plan](experiment_components.md#configuration-schema-and-validation).
+
+### Set freeze rules in Python
+
+Import the configuration classes directly from `cerberus`. For example,
+to freeze the first convolution and profile head of a single-task BPNet,
+use the resolved BPNet model settings with these rules.
+
+```python
+from cerberus import FreezeSpec, ModelConfig
+
+def freeze_bpnet_layers(bpnet: ModelConfig) -> ModelConfig:
+    rules = [FreezeSpec(pattern="iconv"), FreezeSpec(pattern="profile_conv")]
+    return bpnet.model_copy(update={"freeze": rules})
+```
+
+### Use the bundled folds
+
+Use `fold_bed_path` to locate the bundled human or mouse Borzoi eight-fold
+definitions (196,608 bp windows). The example assumes an indexed `hg38.fa`.
+
+```python
+from cerberus import create_genome_config, fold_bed_path
+
+genome_config = create_genome_config(
+    name="hg38",
+    fasta_path="hg38.fa",
+    species="human",
+    fold_type="bed_partition",
+    fold_args={
+        "k": 8,
+        "path": str(fold_bed_path("human")),
+        "test_fold": 3,
+        "val_fold": 4,
+    },
+)
+```
+
+Use `cerberus.standard_chrom_sizes(chrom_sizes, species)` to select the same
+standard chromosomes from a BigWig header without opening the FASTA.
+
+### Calculate pseudocounts
+
+For an absolute count loss, convert reads to scaled coverage. For CPM tracks,
+use `input_scale="cpm"` and supply `total_reads`.
+
+```python
+from cerberus import resolve_read_coverage_pseudocount
+
+count_pseudocount = resolve_read_coverage_pseudocount(
+    reads_equiv=1.0,
+    read_length=150,
+    bin_size=1,
+    target_scale=1.0,
+    input_scale="raw",      # "cpm" requires total_reads
+)
+```
+
+For a log-fold-change loss, estimate the noise floor with a `datamodule`
+that has already been set up for training.
+
+```python
+from cerberus import resolve_noise_floor_pseudocount
+
+delta_count_pseudocount = resolve_noise_floor_pseudocount(
+    datamodule,
+    quantile=0.10,          # 10th percentile per channel
+    seed=42,                # reproducible across runs
+)
+```
+
+### Build a custom sampler
+
+For `complexity_matched`, pass two `SamplerConfig` instances as the target
+and candidate samplers. Choose the matching metrics and candidate ratio
+in `sampler_args`.
+
+```python
+from cerberus import SamplerConfig
+
+size = config.sampler_config.padded_size
+matched = SamplerConfig(
+    sampler_type="complexity_matched",
+    padded_size=size,
+    sampler_args={
+        "target_sampler": SamplerConfig(
+            sampler_type="interval", padded_size=size,
+            sampler_args={"intervals_path": "peaks.bed"},
+        ),
+        "candidate_sampler": SamplerConfig(
+            sampler_type="random", padded_size=size,
+            sampler_args={"num_intervals": 100000},
+        ),
+        "bins": 100,
+        "candidate_ratio": 1.0,
+        "metrics": ["gc", "dust", "cpg"],
+    },
+)
+```
+
+### Data loading and prediction
+
+Pass these options when constructing `CerberusDataModule`.
+
+| Argument | Default | Effect |
+|---|---|---|
+| `pin_memory` | `True` | Pins DataLoader memory for GPU transfers. Disabled automatically on MPS. |
+| `persistent_workers` | `True` | Keeps workers between epochs when `num_workers > 0`. |
+| `multiprocessing_context` | `None` | Selects a process start method, such as `"spawn"`, `"fork"` or `"forkserver"`. |
+
+For prediction, pass `use_folds` (for example, `["test"]`) and `stride` to
+`predict_to_bigwig`. For `ModelEnsemble.predict_intervals`, choose
+`aggregation="model"` (default) or `"interval+model"`.
+See [Prediction](prediction.md) for complete examples.
+
+### Experiment components
 
 Use the [workflow map](workflow_map.html) to choose components and the
 [output contracts](experiment_components.md#output-contracts) to check compatibility.
@@ -284,532 +699,3 @@ and basis, such as `delta_profile_window_sum` to `profile_window_sum` and `pairw
 Check what each model predicts before comparing branches. A model without a bias branch
 predicts accessibility as its total. A bias-factorized model includes bias in its total,
 so equal `branch: total` settings can refer to different signals.
-
-## Python configuration reference
-
-The runner validates the five training blocks with frozen Pydantic models. In
-Python, read `config.model_config_` with the trailing underscore because
-Pydantic reserves `model_config`. YAML always uses `model_config`.
-
-### Mutating Frozen Configs
-
-All config objects are frozen. To create a modified copy, use `model_copy(update=...)`:
-
-```python
-# Derive a config with a different learning rate
-new_train = train_config.model_copy(update={"learning_rate": 1e-4})
-
-# Override a nested config in CerberusConfig
-new_cerberus = cerberus_config.model_copy(
-    update={"data_config": cerberus_config.data_config.model_copy(update={"max_jitter": 0})}
-)
-```
-
-## GenomeConfig
-
-Defines the reference genome and cross-validation strategy.
-
-```python
-class GenomeConfig(BaseModel):
-    # Name of the genome assembly (e.g., "hg38")
-    name: str
-
-    # Path to the FASTA file
-    fasta_path: Path
-
-    # Dictionary mapping chromosome names to their lengths
-    chrom_sizes: dict[str, int]
-
-    # Dictionary mapping names to BED file paths of regions to exclude
-    # (e.g., blacklists, gaps). Paths are resolved via parse_hparams_config.
-    exclude_intervals: dict[str, Path]
-
-    # Cross-validation strategy: "chrom_partition" or "bed_partition".
-    fold_type: str
-
-    # Arguments for the fold strategy (plain dict).
-    # For "chrom_partition": {"k": 5, "test_fold": 0, "val_fold": 1}
-    # For "bed_partition":    {"k": 8, "path": "folds.bed", "test_fold": 3, "val_fold": 4}
-    # test_fold and val_fold can be omitted if passed directly to
-    # CerberusDataModule or train_single. Without either, train_single holds out
-    # fold 0 for testing and the fold after the test fold for validation
-    # (cerberus.resolve_folds).
-    fold_args: dict[str, Any]
-
-    # List of chromosome names to include (e.g., ["chr1", ..., "chrX"])
-    allowed_chroms: list[str]
-```
-
-### Fold strategies
-
-`fold_type` selects how the genome is partitioned into the `k` cross-validation
-folds. The fold containing an example's centre owns it. Unassigned centres
-are excluded from training. For a single run, `cerberus.resolve_folds`
-defaults to test 0 and validation `(test + 1) % k`. You may set another
-validation fold. With `k > 1` it must differ from test. Multi-fold runs
-rotate all pairs. Prediction reads the split recorded by each model.
-
-- **`"chrom_partition"`** — whole chromosomes are greedily distributed into `k`
-  size-balanced folds. Avoids train/test sequence leakage because folds never
-  share a chromosome. `fold_args`: `{"k": int, "test_fold": int, "val_fold": int}`.
-
-- **`"bed_partition"`** — folds are defined by a 4-column BED file
-  `(chrom, start, end, fold_id)`, where `fold_id` is an integer in `[0, k)` (a
-  Borzoi-style `fold<N>` label is also accepted). The file may be gzipped.
-  This enables finer, region-level cross-validation that uses more of the
-  genome. `fold_args`: `{"k": int, "path": str, "test_fold": int, "val_fold": int}`.
-
-  Rules and guarantees:
-
-  - Regions of **different** folds must be disjoint (validated at load — an
-    overlap raises `ValueError`). Regions **within** one fold may overlap
-    freely (e.g. dense sliding windows).
-  - The genome need not be fully covered. An example whose centre falls in an
-    inter-fold gap (a deliberate buffer, or simply uncovered genome) is
-    **dropped** from train/val/test rather than leaking into training.
-  - To eliminate sequence leakage at fold seams, separate regions of different
-    folds by a buffer of at least `input_len + 2 * max_jitter` bp.
-
-  `create_genome_config` builds folds on the species' standard chromosomes
-  (autosomes, X and Y; no mitochondrial genome or contigs).
-  `cerberus.standard_chrom_sizes(chrom_sizes, species)` returns that same set
-  from any chromosome-size mapping, such as a BigWig header, so a preprocessing
-  step can rebuild the training folds without the FASTA.
-
-  Cerberus ships the Borzoi human/mouse 8-fold definitions
-  (`sequences_{species}.bed.gz`, 196,608 bp windows). Resolve them with
-  `cerberus.fold_bed_path(...)`:
-
-  ```python
-  from cerberus import create_genome_config, fold_bed_path
-
-  genome_config = create_genome_config(
-      name="hg38",
-      fasta_path="hg38.fa",
-      species="human",
-      fold_type="bed_partition",
-      fold_args={
-          "k": 8,
-          "path": str(fold_bed_path("human")),
-          "test_fold": 3,
-          "val_fold": 4,
-      },
-  )
-  ```
-
-## DataConfig
-
-Defines the input and output data characteristics.
-
-```python
-class DataConfig(BaseModel):
-    # Paths to input track files (BigWig, BigBed, BED).
-    # Supported formats:
-    # - BigWig (.bw, .bigwig): Continuous signal (coverage, fold-change).
-    # - BigBed (.bb, .bigbed): Binary intervals (peaks, regions).
-    # - BED (.bed, .bed.gz): Binary intervals (peaks, regions).
-    inputs: dict[str, Path]
-
-    # Paths to target track files (e.g., CAGE, ChIP-seq).
-    # Supports same formats as inputs.
-    targets: dict[str, Path]
-
-    # Length of the input sequence window fed to the model
-    input_len: int
-
-    # Length of the output target signal
-    output_len: int
-
-    # Binning resolution for targets (1 = raw signal, >1 = pooled)
-    output_bin_size: int
-
-    # DNA one-hot encoding order (e.g., "ACGT")
-    encoding: str
-
-    # Maximum jitter (random shift) applied to the interval center during training
-    max_jitter: int
-
-    # Whether to apply log(1+x) transform to targets
-    log_transform: bool
-
-    # Whether to apply reverse complement augmentation during training
-    reverse_complement: bool
-
-    # "random" samples one orientation per region and epoch; "paired" doubles
-    # the training dataset so every region has forward and reverse presentations.
-    reverse_complement_mode: Literal["random", "paired"] = "random"
-
-    # Input signal channel-name pairs to swap under reverse complement.
-    # Use for stranded input tracks, e.g. [("plus", "minus")].
-    # DNA sequence channels are handled separately and should not be listed here.
-    reverse_complement_input_channel_pairs: list[tuple[str, str]] = []
-
-    # Target channel-name pairs to swap under reverse complement.
-    # Use for stranded target tracks, e.g. [("plus", "minus")].
-    reverse_complement_target_channel_pairs: list[tuple[str, str]] = []
-
-    # Multiplicative scaling factor applied to targets before log transform.
-    # Useful for rescaling normalized BigWig values to integer-like counts.
-    # Set to 1.0 to disable.
-    target_scale: float
-
-    # Training and scoring check the fit ID and selected tracks. Training fits also
-    # require a matching split. Raw tracks can omit both fields.
-    target_fit: Path | None = None
-    # Generated with the tracks. A cached fit retains its ID across hand-offs.
-    target_fit_id: str | None = None
-
-    # Whether to include DNA sequence as an input channel (default: True)
-    use_sequence: bool
-```
-
-`reverse_complement_mode="paired"` requires `reverse_complement=True`; only
-the training split is doubled.
-
-#### Reverse-complement channel swaps for stranded tracks
-
-When targets (or inputs) are strand-specific, `reverse_complement=True` alone is
-**not** sufficient: a `+`-strand pileup flipped along length stays in the `+`
-channel, which teaches the model an inconsistent strand convention.  Declare
-strand-paired channel names so the augmentation also swaps them after the
-positional flip:
-
-```python
-DataConfig(
-    inputs={},
-    targets={"plus": "plus.bw", "minus": "minus.bw"},
-    encoding="ACGT",
-    use_sequence=True,
-    reverse_complement=True,
-    reverse_complement_target_channel_pairs=[("plus", "minus")],
-    # ... other fields ...
-)
-```
-
-Pair-order is symmetric (`("plus", "minus")` and `("minus", "plus")` resolve to
-the same swap).  Self-pairs and overlapping pairs are rejected at construction
-time.
-
-### Performance: In-Memory vs Disk-Based
-
-The `in_memory` flag (passed at runtime to `CerberusDataModule.setup()`) significantly impacts performance.
-
-- **Disk-Based (`in_memory: False`)**:
-  - **Pros**: Instant startup (< 1s). Low RAM usage.
-  - **Cons**: Slower batch generation due to I/O. Throughput ~2,000 examples/sec.
-  - **Use Case**: Huge datasets, quick debugging.
-
-- **In-Memory (`in_memory: True`)**:
-  - **Pros**: Extremely fast batch generation. Throughput ~16,000+ examples/sec.
-  - **Cons**: Slow startup (reading all data). High RAM usage.
-  - **Use Case**: Datasets that fit in RAM. Long training runs.
-
-**Benchmark Results:**
-
-| Mode       | Setup Time | Throughput (ex/s) |
-|------------|------------|-------------------|
-| Disk-Based | ~0.2s      | ~2,000            |
-| In-Memory  | ~100s      | ~16,000           |
-
-*Note: In-Memory loading pays a large upfront cost. For short training runs, Disk-Based may be faster overall.*
-
-## SamplerConfig
-
-Defines how data samples are selected from the genome.
-
-```python
-class SamplerConfig(BaseModel):
-    # Type of sampler: "interval", "sliding_window", "random", "complexity_matched", "peak"
-    sampler_type: str
-
-    # Length of the window yielded by the sampler (after centering/padding).
-    # Must be >= input_len + 2 * max_jitter to allow jitter headroom.
-    padded_size: int
-
-    # Arguments specific to the chosen sampler type (plain dict).
-    # Keys depend on sampler_type — see "Sampler Arguments" below.
-    sampler_args: dict[str, Any]
-```
-
-## TrainConfig
-
-Defines hyperparameters for training.
-
-```python
-class TrainConfig(BaseModel):
-    # Batch size
-    batch_size: int
-
-    # Maximum number of epochs
-    max_epochs: int
-
-    # Learning rate
-    learning_rate: float
-
-    # Weight decay
-    weight_decay: float
-
-    # Optimizer name: any timm optimizer (e.g. "adamw"), or "muon_adamw" for
-    # torch.optim.Muon on nn.Linear weights and AdamW on everything else.
-    optimizer: str
-
-    # Scheduler type: "default" (none), "warmup_cosine" (Cerberus), or a timm
-    # scheduler name (e.g. "cosine").
-    scheduler_type: str
-
-    # Arguments for the scheduler. timm schedulers receive them via
-    # timm.scheduler.create_scheduler_v2; "warmup_cosine" takes warmup_epochs,
-    # start_factor, min_lr and constant_groups.
-    scheduler_args: dict[str, Any]
-
-    # Whether to exclude bias and batch norm from weight decay
-    filter_bias_and_bn: bool
-
-    # Patience for EarlyStopping
-    patience: int
-
-    # Reload dataloaders every n epochs (0 to disable).
-    reload_dataloaders_every_n_epochs: int
-
-    # Epsilon for Adam/AdamW numerical stability (default: 1e-8).
-    # BPNet-style models trained with TensorFlow/Keras conventions should use 1e-7
-    # to match Keras' Adam default. train_bpnet.py defaults to 1e-7 for this reason.
-    adam_eps: float
-
-    # Maximum gradient norm for gradient clipping (default: None = disabled).
-    # Passed directly to pl.Trainer as gradient_clip_val.
-    # A value of 1.0 is a reasonable safeguard for unnormalized networks like BPNet.
-    gradient_clip_val: float | None
-
-    # Optimizer options beyond the shared fields (default: {}).
-    # "muon_adamw": muon_lr and muon_weight_decay (required), muon_momentum,
-    # muon_exclude (module names kept on AdamW, e.g. output heads).
-    # Trainable loss parameters (any optimizer): loss_lr, loss_momentum,
-    # loss_weight_decay for their SGD optimizer.
-    optimizer_args: dict[str, Any]
-
-    # EMA decay of the weights used for validation, checkpoints and the final
-    # model (default: None = disabled).
-    ema_decay: float | None
-
-    # Metric that selects the best checkpoint and drives early stopping
-    # (default: "val_loss"), and whether lower or higher is better (default: "min").
-    # Select the best checkpoint across resumed versions. The default callback
-    # also saves the latest complete epoch independently in last.ckpt.
-    checkpoint_monitor: str
-    checkpoint_mode: Literal["min", "max"]
-```
-
-The last four fields have defaults, so existing configurations and saved
-`hparams.yaml` files load unchanged. See
-[Cherimoya (native)](models.md#cherimoya-native) for how they combine.
-
-*Note: Runtime parameters like `num_workers`, `in_memory`, `precision`, `matmul_precision`, `compile`, and `run_test` are passed directly to the `train_single`/`train_multi` functions, not included in `TrainConfig`.*
-
-## PredictConfig (Runtime)
-
-Defines configuration arguments for inference/prediction functions (e.g., `predict_to_bigwig`). These are passed as runtime arguments rather than a static configuration object.
-
-```python
-class PredictConfig(BaseModel):
-    # List of fold roles to use for prediction (e.g. ["test"], ["train", "val"])
-    use_folds: list[str]
-
-    # Stride for tiling input intervals (used in tiling predictions and bigwig generation)
-    stride: int
-
-    # Aggregation strategy: "model" (default) or "interval+model"
-    aggregation: str
-```
-
-## Choosing `count_pseudocount`
-
-The value `count_pseudocount` consumes depends on the count loss it
-feeds.  Two roles arise in practice, and `cerberus.pseudocount`
-provides a helper for each.
-
-### `log(count + pc)` losses — read-coverage specification
-
-For absolute-count losses like the BPNet count head, the pseudocount
-is an additive `log(0)`-avoidance offset.  Picking it by hand requires
-reasoning about read length, bin size, target scale, and (for CPM
-bigWigs) library depth.  Instead, specify the number of reads of
-coverage the pseudocount should correspond to:
-
-```python
-from cerberus import resolve_read_coverage_pseudocount
-
-count_pseudocount = resolve_read_coverage_pseudocount(
-    reads_equiv=1.0,        # "shrink near 1 read of coverage"
-    read_length=150,
-    bin_size=1,
-    target_scale=1.0,
-    input_scale="raw",      # "cpm" requires total_reads
-)
-```
-
-The training tools (`train_bpnet`, `train_asap`, `train_biasnet`,
-`train_gopher`, `train_pomeranian`, `train_dalmatian`,
-`train_dalmatian_multitask`, `train_chrombpnet_bias`, `train_chrombpnet`,
-and `train_multitask_differential_bpnet`'s Phase 1) expose this
-calibration via the CLI: `--pseudocount-reads`, `--read-length`,
-`--input-scale {raw,cpm}`, and `--total-reads`.  When
-`--pseudocount-reads` is set, the helper computes the scaled value and
-the legacy `--count-pseudocount` flag is ignored.
-
-### `log((c_b + pc) / (c_a + pc))` losses — data-derived noise floor
-
-For log-fold-change losses such as `DifferentialCountLoss`, the
-pseudocount acts as an empirical-Bayes shrinkage prior.  The right
-value depends on what "low coverage" means *for this dataset*; the
-helper picks it from the training fold's per-channel quantile:
-
-```python
-from cerberus import resolve_noise_floor_pseudocount
-
-# Datamodule must already be set up.
-delta_count_pseudocount = resolve_noise_floor_pseudocount(
-    datamodule,
-    quantile=0.10,          # 10th percentile per channel
-    seed=42,                # reproducible across runs
-)
-```
-
-The helper takes the per-channel quantile and then the **max** across
-channels so the deeper-coverage channel's noise floor is still shrunk.
-
-Poisson and negative binomial losses use raw log counts. A positive
-`count_pseudocount` still protects their log-count metrics at zero coverage.
-
-## Freezing Parameters
-
-`model_config.freeze` is a list of `FreezeSpec` rules applied once
-after the model is built and pretrained weights (if any) are
-loaded.  Each rule selects a module or parameter by exact path and
-sets `requires_grad=False`; module matches additionally put the
-subtree in `.eval()` mode (unless `eval_mode=False`).
-
-```python
-from cerberus import FreezeSpec
-
-class FreezeSpec(BaseModel):
-    # Exact path into the model.
-    # - Matches a module: "bias_model", "res_layers.0", "encoder.block.conv"
-    # - Matches a parameter: "iconv.weight"
-    pattern: str
-
-    # If True (default), call .eval() on matched module roots so Dropout
-    # becomes identity and BatchNorm stops updating running stats.
-    # Ignored for parameter-only matches.
-    eval_mode: bool = True
-```
-
-**Pattern semantics.** Patterns are exact paths — not globs. A
-pattern must equal a name in `named_modules()` (subtree freeze) or
-`named_parameters()` (single-parameter freeze).  A spec that
-matches neither raises at `apply_freeze` time so typos can't
-silently become no-ops.  Overlapping specs are idempotent.
-
-**Interaction with DDP.** A freeze that matches parameters promotes
-`ddp_find_unused_parameters_false` to `ddp_find_unused_parameters_true`.
-In Phase 2, both differential trainers also enable unused-parameter
-detection for a multi-device `auto` strategy. Their count-only loss leaves
-the profile head unused even without a freeze. Single-device `auto` and
-other explicit strategies are unchanged.
-
-To tune only BPNet's count head, freeze its trunk and profile head.
-
-```yaml
-model_config:
-  backbone: bpnet
-  task_structure: single
-  freeze:
-    - {pattern: iconv}
-    - {pattern: res_layers}
-    - {pattern: profile_conv}
-```
-
-A rule such as `{pattern: iconv.weight}` freezes just one parameter.
-See [Models](models.md) for the module paths of each architecture.
-
-### Scope: static freezing only
-
-`FreezeSpec` is deliberately limited to *static* freezing of a subtree
-or a single parameter (no scheduled freeze/unfreeze epochs, no
-"freeze everything **except** X" inversion). Freezing all of a branch
-except one head — e.g. ChromBPNet differential fine-tuning that trains
-only `accessibility_model.count_dense` — is the inverse operation and is
-handled by a dedicated **training callback**, not the config schema:
-`tools/train_chrombpnet_multitask_differential.py --accessibility-count-head-only`
-installs an `AccessibilityCountHeadOnly` callback that freezes the
-branch and re-enables just the count head at `fit` time. Use `FreezeSpec`
-for "freeze this pretrained subtree" (e.g. `bias_model`); use a callback
-for selective unfreezing or any per-epoch schedule.
-
-## DataModule Runtime Arguments
-
-Arguments passed to `CerberusDataModule.__init__` for hardware optimization:
-
-- **pin_memory** (`bool`, default: `True`):
-  - Whether to pin memory in DataLoaders (recommended for GPU training).
-  - *Note: Automatically disabled on MPS devices.*
-
-- **persistent_workers** (`bool`, default: `True`):
-  - Whether to keep workers alive between epochs.
-  - Improves performance when `num_workers > 0`.
-
-- **multiprocessing_context** (`str | None`, default: `None`):
-  - Explicitly set the multiprocessing start method (e.g., `'spawn'`, `'fork'`, `'forkserver'`).
-  - Useful for MPS/macOS stability if default behaviors cause crashes.
-
-### Sampler Arguments
-
-*   **Interval Sampler**:
-    ```python
-    {
-        "intervals_path": "/path/to/peaks.bed"
-    }
-    ```
-
-*   **Sliding Window Sampler**:
-    ```python
-    {
-        "stride": 50  # Step size for the sliding window
-    }
-    ```
-
-*   **Random Sampler**:
-    ```python
-    {
-        "num_intervals": 10000 # Number of random intervals to generate
-    }
-    ```
-    *Note: Intervals are regenerated with a new random seed at the beginning of each epoch.*
-
-*   **Complexity Matched Sampler**:
-    ```python
-    {
-        "target_sampler": {
-            "type": "interval",
-            "args": {"intervals_path": "peaks.bed"}
-        },
-        "candidate_sampler": {
-            "type": "random",
-            "args": {"num_intervals": 100000}
-        },
-        "bins": 100,            # Number of complexity bins (default: 100)
-        "candidate_ratio": 1.0, # Ratio of candidates to targets (default: 1.0)
-        "metrics": ["gc", "dust", "cpg"] # Metrics to match (default: ["gc", "dust", "cpg"])
-    }
-    ```
-
-*   **Peak Sampler**:
-    ```python
-    {
-        "intervals_path": "peaks.bed",
-        "background_ratio": 1.0,  # Ratio of complexity-matched negatives to peaks (default: 1.0)
-        "min_candidates": 10000,  # Minimum number of candidates for background pool (default: 10000)
-        "candidate_oversample_factor": 20.0 # Factor to oversample candidates relative to peaks (default: 20.0)
-    }
-    ```
-    *Note: `PeakSampler` automatically creates a complexity-matched background set using a `RandomSampler` as the candidate pool, excluding the peaks themselves. Set `background_ratio=0.0` to disable background sampling.*

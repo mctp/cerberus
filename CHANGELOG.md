@@ -496,6 +496,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [training settings reference](docs/training_settings.md) replaces the
   per-model files and includes the original single-task defaults, variants,
   bias pretraining and AlphaGenome fine-tuning. The legacy CLIs remain available.
+- Moved the Pydantic V2 configuration rules to the [architecture plan](docs/experiment_components.md#configuration-schema-and-validation).
+  The [configuration guide](docs/configuration.md) now covers YAML settings first
+  and groups Python API examples at the end.
 - Consolidated the overview, workflow and codebase structure guides into
   [Core Components](docs/components.md). The page follows a sampled interval
   through training and prediction and links to the workflow map for source files.

@@ -45,6 +45,30 @@ Use `inputs/` for reference and dataset paths. A preprocessing hand-off can
 provide the targets instead. The [model settings reference](training_settings.md)
 records historical choices without coupling the optimizer or sampler to a backbone.
 
+### Configuration schema and validation
+
+The five resolved training blocks in `cerberus.config` are Pydantic V2
+`BaseModel` classes. `GenomeConfig`, `DataConfig`, `SamplerConfig`, `ModelConfig`
+and `TrainConfig` use `ConfigDict(frozen=True, extra="forbid")`. This prevents
+field reassignment and rejects unknown keys in each block.
+
+- Declare types, defaults and constraints on the owning model. Use
+  `Field(default_factory=...)` for per-instance collections. Validate related
+  fields together at construction. Keep cross-block checks in `CerberusConfig`,
+  such as whether the sampler window covers the input plus jitter on both sides.
+- Let each component check its own arguments. Defer checks that need files or
+  training data until those inputs exist. Downstream code can rely on validated
+  fields without repeating the same checks.
+- Read fields by attribute. For trusted changes, use `model_copy(update=...)`.
+  It skips validation of updates, so validate external mappings with
+  `model_validate` before passing them to components.
+- The experiment loader rejects unknown top-level keys. `CerberusConfig` uses
+  `extra="ignore"` at the outer level so it can also read Lightning metadata in
+  saved `hparams.yaml` files.
+- Pydantic reserves `model_config`, so the Python attribute is `model_config_`.
+  Use `model_dump(mode="json", by_alias=True)` to preserve `model_config` in
+  serialized settings. See the [Python API](configuration.md#python-api) for examples.
+
 ### Hand-offs and saved runs
 
 `run.handoff` names configuration files by the stage that writes them. The runner
