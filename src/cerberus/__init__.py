@@ -89,7 +89,7 @@ from .metrics import (
     PerTaskPearsonCorrCoef,
 )
 from .model_ensemble import fold_log_dir, load_fold_config, trained_folds
-from .module import CerberusModule, instantiate, instantiate_model
+from .module import CerberusModule, configured_objective, instantiate, instantiate_model
 from .optim import (
     CompositeOptimizer,
     build_optimizer,
@@ -176,6 +176,7 @@ __all__ = [
     "CerberusDataModule",
     # Module
     "CerberusModule",
+    "configured_objective",
     "instantiate",
     "instantiate_model",
     # Genome Setup

@@ -29,7 +29,8 @@ As a step of the evaluate stage (``docs/experiment_components.md``)::
         basis: [absolute, one_vs_rest, pairwise]
         output: ${run.dir}/evaluate/test_contrast_metrics.json
 
-- Regions: those of the run's sampler on the held-out fold, as in ``export_metrics.py``.
+- With ``--metrics-output FILE``, write standard scores in the same pass.
+- Regions: the held-out subset of ``--regions BED`` or the original sampler, as in ``export_metrics.py``.
 - Log counts: both sides are ``log(count + pseudocount)``, the log-count contract of
   ``cerberus.quantity`` that the contrast loss terms and the training metrics use. The
   pseudocount is ``model_config.count_pseudocount`` of the run; a run whose loss uses none
@@ -42,14 +43,21 @@ As a step of the evaluate stage (``docs/experiment_components.md``)::
 from __future__ import annotations
 
 import argparse
+import hashlib
 import logging
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pytorch_lightning as pl
 import torch
-from _heldout_cli import add_heldout_arguments, fold_model, split_loader, trained_folds
+from _heldout_cli import (
+    add_score_arguments,
+    scoring_fold,
+    standard_metrics,
+    trained_folds,
+)
 from _readout_cli import add_basis_arguments, add_quantity_arguments, named_quantity
 from _step_cli import StepParser, add_run_dir_argument, write_record
 
@@ -58,7 +66,6 @@ from cerberus import ContrastBasis
 from cerberus.interpret import correlation
 from cerberus.output import get_log_count_params
 from cerberus.quantity import Quantity, observed_counts, predicted_log_counts
-from cerberus.train import resolve_folds
 from cerberus.utils import resolve_device
 
 logger = logging.getLogger(__name__)
@@ -81,7 +88,13 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="JSON file to write. Default: <run directory>/<split>_contrast_metrics.json.",
     )
-    add_heldout_arguments(parser)
+    add_score_arguments(parser)
+    parser.add_argument(
+        "--metrics-output",
+        type=Path,
+        help="Also write the configured standard metrics to this separate JSON "
+        "using the same batches and forward passes.",
+    )
     # Log counts: the quantity whose observed value the log-count contract defines.
     add_quantity_arguments(
         parser, outputs=("log_counts",), default_branch="total", window=False
@@ -99,6 +112,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _check_pseudocount(args: argparse.Namespace, written: frozenset[str]) -> None:
+    output = args.output or args.run_dir / f"{args.split}_contrast_metrics.json"
+    if (
+        args.metrics_output is not None
+        and args.metrics_output.resolve() == output.resolve()
+    ):
+        raise ValueError("--metrics-output and --output must name different files")
     if args.pseudocount is not None and not args.pseudocount > 0:
         raise ValueError("--pseudocount must be positive")
 
@@ -131,6 +150,36 @@ def named_bases(
     return bases
 
 
+class _Counts(pl.Callback):
+    """Collect only per-task counts. The joint path observes Lightning's test batches."""
+
+    def __init__(self, log1p_targets: bool):
+        self.log1p_targets = log1p_targets
+        self.predictions: list[torch.Tensor] = []
+        self.observations: list[torch.Tensor] = []
+
+    def observe(self, targets: torch.Tensor) -> None:
+        targets = targets.float()
+        if self.log1p_targets:
+            targets = torch.expm1(targets)
+        self.observations.append(observed_counts(targets).cpu())
+
+    def on_test_batch_end(
+        self, trainer, pl_module, outputs, batch, batch_idx, dataloader_idx=0
+    ):
+        self.observe(batch["targets"])
+
+    def arrays(
+        self, quantity: Quantity, pseudocount: float, includes_pseudocount: bool
+    ):
+        predicted = torch.cat(self.predictions)
+        if quantity.branch == "total":
+            predicted = predicted_log_counts(
+                predicted, pseudocount, includes_pseudocount=includes_pseudocount
+            )
+        return predicted.numpy(), torch.cat(self.observations).numpy()
+
+
 @torch.no_grad()
 def collect_log_counts(
     model: torch.nn.Module,
@@ -142,26 +191,13 @@ def collect_log_counts(
     includes_pseudocount: bool,
     log1p_targets: bool,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Predicted log counts and observed counts of every region of a loader.
-
-    Returns:
-        ``(N, T)`` predicted ``log(count + pseudocount)`` and ``(N, T)`` observed counts.
-    """
+    """Read the requested branch only when no standard scores are requested."""
     readout = quantity.readout(model).to(device).eval()
-    predicted: list[torch.Tensor] = []
-    observed: list[torch.Tensor] = []
+    counts = _Counts(log1p_targets)
     for batch in loader:
-        values = readout(batch["inputs"].to(device)).float()
-        if quantity.branch == "total":
-            values = predicted_log_counts(
-                values, pseudocount, includes_pseudocount=includes_pseudocount
-            )
-        predicted.append(values.cpu())
-        targets = batch["targets"].float()
-        observed.append(
-            observed_counts(torch.expm1(targets) if log1p_targets else targets)
-        )
-    return torch.cat(predicted).numpy(), torch.cat(observed).numpy()
+        counts.predictions.append(readout(batch["inputs"].to(device)).float().cpu())
+        counts.observe(batch["targets"])
+    return counts.arrays(quantity, pseudocount, includes_pseudocount)
 
 
 def _mean(values: Sequence[float]) -> float:
@@ -237,11 +273,10 @@ def across_task_metrics(predicted: np.ndarray, observed: np.ndarray) -> dict[str
 
 def score_fold(
     run_dir: Path, fold: int, args: argparse.Namespace, device: torch.device
-) -> dict[str, Any]:
-    """Contrast metrics of ``fold_<fold>/model.pt`` on its test or validation fold."""
-    model, config = fold_model(run_dir, fold, device)
-    test_fold, val_fold = resolve_folds(config.genome_config)
-    tasks = sorted(config.data_config.targets)
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """Optionally score the run's own objective in the same forward pass."""
+    model, config, loader, common = scoring_fold(run_dir, fold, args)
+    tasks = common["tasks"]
     n_bins = config.data_config.output_len // config.data_config.output_bin_size
     quantity = named_quantity(args, model, n_bins)
 
@@ -260,22 +295,39 @@ def score_fold(
         )
 
     bases = named_bases(args.basis, tasks)
-    loader = split_loader(
-        config,
-        args.split,
-        seed=args.seed,
-        batch_size=args.batch_size,
-        num_workers=args.num_workers,
-    )
-    predicted, counts = collect_log_counts(
-        model,
-        quantity,
-        loader,
-        device,
-        pseudocount=pseudocount,
-        includes_pseudocount=includes_pseudocount,
-        log1p_targets=config.data_config.log_transform,
-    )
+    standard = None
+    logged = config.data_config.log_transform
+    if args.metrics_output is None:
+        predicted, counts = collect_log_counts(
+            model,
+            quantity,
+            loader,
+            device,
+            pseudocount=pseudocount,
+            includes_pseudocount=includes_pseudocount,
+            log1p_targets=logged,
+        )
+    else:
+        collector = _Counts(logged)
+        branch = model
+        if quantity.branch == "accessibility":
+            if not hasattr(model, "accessibility_model"):
+                raise ValueError(f"{type(model).__name__} has no accessibility branch")
+            branch = model.accessibility_model
+
+        def capture(module, inputs, output):
+            values = quantity.predicted(output)
+            if quantity.branch == "accessibility":
+                values = model.accessibility_log_counts_from_raw(values)
+            collector.predictions.append(values.float().cpu())
+
+        with branch.register_forward_hook(capture):
+            standard = common | standard_metrics(
+                model, config, loader, device, callbacks=[collector]
+            )
+        predicted, counts = collector.arrays(
+            quantity, pseudocount, includes_pseudocount
+        )
     if predicted.shape[1] != len(tasks):
         raise ValueError(
             f"The model predicts {predicted.shape[1]} log count(s) per region for "
@@ -283,10 +335,18 @@ def score_fold(
         )
     observed = counts + pseudocount
     record = {
-        "test_fold": test_fold,
-        "val_fold": val_fold,
-        "n_regions": int(len(predicted)),
+        **common,
         "quantity": quantity.to_dict(),
+        "basis_definitions": {
+            key: {
+                "kind": basis.kind,
+                "names": list(basis.names),
+                "weights_sha256": hashlib.sha256(
+                    basis.weights.astype("<f8", copy=False).tobytes()
+                ).hexdigest(),
+            }
+            for key, basis in bases.items()
+        },
         "pseudocount": pseudocount,
         "bases": {
             key: basis_metrics(basis, predicted, observed)
@@ -301,7 +361,7 @@ def score_fold(
         len(predicted),
         {key: value["mean"] for key, value in record["bases"].items()},
     )
-    return record
+    return record, standard
 
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -309,16 +369,19 @@ def main(argv: Sequence[str] | None = None) -> None:
     cerberus.setup_logging()
     run_dir: Path = args.run_dir
     device = resolve_device(args.device)
-    record = {
-        "run_dir": str(run_dir),
-        "split": args.split,
-        "seed": args.seed,
-        "folds": {
-            str(fold): score_fold(run_dir, fold, args, device)
-            for fold in trained_folds(run_dir, args.fold)
-        },
-    }
-    write_record(args.output or run_dir / f"{args.split}_contrast_metrics.json", record)
+    header = {"run_dir": str(run_dir), "split": args.split, "seed": args.seed}
+    contrasts, metrics = {}, {}
+    for fold in trained_folds(run_dir, args.fold):
+        contrast, standard = score_fold(run_dir, fold, args, device)
+        contrasts[str(fold)] = contrast
+        if standard is not None:
+            metrics[str(fold)] = standard
+    write_record(
+        args.output or run_dir / f"{args.split}_contrast_metrics.json",
+        {**header, "folds": contrasts},
+    )
+    if args.metrics_output is not None:
+        write_record(args.metrics_output, {**header, "folds": metrics})
 
 
 if __name__ == "__main__":

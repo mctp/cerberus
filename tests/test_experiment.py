@@ -56,9 +56,9 @@ _TOOLS_DIR = Path(__file__).resolve().parent.parent / "tools"
 if str(_TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(_TOOLS_DIR))
 
-from tools import export_metrics  # noqa: E402
+from tools import export_contrast_metrics, export_metrics  # noqa: E402
 from tools import run_experiment as tool  # noqa: E402
-from tools._heldout_cli import fold_model, split_loader  # noqa: E402
+from tools._heldout_cli import fold_model, scored_regions, split_loader  # noqa: E402
 from tools._loci_cli import specific_loci  # noqa: E402
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples" / "configs"
@@ -1457,6 +1457,31 @@ def test_end_to_end_preprocess_hands_its_tracks_to_training(
     assert hparams["data_config"]["target_fit_id"] == reported["fit_id"]
     metadata.write_text(json.dumps({**reported, "fit_id": "replacement"}))
     saved = experiment_config(recorded)
+    for exporter, extra in (
+        (export_metrics, []),
+        (export_contrast_metrics, []),
+        (export_contrast_metrics, ["--metrics-output", str(out / "standard.json")]),
+    ):
+        with pytest.raises(ValueError, match="Stale normalization"):
+            exporter.main(
+                [
+                    "--run-dir",
+                    str(out),
+                    "--device",
+                    "cpu",
+                    "--output",
+                    str(out / "scores.json"),
+                    "--regions",
+                    str(tiny["root"] / "peaks.bed"),
+                    *extra,
+                ]
+            )
+    assert not (out / "scores.json").exists()
+    assert not (out / "standard.json").exists()
+    metadata.unlink()
+    with pytest.raises(ValueError, match="Incomplete normalization"):
+        split_loader(saved, "val", seed=0)
+    metadata.write_text(json.dumps({**reported, "fit_id": "replacement"}))
     with pytest.raises(ValueError, match="Stale normalization"):
         saved.data_config.validate_target_fit(saved.genome_config, (0, 1))
     assert (out / "fold_0" / "model.pt").exists()
@@ -1770,19 +1795,13 @@ def test_end_to_end_train_evaluate_interpret(
                     "region": "chr1:0-2000",
                     "device": "cpu",
                 },
-                "metrics": {
-                    "tool": "export_metrics",
-                    "args": ["${run.dir}"],
-                    "seed": "${seed}",
-                    "device": "cpu",
-                    "output": "${run.dir}/evaluate/test_metrics.json",
-                },
                 "contrasts": {
                     "tool": "export_contrast_metrics",
                     "run-dir": "${run.dir}",
                     "seed": "${seed}",
                     "device": "cpu",
                     "basis": ["absolute", "one_vs_rest", "pairwise"],
+                    "metrics-output": "${run.dir}/evaluate/test_metrics.json",
                     "output": "${run.dir}/evaluate/test_contrast_metrics.json",
                 },
                 "panel": {
@@ -1946,9 +1965,10 @@ def test_end_to_end_train_evaluate_interpret(
         for key, value in row.items()
         if key.startswith("val_")
     }
-    assert json.loads(validation.read_text())["folds"]["0"]["metrics"] == pytest.approx(
-        at_validation, rel=1e-5, nan_ok=True
-    )
+    validated = json.loads(validation.read_text())["folds"]["0"]
+    assert validated["metrics"] == pytest.approx(at_validation, rel=1e-5, nan_ok=True)
+    assert validated["n_regions"] == scored["n_regions"]
+    assert validated["region_fingerprint"] != scored["region_fingerprint"]
     with pytest.raises(ValueError, match="--fold 2 is not a trained fold"):
         export_metrics.main([str(out), "--fold", "2", "--device", "cpu"])
     with pytest.raises(FileNotFoundError, match="is not a run directory"):
@@ -1959,6 +1979,7 @@ def test_end_to_end_train_evaluate_interpret(
         (out / "evaluate" / "test_contrast_metrics.json").read_text()
     )["folds"]["0"]
     assert contrasts["n_regions"] == scored["n_regions"]
+    assert contrasts["region_fingerprint"] == scored["region_fingerprint"]
     assert contrasts["quantity"] == {"output": "log_counts", "branch": "total"}
     assert contrasts["pseudocount"] == 1.0
     assert {key: list(basis["rows"]) for key, basis in contrasts["bases"].items()} == {
@@ -2358,6 +2379,148 @@ def test_train_fitted_tracks_rejected_before_an_incompatible_fit(
     assert not out.exists()
 
 
+def test_scored_regions_identify_target_windows_without_loading_signals():
+    from unittest.mock import MagicMock
+
+    from cerberus.interval import Interval
+
+    loader = MagicMock()
+    loader.dataset.data_config.input_len = 10
+    loader.dataset.data_config.output_len = 7
+
+    def identify(*windows: Interval):
+        loader.dataset.sampler = windows
+        return scored_regions(loader)
+
+    # [100, 113) -> [101, 111) -> [102, 109). Cropping once would shift by 1.
+    a = Interval("chr1", 100, 113)
+    b = Interval("chr2", 100, 113)
+    original = identify(a, b, a)
+    assert original["n_regions"] == 3
+    assert original == identify(b, a, a)
+    assert original == identify(a, b, Interval("chr1", 101, 111))
+    assert original != identify(a, b, Interval("chr1", 101, 114))
+    assert original != identify(a, b, Interval("chr1", 100, 113, "-"))
+    assert original != identify(a, b, b)
+    assert identify(a, b)["region_fingerprint"] != original["region_fingerprint"]
+    loader.__iter__.assert_not_called()
+    loader.dataset.__getitem__.assert_not_called()
+
+
+@pytest.mark.parametrize("branch", ["total", "accessibility"])
+def test_joint_scoring_reads_each_batch_once(
+    tiny: dict[str, Any], tmp_path: Path, branch: str, monkeypatch: pytest.MonkeyPatch
+):
+    from importlib import import_module
+
+    from torch.utils.data import DataLoader
+
+    run = tmp_path / "run"
+    fold = run / "fold_0"
+    fold.mkdir(parents=True)
+    (run / "ensemble_metadata.yaml").write_text("folds: [0]")
+    raw = load_experiment([tiny["config"]])
+    raw["model_config"] = model_block("bpnet", "profile_and_counts")
+    # The model was trained on a smaller set than the evaluation candidates.
+    specific = tmp_path / "specific.bed"
+    specific.write_text("chr1\t1000\t1100\nchr2\t1000\t1100\nchr3\t1000\t1100\n")
+    raw["sampler_config"]["sampler_args"]["intervals_path"] = str(specific)
+    config = experiment_config(raw)
+    _write(fold / "hparams.yaml", config.model_dump(mode="json", by_alias=True))
+    model = instantiate_model(config.model_config_, config.data_config)
+    torch.save(model.state_dict(), fold / "model.pt")
+    peaks = tiny["root"] / "peaks.bed"
+    argv = [str(run), "--regions", str(peaks), "--batch-size", "7", "--device", "cpu"]
+    standard, contrasts = tmp_path / "standard.json", tmp_path / "contrasts.json"
+    export_metrics.main([*argv, "--output", str(standard)])
+    export_contrast_metrics.main(
+        [*argv, "--branch", branch, "--output", str(contrasts)]
+    )
+    expected = [json.loads(path.read_text()) for path in (standard, contrasts)]
+    assert expected[0]["folds"]["0"]["n_regions"] == 26
+    scored = expected[0]["folds"]["0"]
+    assert scored["tasks"] == TASKS
+    assert "pearson_log_counts" in scored["metric_names"]
+    assert "loss" not in scored["metric_names"]
+    assert scored["metrics_config"]["metrics_args"]["count_pseudocount"] == 1.0
+    assert (
+        scored["partition_fingerprint"]
+        == expected[1]["folds"]["0"]["partition_fingerprint"]
+    )
+    assert (
+        expected[0]["folds"]["0"]["loss_config"]["loss_cls"]
+        == config.model_config_.loss_cls
+    )
+    seen = {"loads": 0, "iterations": 0, "forward": 0, "branch": 0}
+    heldout = import_module("_heldout_cli")
+    load = heldout.load_backbone_weights_from_fold_dir
+    batches = DataLoader.__iter__
+
+    def count(name: str) -> None:
+        seen[name] += 1
+
+    def instrument(backbone: torch.nn.Module, *args: Any, **kwargs: Any):
+        count("loads")
+        backbone.register_forward_hook(lambda *_: count("forward"))
+        backbone.get_submodule("accessibility_model").register_forward_hook(
+            lambda *_: count("branch")
+        )
+        return load(backbone, *args, **kwargs)
+
+    def iterate(loader: DataLoader):
+        count("iterations")
+        return batches(loader)
+
+    monkeypatch.setattr(heldout, "load_backbone_weights_from_fold_dir", instrument)
+    monkeypatch.setattr(DataLoader, "__iter__", iterate)
+    for path in (standard, contrasts):
+        path.unlink()
+    export_contrast_metrics.main(
+        [
+            *argv,
+            "--branch",
+            branch,
+            "--output",
+            str(contrasts),
+            "--metrics-output",
+            str(standard),
+        ]
+    )
+    assert seen == {"loads": 1, "iterations": 1, "forward": 4, "branch": 4}
+    actual = [json.loads(path.read_text()) for path in (standard, contrasts)]
+    assert actual == expected
+    a, b = (report["folds"]["0"] for report in actual)
+    assert a["region_fingerprint"] == b["region_fingerprint"]
+
+
+def test_external_evaluation_bed_respects_split_summits_and_exclusions(
+    tiny: dict[str, Any], tmp_path: Path
+):
+    from typing import cast
+
+    from cerberus.dataset import CerberusDataset
+
+    raw = load_experiment([tiny["config"]])
+    excluded = tmp_path / "exclude.bed"
+    excluded.write_text("chr1\t2600\t2610\n")
+    raw["genome_config"]["exclude_intervals"] = {"blacklist": str(excluded)}
+    config = experiment_config(raw)
+    bed = tmp_path / "all.narrowPeak"
+    bed.write_text(
+        "".join(f"{chrom}\t900\t1900\t.\t90\t.\t8\t3\t2\t130\n" for chrom in _CHROMS)
+        + "chr1\t2500\t2700\t.\t90\t.\t8\t3\t2\t100\n"
+    )
+    for split, chrom in [("test", "chr1"), ("val", "chr2")]:
+        loader = split_loader(config, split, seed=1, regions=bed)
+        sampler = cast(CerberusDataset, loader.dataset).sampler
+        assert sampler is not None
+        assert [(i.chrom, i.start, i.end) for i in sampler] == [(chrom, 902, 1158)]
+        assert scored_regions(loader)["n_regions"] == 1
+    bed.write_text("chr3\t900\t1900\t.\t90\t.\t8\t3\t2\t130\n")
+    with pytest.raises(ValueError, match="holds no region"):
+        split_loader(config, "test", seed=1, regions=bed)
+
+
 def test_interrupted_extension_cannot_reuse_an_older_export(
     tiny: dict[str, Any], tmp_path: Path
 ):
@@ -2638,6 +2801,38 @@ def test_reused_phase2_is_checked_before_any_interpretation(
     assert not seen
 
 
+@pytest.mark.parametrize("compressed", [False, True])
+def test_macs_bed_keeps_its_summit_across_merge_normalization_and_evaluation(
+    tiny: dict[str, Any], tmp_path: Path, compressed: bool
+):
+    import gzip
+
+    from cerberus.samplers import IntervalSampler
+    from tools._tracks_cli import merge_peaks
+    from tools.scatac_normalize_pseudobulk import _load_peak_regions
+
+    bed = tmp_path / ("calls.bed.gz" if compressed else "calls.bed")
+    row = "chr1\t850\t1150\tname\t0\t.\t0\t0\t0\t5\n"
+    bed.write_bytes(gzip.compress(row.encode()) if compressed else row.encode())
+    partition = tmp_path / "folds.bed"
+    partition.write_text("chr1\t0\t1000\t0\nchr1\t1000\t6000\t1\nchr3\t0\t6000\t2\n")
+    raw = load_experiment(
+        [tiny["config"]],
+        [
+            "genome_config.fold_type=bed_partition",
+            f"genome_config.fold_args.path={partition}",
+        ],
+    )
+    config = experiment_config(raw)
+    for path in (bed, merge_peaks([bed], tmp_path, None)):
+        assert IntervalSampler(path, _CHROMS, 20)[0].start == 845
+        assert _load_peak_regions(path, _CHROMS, 20)[0].score_start == 845
+        loader = split_loader(config, "test", seed=1, regions=path)
+        assert scored_regions(loader)["n_regions"] == 1
+        with pytest.raises(ValueError, match="holds no region"):
+            split_loader(config, "val", seed=1, regions=path)
+
+
 def test_resume_checks_inputs_and_actual_optimizer(
     tiny: dict[str, Any], tmp_path: Path
 ):
@@ -2720,6 +2915,57 @@ def test_whole_ensemble_uses_each_exported_version(
     assert ensemble._models_for_interval(Interval("chr1", 422, 678), ["val"]) == ["1"]
     single = model_ensemble.ModelEnsemble(out, device="cpu", fold=2)
     assert single.cerberus_config.model_config_.count_pseudocount == 3
+
+
+def test_specific_subset_keeps_held_out_window(tiny: dict[str, Any], tmp_path: Path):
+    from tests.test_scatac_normalize_pseudobulk import (
+        _normalization_args,
+        _write_inputs,
+    )
+    from tools.scatac_normalize_pseudobulk import main as normalize
+
+    _, all_peaks = _write_inputs(tmp_path)
+    calls = tmp_path / "all.narrowPeak"
+    calls.write_text(
+        "".join(
+            f"{row}\t.\t20\t.\t1\t2\t3\t10\n"
+            for row in all_peaks.read_text().splitlines()
+        )
+    )
+    normalize(
+        _normalization_args(
+            tmp_path,
+            "--num-folds",
+            "3",
+            "--peaks",
+            str(calls),
+            "--specific-gini-std",
+            "1",
+        )
+    )
+    partition = tmp_path / "partition.bed"
+    partition.write_text(
+        "chr1\t0\t130\t0\nchr1\t130\t6000\t1\nchr2\t0\t6000\t1\nchr3\t0\t6000\t2\n"
+    )
+    config = experiment_config(
+        load_experiment(
+            [tiny["config"]],
+            [
+                "genome_config.fold_type=bed_partition",
+                f"genome_config.fold_args.path={partition}",
+                "data_config.input_len=20",
+                "data_config.output_len=10",
+                "sampler_config.padded_size=20",
+            ],
+        )
+    )
+
+    def windows(path: Path):
+        return scored_regions(split_loader(config, "test", seed=1, regions=path))
+
+    scored = windows(calls)
+    assert scored["n_regions"] == 1
+    assert windows(tmp_path / "out/specific_peaks.bed") == scored
 
 
 def test_resume_checks_training_file_versions_and_accumulation(

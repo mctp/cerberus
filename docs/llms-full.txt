@@ -2424,6 +2424,8 @@ the same way. A shell script has no parser to ask, and the dry run names such a 
 | Shared flags | Meaning | Taken by | Defined in |
 |---|---|---|---|
 | `run-dir` | the run directory | every tool that reads a trained run. `export_bigwig`, `export_predictions`, `export_metrics`, `score_variants` and `plot_training_results` also take it as their first argument; in `export_tfmodisco_inputs`, `score_motif_insertions` and `run_tpcav`, `checkpoint-dir` is its earlier name | `_step_cli.add_run_dir_argument` |
+| `regions` | optional BED replacing the candidate sampler, scored on the original held-out split without added background | `export_metrics`, `export_contrast_metrics` |
+| `metrics-output` | write standard scores together with contrasts, one model load and one forward per batch | `export_contrast_metrics` |
 | `fold`, `split`, `seed`, `batch-size`, `num-workers`, `device` | the trained fold, which of its held-out folds is scored (`test` or `val`), the seed of the region sampler, and how the regions are loaded | `export_metrics`, `export_contrast_metrics`, `score_edit_panel`, `check_attributions` | `_heldout_cli.add_heldout_arguments`; the regions are drawn by `_heldout_cli.split_loader`, the model of a fold is loaded by `_heldout_cli.fold_model` |
 | `quantity`, `branch`, `window-start`, `window-end`, `basis`, `basis-row` | the readout: the value read per task, and the row of a contrast basis that combines the tasks. A tool that scores every row takes `basis` as one basis or several, and no `basis-row` | `export_tfmodisco_inputs` and `check_attributions` (one row); `export_contrast_metrics` and `score_edit_panel` (every row) | `_readout_cli.add_quantity_arguments` and `add_basis_arguments`, together `add_readout_arguments`; the readout is built by `_readout_cli.named_readout`, its halves by `named_quantity` and `named_row` |
 | `n-loci`, `loci` | the single sequences a tool reads from the held-out fold: the first peaks of the split in the order of its sampler, the peaks most specific to each task, or a table of loci | `score_edit_panel`, `check_attributions` | `_loci_cli.add_loci_arguments`; the loci are drawn by `_loci_cli.first_loci`, `specific_loci` and `listed_loci` |
@@ -2504,7 +2506,7 @@ only" is a library function without a tool, so it cannot be a step yet.
 | Part | Options | Selected by |
 |---|---|---|
 | Predicted tracks | ✓ one BigWig per task, genome-wide or on one region, from one fold or the ensemble<br>◐ a BED of regions: the step fails when two regions overlap or lie within about one stride of each other<br>◐ models with a profile only: the step fails for a count-only model | step `export_bigwig`: `run-dir`, `channel-index`, `region`, `regions-bed`, `use-folds`, `stride` |
-| Held-out prediction metrics | ✓ the metric collection, on the validation fold every epoch<br>✓ the loss terms and the metric collection on the test fold, for a model that trains from configuration (`CerberusModule.test_step`): at the end of training, on the selected checkpoint, and as a step on a finished run, on `model.pt` of each fold<br>◐ with several devices the test pass at the end of training runs on every rank, and Lightning may repeat regions to fill the last batch; the step scores each region once, on one device<br>◐ in the step, a loss with trainable weights (`UncertaintyWeightedLoss`) is scored with its initial weights; the metric collection does not depend on them<br>◐ count-only models (`AlphaGenomeFinetune`, `DeepPBMC`): the step was not run on them<br>◐ observed and predicted log counts per test peak: single-task models only<br>✓ contrast metrics as a step: predicted against observed log counts on every row of every named `ContrastBasis` (a task, a task against the rest, a pair, the rows of a saved lineage or PCA basis), as Pearson and Spearman correlation across regions; and per region the correlation across tasks<br>◐ contrast metrics read log counts only: counts in a window of the profile have no observed value in the log-count contract yet<br>○ strata of regions | `model_config.metrics_cls`; `run.train.run_test: true`; step `export_metrics`: `run-dir`, `split` (`test` or `val`), `fold`, `seed` (as a reference to the seed of the run), `output`; step `export_contrast_metrics`: the same flags, and `basis` (one or several), `branch`, `pseudocount`; step `export_predictions` |
+| Held-out prediction metrics | ✓ verify normalized targets before scoring either metric family<br>✓ region selection is independent of the metric family. Both exporters accept `regions`. `export_contrast_metrics` with `metrics-output` produces both reports in a single pass<br>✓ `tools/_heldout_cli.py` records the count and fingerprint of each fold's target windows, partition and track revisions for both metric exporters<br>✓ the metric collection, on the validation fold every epoch<br>✓ the loss terms and the metric collection on the test fold, for a model that trains from configuration (`CerberusModule.test_step`): at the end of training, on the selected checkpoint, and as a step on a finished run, on `model.pt` of each fold<br>◐ with several devices the test pass at the end of training runs on every rank, and Lightning may repeat regions to fill the last batch; the step scores each region once, on one device<br>◐ in the step, a loss with trainable weights (`UncertaintyWeightedLoss`) is scored with its initial weights; the metric collection does not depend on them<br>◐ count-only models (`AlphaGenomeFinetune`, `DeepPBMC`): the step was not run on them<br>◐ observed and predicted log counts per test peak: single-task models only<br>✓ contrast metrics as a step: predicted against observed log counts on every row of every named `ContrastBasis` (a task, a task against the rest, a pair, the rows of a saved lineage or PCA basis), as Pearson and Spearman correlation across regions; and per region the correlation across tasks<br>◐ contrast metrics read log counts only: counts in a window of the profile have no observed value in the log-count contract yet<br>○ strata of regions | `model_config.metrics_cls`; `run.train.run_test: true`; step `export_metrics`: `run-dir`, `split` (`test` or `val`), `fold`, `seed` (as a reference to the seed of the run), `output`; step `export_contrast_metrics`: the same flags, and `basis` (one or several), `branch`, `pseudocount`; step `export_predictions` |
 | Variant effects | ✓ reference and alternate allele scores from a VCF or a table | step `score_variants`: `run-dir`, `vcf` or `variants`, `use-folds` |
 | Motif insertion | ✓ response to motifs inserted into the original or a dinucleotide-shuffled sequence | step `score_motif_insertions`: `run-dir`, `intervals-path`, `meme-path`, `background-mode` |
 | Edit panel | ✓ as a step: occlusion selectivity, window choice by each method, SNV fidelity, retrieval ratio, and the mean of every metric with a block-bootstrap interval<br>✓ the loci are chosen from the observed tracks (the peaks most specific to each task), so two runs are scored on the same ones and `paired_difference` compares them locus by locus<br>✓ a table of loci instead (`loci`); loci outside the held-out fold are left out<br>◐ the readout is one row of `absolute` or `one_vs_rest`: a pairwise or saved basis is not a panel mode yet<br>◐ `interpret_locus` scores one locus at a time, so the step is serial over loci | step `score_edit_panel`: `run-dir`, `split`, `fold`, `seed`, `n-loci`, `loci`, `quantity`, `branch`, `basis`, `edit-width`, `edit-region`, `edit-repeats`, `edit-snvs`, `no-expected-ig`, `n-references`, `ig-steps`, `ig-engine`, `output`.<br>Python: `cerberus.interpret_locus`, `evaluate_locus`, `paired_difference` |
@@ -3379,6 +3381,69 @@ where `p = count_pseudocount`, rather than the naive `logsumexp`, which would gi
 | `--max-batches` | Limit the number of batches processed (useful for quick checks). |
 | `--device` | Override device selection (`cuda`, `mps`, `cpu`). |
 
+### Choose regions independently of the score
+
+Both held-out exporters accept `--regions BED`. Choose the report and the
+candidate regions separately.
+
+| Report | Command | Contents |
+|---|---|---|
+| Standard | `export_metrics.py --output standard.json` | Configured loss, loss terms and metrics |
+| Contrasts | `export_contrast_metrics.py --output contrasts.json` | Log-count correlations on each basis and across tasks |
+| Both | `export_contrast_metrics.py --output contrasts.json --metrics-output standard.json` | Both files from one pass per fold |
+
+For normalized targets, both exporters check the saved fit ID, task names,
+track paths and any training split restriction before loading the signals.
+A new BED can change where a model is scored. It cannot make a replacement
+normalization valid for an older model. Preserve the original tracks and
+completion record in a separate output directory when fitting new tracks.
+Raw targets and sequence-only prediction do not require a fit record.
+
+Without `--regions` the original sampler draws the held-out examples, including
+any background. With `--regions` the supplied BED replaces the candidate set.
+A model trained on specific peaks can therefore be evaluated on all peaks.
+Use the full BED, a specific-peak BED or a custom set such as differential peaks.
+The tools do not infer these sets from file names or the training data.
+
+The selected checkpoint still determines the genome, split, exclusions and
+window sizes. Plain or gzipped BEDs follow the same
+[peak format rules](preprocessing.md#multi-task-bigwigs-and-peak-sets)
+as training. A recognized narrowPeak or MACS summit takes precedence over
+the midpoint. Out-of-bounds and excluded windows are removed. Fold ownership
+uses the centered window, including for BED partitions. Only the requested
+test or validation split is scored. There is no added background, no merge
+and no deduplication. An empty selected split is an error.
+
+```bash
+python tools/export_contrast_metrics.py --run-dir runs/demo --fold 0 --split test \
+    --regions inputs/all.narrowPeak.gz --basis absolute one_vs_rest pairwise \
+    --output runs/demo/evaluate/all_contrasts.json \
+    --metrics-output runs/demo/evaluate/all_metrics.json
+```
+
+The same step in a runner configuration uses two distinct destination paths.
+
+```yaml
+evaluate:
+  scores:
+    tool: export_contrast_metrics
+    run-dir: ${run.dir}
+    regions: inputs/specific_peaks.bed
+    split: test
+    seed: ${seed}
+    basis: [absolute, one_vs_rest, pairwise]
+    output: ${run.dir}/evaluate/specific_contrasts.json
+    metrics-output: ${run.dir}/evaluate/specific_metrics.json
+```
+
+Joint evaluation loads each model once. Lightning computes its usual test
+loss and metrics. The contrast calculation collects task counts from the
+same batches, retaining no full profiles between batches. `--branch` and
+`--pseudocount` apply only to contrasts. On ChromBPNet, `--branch accessibility`
+reads the accessibility output already used to make the combined prediction.
+Standard scores always use the configured full model. Separate invocations
+run independently. Use distinct paths for each region set you want to keep.
+
 ### Held-out Metrics (`tools/export_metrics.py`)
 Scores a trained run on a held-out fold with the loss and the metric collection of its own
 configuration, and writes one JSON file. It works for any model that trains from
@@ -3408,12 +3473,24 @@ evaluate:
   last batch; this tool scores each region once, on one device.
 - **Which model.** `fold_k/model.pt` of each trained fold, the weights every later stage
   reads. `--fold K` scores one fold.
-- **Which regions.** The regions of the run's sampler on the test fold of each model, or on
-  its validation fold with `--split val`. `--seed` seeds the sampler: with the seed of the
-  training run, the background regions are the ones that run drew, and `--split val` repeats
-  the validation of the selected epoch.
+- **Which regions.** `--split test` is the default. Use `--split val` to
+  repeat validation. `--regions` selects a BED as described above. Without
+  it, `--seed` controls the original sampler's background draws.
+- **Region identity.** Both held-out exporters record `n_regions` and
+  `region_fingerprint` for each fold. They use the sampler's actual draws,
+  including backgrounds, after centering to the input and target widths.
+  The fingerprint is the first 32 hex digits of SHA-256 over sorted,
+  tab-separated chromosome, start, end and strand rows with a newline after
+  each row. Order and source file names have no effect. Drawing a window
+  twice gives it twice the weight, so repeats stay in the fingerprint.
+  Both exporters also record the genome partition and the resolved path,
+  size and modification time of each target in task order. Target revisions
+  are file metadata, not a content digest. A copied or touched BigWig may
+  therefore require re-exporting both reports against the same inputs.
 - **Output.** `{"run_dir", "split", "seed", "folds": {"<k>": {"test_fold", "val_fold",
-  "weights", "n_regions", "metrics": {...}}}}`. The default path is
+  "weights", "regions", "n_regions", "region_fingerprint", "tasks", "target_scale",
+  "target_revisions", "partition_fingerprint", "pseudocount", "log_transform",
+  "output_bin_size", "loss_config", "metrics_config", "metric_names", "metrics": {...}}}}`. The default path is
   `<run>/<split>_metrics.json`.
 - **Limit.** The loss is built as configured. A loss with trainable weights
   (`UncertaintyWeightedLoss`) is not restored from the run, so its terms are those of its
@@ -3453,14 +3530,15 @@ evaluate:
   `cerberus.quantity` that the contrast loss terms and the training metrics use
   (`log_count_contrasts`). The pseudocount is `model_config.count_pseudocount` of the run.
   A run whose loss uses none (Poisson, negative binomial) needs `--pseudocount`.
-- **Which model and regions.** As `export_metrics.py`: `fold_k/model.pt` of each trained
-  fold on its test fold, or its validation fold with `--split val`; `--seed` seeds the
-  region sampler.
+- **Which model and regions.** Use the same `--fold`, `--split`, `--regions`
+  and `--seed` options as for standard scores. `--metrics-output` adds a
+  separate standard report to the same pass.
 - **Branch.** `--branch total` (default) is the model's output. `--branch accessibility`
   reads the accessibility branch of a bias-factorized model alone, as it is, against the
   same observed log counts.
 - **Output.** `{"run_dir", "split", "seed", "folds": {"<k>": {"test_fold", "val_fold",
-  "n_regions", "quantity", "pseudocount", "bases": {"<basis>": {"kind", "rows": {"<row>":
+  "weights", "regions", "tasks", "target_scale", "target_revisions", "partition_fingerprint",
+  "n_regions", "region_fingerprint", "quantity", "pseudocount", "bases": {"<basis>": {"kind", "rows": {"<row>":
   {"pearson", "spearman"}}, "mean": {...}}}, "across_tasks": {"pearson": {"mean", "median",
   "n_regions"}, "spearman": {...}}}}}`. A row that is constant on either side has no
   correlation: it is written as `null` and left out of the mean. The default path is
@@ -5424,6 +5502,7 @@ Bias-factorized ATAC model composed of two `BPNet` sub-networks following the ch
     - `"profile_only"`: bias contributes only to profile logits; the final log-counts come entirely from the accessibility branch. Matches bpAI-TAC's treatment of Tn5 bias as a local profile-shape effect rather than a count signal. `bias_logcount_offset` becomes a no-op in this mode; the trainer logs a warning and skips offset estimation if `--adjust-bias-logcounts` is also set.
 - **`bias_logcount_offset`**: non-trainable scalar buffer added to the bias branch's log-count predictions before `logaddexp` combination (only when `bias_count_mode="profile_and_counts"`). Mirrors the chrombpnet-pytorch bias-count calibration step. Update in place via `model.bias_logcount_offset.fill_(value)`.
 - **`accessibility_log_counts(x)`**: the accessibility branch's per-task log counts alone (after the `accessibility_count_mode` conversion), so attributions can exclude the Tn5 bias branch (see [`LogCountsReadout`](interpret.md#what-is-attributed)).
+- **`accessibility_log_counts_from_raw(raw_counts)`** converts an existing accessibility head output to log totals. Joint evaluation uses it to read the same branch without a second forward pass.
 - **`accessibility_output(x)`**: the accessibility branch's profile logits together with those log counts, as one `ProfileCountOutput`; this is what a [`Quantity`](interpret.md#quantities) with `branch="accessibility"` reads for the profile outputs.
 
 ### Other accessibility architectures
@@ -6307,7 +6386,7 @@ from .metrics import (
     PerTaskPearsonCorrCoef,
 )
 from .model_ensemble import fold_log_dir, load_fold_config, trained_folds
-from .module import CerberusModule, instantiate, instantiate_model
+from .module import CerberusModule, configured_objective, instantiate, instantiate_model
 from .optim import (
     CompositeOptimizer,
     build_optimizer,
@@ -6394,6 +6473,7 @@ __all__ = [
     "CerberusDataModule",
     # Module
     "CerberusModule",
+    "configured_objective",
     "instantiate",
     "instantiate_model",
     # Genome Setup
@@ -12353,6 +12433,7 @@ class CerberusModule(pl.LightningModule):
         self.train_metrics = metrics.clone(prefix="train_")
         self.val_metrics = metrics.clone(prefix="val_")
         self.test_metrics = metrics.clone(prefix="test_")
+        self.test_metric_names: list[str] = []
 
         logger.info(
             f"Initialized CerberusModule with model: {model.__class__.__name__}"
@@ -12502,6 +12583,7 @@ class CerberusModule(pl.LightningModule):
 
     def on_test_epoch_end(self) -> None:
         metrics = self.test_metrics.compute()
+        self.test_metric_names = sorted(key.removeprefix("test_") for key in metrics)
         self.log_dict(metrics, sync_dist=True)
         self.test_metrics.reset()
 
@@ -12822,6 +12904,15 @@ def instantiate_metrics_and_loss(
     Returns:
         tuple: (metrics, criterion)
     """
+    metrics, criterion, _ = configured_objective(model_config, device)
+    return metrics, criterion
+
+
+def configured_objective(
+    model_config: ModelConfig,
+    device: torch.device | None = None,
+) -> tuple[MetricCollection, CerberusLoss, dict[str, Any]]:
+    """Build the objective and expose the exact metric arguments used for scoring."""
     loss_cls = import_class(model_config.loss_cls)
     metrics_cls = import_class(model_config.metrics_cls)
 
@@ -12847,13 +12938,12 @@ def instantiate_metrics_and_loss(
         return args
 
     criterion = loss_cls(**_with_pseudocounts(loss_cls, model_config.loss_args))
-    metrics = metrics_cls(**_with_pseudocounts(metrics_cls, model_config.metrics_args))
-
+    metric_args = _with_pseudocounts(metrics_cls, model_config.metrics_args)
+    metrics = metrics_cls(**metric_args)
     if device is not None:
         metrics = metrics.to(device)
         criterion = criterion.to(device)
-
-    return metrics, criterion
+    return metrics, criterion, metric_args
 
 ## src/cerberus/train.py
 

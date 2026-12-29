@@ -241,6 +241,69 @@ where `p = count_pseudocount`, rather than the naive `logsumexp`, which would gi
 | `--max-batches` | Limit the number of batches processed (useful for quick checks). |
 | `--device` | Override device selection (`cuda`, `mps`, `cpu`). |
 
+### Choose regions independently of the score
+
+Both held-out exporters accept `--regions BED`. Choose the report and the
+candidate regions separately.
+
+| Report | Command | Contents |
+|---|---|---|
+| Standard | `export_metrics.py --output standard.json` | Configured loss, loss terms and metrics |
+| Contrasts | `export_contrast_metrics.py --output contrasts.json` | Log-count correlations on each basis and across tasks |
+| Both | `export_contrast_metrics.py --output contrasts.json --metrics-output standard.json` | Both files from one pass per fold |
+
+For normalized targets, both exporters check the saved fit ID, task names,
+track paths and any training split restriction before loading the signals.
+A new BED can change where a model is scored. It cannot make a replacement
+normalization valid for an older model. Preserve the original tracks and
+completion record in a separate output directory when fitting new tracks.
+Raw targets and sequence-only prediction do not require a fit record.
+
+Without `--regions` the original sampler draws the held-out examples, including
+any background. With `--regions` the supplied BED replaces the candidate set.
+A model trained on specific peaks can therefore be evaluated on all peaks.
+Use the full BED, a specific-peak BED or a custom set such as differential peaks.
+The tools do not infer these sets from file names or the training data.
+
+The selected checkpoint still determines the genome, split, exclusions and
+window sizes. Plain or gzipped BEDs follow the same
+[peak format rules](preprocessing.md#multi-task-bigwigs-and-peak-sets)
+as training. A recognized narrowPeak or MACS summit takes precedence over
+the midpoint. Out-of-bounds and excluded windows are removed. Fold ownership
+uses the centered window, including for BED partitions. Only the requested
+test or validation split is scored. There is no added background, no merge
+and no deduplication. An empty selected split is an error.
+
+```bash
+python tools/export_contrast_metrics.py --run-dir runs/demo --fold 0 --split test \
+    --regions inputs/all.narrowPeak.gz --basis absolute one_vs_rest pairwise \
+    --output runs/demo/evaluate/all_contrasts.json \
+    --metrics-output runs/demo/evaluate/all_metrics.json
+```
+
+The same step in a runner configuration uses two distinct destination paths.
+
+```yaml
+evaluate:
+  scores:
+    tool: export_contrast_metrics
+    run-dir: ${run.dir}
+    regions: inputs/specific_peaks.bed
+    split: test
+    seed: ${seed}
+    basis: [absolute, one_vs_rest, pairwise]
+    output: ${run.dir}/evaluate/specific_contrasts.json
+    metrics-output: ${run.dir}/evaluate/specific_metrics.json
+```
+
+Joint evaluation loads each model once. Lightning computes its usual test
+loss and metrics. The contrast calculation collects task counts from the
+same batches, retaining no full profiles between batches. `--branch` and
+`--pseudocount` apply only to contrasts. On ChromBPNet, `--branch accessibility`
+reads the accessibility output already used to make the combined prediction.
+Standard scores always use the configured full model. Separate invocations
+run independently. Use distinct paths for each region set you want to keep.
+
 ### Held-out Metrics (`tools/export_metrics.py`)
 Scores a trained run on a held-out fold with the loss and the metric collection of its own
 configuration, and writes one JSON file. It works for any model that trains from
@@ -270,12 +333,24 @@ evaluate:
   last batch; this tool scores each region once, on one device.
 - **Which model.** `fold_k/model.pt` of each trained fold, the weights every later stage
   reads. `--fold K` scores one fold.
-- **Which regions.** The regions of the run's sampler on the test fold of each model, or on
-  its validation fold with `--split val`. `--seed` seeds the sampler: with the seed of the
-  training run, the background regions are the ones that run drew, and `--split val` repeats
-  the validation of the selected epoch.
+- **Which regions.** `--split test` is the default. Use `--split val` to
+  repeat validation. `--regions` selects a BED as described above. Without
+  it, `--seed` controls the original sampler's background draws.
+- **Region identity.** Both held-out exporters record `n_regions` and
+  `region_fingerprint` for each fold. They use the sampler's actual draws,
+  including backgrounds, after centering to the input and target widths.
+  The fingerprint is the first 32 hex digits of SHA-256 over sorted,
+  tab-separated chromosome, start, end and strand rows with a newline after
+  each row. Order and source file names have no effect. Drawing a window
+  twice gives it twice the weight, so repeats stay in the fingerprint.
+  Both exporters also record the genome partition and the resolved path,
+  size and modification time of each target in task order. Target revisions
+  are file metadata, not a content digest. A copied or touched BigWig may
+  therefore require re-exporting both reports against the same inputs.
 - **Output.** `{"run_dir", "split", "seed", "folds": {"<k>": {"test_fold", "val_fold",
-  "weights", "n_regions", "metrics": {...}}}}`. The default path is
+  "weights", "regions", "n_regions", "region_fingerprint", "tasks", "target_scale",
+  "target_revisions", "partition_fingerprint", "pseudocount", "log_transform",
+  "output_bin_size", "loss_config", "metrics_config", "metric_names", "metrics": {...}}}}`. The default path is
   `<run>/<split>_metrics.json`.
 - **Limit.** The loss is built as configured. A loss with trainable weights
   (`UncertaintyWeightedLoss`) is not restored from the run, so its terms are those of its
@@ -315,14 +390,15 @@ evaluate:
   `cerberus.quantity` that the contrast loss terms and the training metrics use
   (`log_count_contrasts`). The pseudocount is `model_config.count_pseudocount` of the run.
   A run whose loss uses none (Poisson, negative binomial) needs `--pseudocount`.
-- **Which model and regions.** As `export_metrics.py`: `fold_k/model.pt` of each trained
-  fold on its test fold, or its validation fold with `--split val`; `--seed` seeds the
-  region sampler.
+- **Which model and regions.** Use the same `--fold`, `--split`, `--regions`
+  and `--seed` options as for standard scores. `--metrics-output` adds a
+  separate standard report to the same pass.
 - **Branch.** `--branch total` (default) is the model's output. `--branch accessibility`
   reads the accessibility branch of a bias-factorized model alone, as it is, against the
   same observed log counts.
 - **Output.** `{"run_dir", "split", "seed", "folds": {"<k>": {"test_fold", "val_fold",
-  "n_regions", "quantity", "pseudocount", "bases": {"<basis>": {"kind", "rows": {"<row>":
+  "weights", "regions", "tasks", "target_scale", "target_revisions", "partition_fingerprint",
+  "n_regions", "region_fingerprint", "quantity", "pseudocount", "bases": {"<basis>": {"kind", "rows": {"<row>":
   {"pearson", "spearman"}}, "mean": {...}}}, "across_tasks": {"pearson": {"mean", "median",
   "n_regions"}, "spearman": {...}}}}}`. A row that is constant on either side has no
   correlation: it is written as `null` and left out of the mean. The default path is

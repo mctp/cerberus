@@ -157,6 +157,7 @@ def check_fold(
     loader = split_loader(
         config,
         args.split,
+        folds=(test_fold, val_fold),
         seed=args.seed,
         batch_size=batch_size,
         num_workers=args.num_workers,

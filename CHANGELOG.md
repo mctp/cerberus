@@ -8,7 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
-- Training verifies normalized task names, files and fit identity after YAML merging.
+- Training and held-out scoring verify normalized task names, files and
+  fit identity after YAML merging, including when using a custom region set.
 - Differential BPNet restores the saved model and B minus A direction on
   Phase 2 reuse. Explicit labels can reverse a contrast deliberately.
 - Default checkpoints save every completed epoch for resume and keep the
@@ -21,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   adapter is introduced.
 
 ### Added
+- Both metric exporters accept `--regions` for a held-out BED independent
+  of the training sampler. `export_contrast_metrics --metrics-output`
+  also writes standard scores with one forward per batch.
 - Added `prepare_multitask` to prepare named tracks and persistent BEDs through
   `run.handoff`. Multi-task trainers share the same input preparation.
 - Added `cerberus.fold_pairs` and `model_config.loss_args.noise_floor` for
@@ -603,6 +607,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   interrupted extension can continue. Train-fitted targets and Phase 1
   reuse check genome partitions. Differential Phase 2 detects unused
   profile parameters for automatic multi-device strategies.
+- Both metric reports identify the scored windows and measurement settings per fold.
 - **A fold index outside the partition is rejected.**
   `partition_intervals_by_fold` raises a `ValueError` for a `test_fold` or
   `val_fold` that is not one of the folds; it used to return an empty

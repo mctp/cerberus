@@ -145,6 +145,7 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 - **`instantiate()`** — Factory function to instantiate a CerberusModule from configurations.
 - **`check_task_count()`** — Refuse a loss or a metric collection built for another number of tasks.
 - **`instantiate_metrics_and_loss()`** — Instantiates metrics and loss functions from model configuration.
+- **`configured_objective()`** — Build the objective and expose the exact metric arguments used for scoring.
 
 ### `cerberus.train`
 

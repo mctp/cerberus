@@ -1,11 +1,12 @@
-# Stage evaluate: numbers of the trained model on its held-out test fold, one JSON file per
-# step. `seed: ${seed}` draws the background regions the training run drew.
-#
-# `metrics` scores the loss terms and the metric collection the run was trained with.
-# `contrasts` scores how well the model predicts the differences between tasks: predicted
-# against observed log counts on every row of every named basis (a task, a task against the
-# rest, a pair of tasks), and the correlation across tasks at each region. A lineage, PCA or
-# custom basis is named by the file it was saved to with ContrastBasis.save.
+# One pass per fold writes two reports. For standard scores alone use
+# export_metrics with output. For contrasts alone omit metrics-output.
+# To score a different set of regions, uncomment regions and supply any BED
+# of all, specific or differential peaks. Only the requested split is used.
+# Without regions the original sampler can also draw background windows.
+# Both exporters require the original fit for normalized targets, even with regions.
+# Both reports identify the scored windows, target files and partition.
+# On the same windows a loss-only change still allows Pearson differences.
+# A custom contrast basis can be supplied as a saved ContrastBasis file.
 #
 # `panel` is the edit panel: on the held-out peaks most specific to each task, it shuffles
 # 20-bp windows and substitutes single bases, and reports whether the window that occlusion
@@ -19,16 +20,15 @@
 # where both scored the same loci. It runs last, after the steps whose results it reads.
 
 evaluate:
-  metrics:
-    tool: export_metrics
-    run-dir: ${run.dir}
-    seed: ${seed}
-    output: ${run.dir}/evaluate/test_metrics.json
-  contrasts:
+  scores:
     tool: export_contrast_metrics
     run-dir: ${run.dir}
     seed: ${seed}
+    split: test
+    # A normalized specific_peaks.bed retains each selected peak's summit.
+    # regions: /data/specific_peaks.bed
     basis: [absolute, one_vs_rest, pairwise]
+    metrics-output: ${run.dir}/evaluate/test_metrics.json
     output: ${run.dir}/evaluate/test_contrast_metrics.json
   panel:
     tool: score_edit_panel

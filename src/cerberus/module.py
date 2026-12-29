@@ -123,6 +123,7 @@ class CerberusModule(pl.LightningModule):
         self.train_metrics = metrics.clone(prefix="train_")
         self.val_metrics = metrics.clone(prefix="val_")
         self.test_metrics = metrics.clone(prefix="test_")
+        self.test_metric_names: list[str] = []
 
         logger.info(
             f"Initialized CerberusModule with model: {model.__class__.__name__}"
@@ -272,6 +273,7 @@ class CerberusModule(pl.LightningModule):
 
     def on_test_epoch_end(self) -> None:
         metrics = self.test_metrics.compute()
+        self.test_metric_names = sorted(key.removeprefix("test_") for key in metrics)
         self.log_dict(metrics, sync_dist=True)
         self.test_metrics.reset()
 
@@ -592,6 +594,15 @@ def instantiate_metrics_and_loss(
     Returns:
         tuple: (metrics, criterion)
     """
+    metrics, criterion, _ = configured_objective(model_config, device)
+    return metrics, criterion
+
+
+def configured_objective(
+    model_config: ModelConfig,
+    device: torch.device | None = None,
+) -> tuple[MetricCollection, CerberusLoss, dict[str, Any]]:
+    """Build the objective and expose the exact metric arguments used for scoring."""
     loss_cls = import_class(model_config.loss_cls)
     metrics_cls = import_class(model_config.metrics_cls)
 
@@ -617,10 +628,9 @@ def instantiate_metrics_and_loss(
         return args
 
     criterion = loss_cls(**_with_pseudocounts(loss_cls, model_config.loss_args))
-    metrics = metrics_cls(**_with_pseudocounts(metrics_cls, model_config.metrics_args))
-
+    metric_args = _with_pseudocounts(metrics_cls, model_config.metrics_args)
+    metrics = metrics_cls(**metric_args)
     if device is not None:
         metrics = metrics.to(device)
         criterion = criterion.to(device)
-
-    return metrics, criterion
+    return metrics, criterion, metric_args

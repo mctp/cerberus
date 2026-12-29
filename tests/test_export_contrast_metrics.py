@@ -229,6 +229,10 @@ def test_the_parser_names_the_run_the_fold_and_the_bases(
     for refused, message in (
         (["runs/x", "--quantity", "profile_shape"], "invalid choice"),
         (["runs/x", "--pseudocount", "0"], "--pseudocount must be positive"),
+        (
+            ["runs/x", "--output", "one.json", "--metrics-output", "one.json"],
+            "different files",
+        ),
         (["runs/x", "--window-start", "3"], "unrecognized arguments"),
     ):
         with pytest.raises(SystemExit):

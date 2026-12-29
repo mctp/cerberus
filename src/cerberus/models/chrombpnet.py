@@ -325,7 +325,9 @@ class ChromBPNet(nn.Module):
             penalty = penalty + layer.conv.weight.square().sum()
         return self.accessibility_l2 * penalty
 
-    def _accessibility_log_counts(self, raw_counts: torch.Tensor) -> torch.Tensor:
+    def accessibility_log_counts_from_raw(
+        self, raw_counts: torch.Tensor
+    ) -> torch.Tensor:
         """Return accessibility counts in the public log-total contract."""
         if self.accessibility_count_mode == "log_counts":
             return raw_counts
@@ -341,7 +343,9 @@ class ChromBPNet(nn.Module):
         so they can be explained separately from the Tn5 bias, e.g. by
         :class:`cerberus.interpret.LogCountsReadout`.
         """
-        return self._accessibility_log_counts(self.accessibility_model(x).log_counts)
+        return self.accessibility_log_counts_from_raw(
+            self.accessibility_model(x).log_counts
+        )
 
     def accessibility_output(self, x: torch.Tensor) -> ProfileCountOutput:
         """Accessibility-branch profile logits and log counts, without the bias branch.
@@ -354,7 +358,7 @@ class ChromBPNet(nn.Module):
         output = self.accessibility_model(x)
         return ProfileCountOutput(
             logits=output.logits,
-            log_counts=self._accessibility_log_counts(output.log_counts),
+            log_counts=self.accessibility_log_counts_from_raw(output.log_counts),
         )
 
     def forward(self, x) -> ProfileCountOutput:
@@ -383,7 +387,9 @@ class ChromBPNet(nn.Module):
             acc_out.logits,
         )
         combined_logits = acc_out.logits + bias_logits
-        accessibility_log_counts = self._accessibility_log_counts(acc_out.log_counts)
+        accessibility_log_counts = self.accessibility_log_counts_from_raw(
+            acc_out.log_counts
+        )
         if self.bias_count_mode == "profile_and_counts":
             bias_log_counts_raw = _resolve_branch_shapes(
                 "bias log_counts",
