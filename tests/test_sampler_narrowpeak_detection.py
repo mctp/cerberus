@@ -3,6 +3,9 @@
 import gzip
 from pathlib import Path
 
+import pytest
+
+from cerberus.interval import is_narrowpeak
 from cerberus.samplers import IntervalSampler
 
 # 10-column narrowPeak content (tab-separated).
@@ -16,38 +19,38 @@ CHROM_SIZES = {f"chr{i}": 10**9 for i in range(1, 23)}
 
 
 class TestIsNarrowpeak:
-    """Tests for IntervalSampler._is_narrowpeak static method."""
+    """Tests for explicit narrowPeak filenames."""
 
     def test_plain_narrowpeak(self):
-        assert IntervalSampler._is_narrowpeak(Path("peaks.narrowPeak"))
+        assert is_narrowpeak(Path("peaks.narrowPeak"))
 
     def test_narrowpeak_gz(self):
-        assert IntervalSampler._is_narrowpeak(Path("peaks.narrowPeak.gz"))
+        assert is_narrowpeak(Path("peaks.narrowPeak.gz"))
 
     def test_narrowpeak_bed(self):
-        assert IntervalSampler._is_narrowpeak(Path("peaks.narrowPeak.bed"))
+        assert is_narrowpeak(Path("peaks.narrowPeak.bed"))
 
     def test_narrowpeak_bed_gz(self):
-        assert IntervalSampler._is_narrowpeak(Path("peaks.narrowPeak.bed.gz"))
+        assert is_narrowpeak(Path("peaks.narrowPeak.bed.gz"))
 
     def test_narrowpeak_uppercase(self):
-        assert IntervalSampler._is_narrowpeak(Path("peaks.NARROWPEAK"))
+        assert is_narrowpeak(Path("peaks.NARROWPEAK"))
 
     def test_narrowpeak_mixed_case(self):
-        assert IntervalSampler._is_narrowpeak(Path("peaks.NarrowPeak.bed.gz"))
+        assert is_narrowpeak(Path("peaks.NarrowPeak.bed.gz"))
 
     def test_plain_bed_not_narrowpeak(self):
-        assert not IntervalSampler._is_narrowpeak(Path("peaks.bed"))
+        assert not is_narrowpeak(Path("peaks.bed"))
 
     def test_bed_gz_not_narrowpeak(self):
-        assert not IntervalSampler._is_narrowpeak(Path("peaks.bed.gz"))
+        assert not is_narrowpeak(Path("peaks.bed.gz"))
 
     def test_bigbed_not_narrowpeak(self):
-        assert not IntervalSampler._is_narrowpeak(Path("peaks.bb"))
+        assert not is_narrowpeak(Path("peaks.bb"))
 
 
 class TestIntervalSamplerNarrowPeakLoading:
-    """Tests that IntervalSampler uses _load_narrowPeak for all narrowPeak variants."""
+    """Tests that IntervalSampler uses summit centering for all narrowPeak variants."""
 
     def _write_narrowpeak(self, path: Path, compress: bool = False) -> None:
         if compress:
@@ -120,3 +123,27 @@ class TestIntervalSamplerNarrowPeakLoading:
         expected_end = 10250 + 100  # 10350
         assert interval.start == expected_start
         assert interval.end == expected_end
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "",
+        "\tname\t0\t+",
+        "\tname\t0\t.\t850\t1150\t0\t5",
+        "\tname\t0\t.\t850\t1150\t0\t2\t50,50,\t0,250,",
+        "\tname\t0\t.\t0\t0\t0\t-1",
+    ],
+)
+def test_non_summit_rows_use_the_midpoint(tmp_path: Path, tail: str):
+    p = tmp_path / "peaks.bed"
+    p.write_text(f"chr1\t850\t1150{tail}\n")
+    assert IntervalSampler(p, CHROM_SIZES, 20)[0].start == 990
+
+
+@pytest.mark.parametrize("value", ["-2", "300", "bad"])
+def test_invalid_explicit_summit_is_rejected(tmp_path: Path, value: str):
+    p = tmp_path / "peaks.narrowPeak"
+    p.write_text(f"chr1\t850\t1150\tpeak\t0\t.\t0\t0\t0\t{value}\n")
+    with pytest.raises(ValueError):
+        IntervalSampler(p, CHROM_SIZES, 20)

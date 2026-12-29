@@ -7,11 +7,22 @@ import inspect
 import logging
 import os
 import re
+from collections.abc import Iterable
+from pathlib import Path
 from typing import Any
 
 import torch
 
 logger = logging.getLogger(__name__)
+
+
+def input_revisions(paths: Iterable[Path]) -> list[list[str | int]]:
+    """Identify files by path, size and modification time, preserving group order."""
+    revisions = []
+    for path in paths:
+        stat = path.stat()
+        revisions.append([str(path.resolve()), stat.st_size, stat.st_mtime_ns])
+    return revisions
 
 
 def import_class(name: str) -> Any:

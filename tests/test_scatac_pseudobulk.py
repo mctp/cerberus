@@ -335,3 +335,34 @@ def test_barcode_format_count_must_match_fragment_files(
                 "{barcode}___c",
             ]
         )
+
+
+def test_consensus_follows_selected_groups_on_rerun(
+    two_samples: dict[str, Path], tmp_path: Path
+):
+    """Reuse existing calls without including stale groups or an all-cell call."""
+    out = tmp_path / "out"
+    _run(two_samples, out)
+    for group, start in (("x", 1000), ("y", 1020), ("old", 2000), ("bulk_call", 3000)):
+        path = out / f"{group}.narrowPeak.bed.gz"
+        with gzip.open(path, "wt") as handle:
+            handle.write(f"chr1\t{start}\t{start + 400}\t.\t1\t.\t3\t2\t1\t5\n")
+
+    def consensus(*flags: str):
+        _run(two_samples, out, "--call-peaks", *flags)
+        with gzip.open(out / "bulk_merge.narrowPeak.bed.gz", "rt") as handle:
+            return [line.split() for line in handle]
+
+    both = consensus()
+    assert len(both) == 1
+    assert both[0][:3] == ["chr1", "1000", "1420"]
+    assert both[0][-1] == "15"
+    only_y = consensus("--groups", "y")
+    assert only_y[0][:3] == ["chr1", "1020", "1420"]
+    assert only_y[0][-1] == "5"
+    assert consensus() == both
+    with gzip.open(out / "y.narrowPeak.bed.gz", "wt") as handle:
+        handle.write("chr1\t1020\t1550\t.\t1\t.\t3\t2\t1\t35\n")
+    updated = consensus()
+    assert updated[0][:3] == ["chr1", "1000", "1550"]
+    assert updated[0][-1] == "30"

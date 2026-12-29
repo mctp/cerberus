@@ -70,7 +70,14 @@ from .interpret.estimators import (
     resolve_ism_span,
 )
 from .interpret.readout import TARGET_REDUCTIONS, AttributionTarget
-from .interval import Interval, load_intervals_bed, write_intervals_bed
+from .interval import (
+    Interval,
+    is_narrowpeak,
+    iter_peak_rows,
+    load_intervals_bed,
+    peak_center,
+    write_intervals_bed,
+)
 from .layers import one_vs_rest_contrast
 from .logging import setup_logging
 from .metrics import (
@@ -106,7 +113,12 @@ from .train import (
     train_multi,
     train_single,
 )
-from .utils import get_precision_kwargs, parse_use_folds, resolve_device
+from .utils import (
+    get_precision_kwargs,
+    input_revisions,
+    parse_use_folds,
+    resolve_device,
+)
 from .variants import (
     Variant,
     compute_variant_effects,
@@ -120,6 +132,9 @@ __all__ = [
     # Core
     "Interval",
     "write_intervals_bed",
+    "is_narrowpeak",
+    "iter_peak_rows",
+    "peak_center",
     "load_intervals_bed",
     "Variant",
     "load_variants",
@@ -216,6 +231,7 @@ __all__ = [
     "train_single",
     "train_multi",
     "resume_checkpoint",
+    "input_revisions",
     "resolve_folds",
     "load_experiment",
     "dump_experiment",

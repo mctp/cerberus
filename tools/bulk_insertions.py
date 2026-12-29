@@ -18,6 +18,7 @@ that training reads, without anything in between::
     <group>.bw                       raw insertion counts, one value per base
     <group>.narrowPeak.bed.gz(.tbi)  peaks of the group (--call-peaks or --peaks)
     bulk_merge.narrowPeak.bed.gz     the consensus set over the groups
+    bulk_merge.inputs.json           selected peak files and their revisions
     group_summary.tsv                group, atac_fragments (the library size), and its QC
     insertion_qc.json                every count of every BAM
 

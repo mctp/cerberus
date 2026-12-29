@@ -40,6 +40,9 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 ### `cerberus.interval`
 
 - **`class Interval`** — Represents a genomic interval.
+- **`peak_center()`** — Position that owns this peak, independent of the width used to score it.
+- **`is_narrowpeak()`** — Whether a filename explicitly declares the narrowPeak format.
+- **`iter_peak_rows()`** — Read fields, bounds and relative summit (-1 unknown, None for ordinary BED).
 - **`write_intervals_bed()`** — Write intervals with source labels to a BED-like TSV file.
 - **`load_intervals_bed()`** — Load intervals and source labels from a BED-like TSV file.
 - **`resolve_interval()`** — Resolves a query into an Interval object.

@@ -1,5 +1,6 @@
 import gzip
 import logging
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -55,6 +56,53 @@ class Interval:
         new_start = self.start + offset
         new_end = new_start + width
         return Interval(self.chrom, new_start, new_end, self.strand)
+
+
+def peak_center(start: int, end: int, offset: int | None) -> int:
+    """Position that owns this peak, independent of the width used to score it."""
+    return (start + end) // 2 if offset in (None, -1) else start + offset
+
+
+def is_narrowpeak(path: Path) -> bool:
+    """Whether a filename explicitly declares the narrowPeak format."""
+    return "narrowpeak" in path.name.lower()
+
+
+def _macs_row(fields: list[str], start: int, end: int) -> bool:
+    """Recognize unstranded MACS rows saved as .bed, not BED thick/block fields."""
+    if len(fields) != 10 or fields[5] != ".":
+        return False
+    try:
+        int(fields[4])
+        signal, pvalue, _ = map(float, fields[6:9])
+        int(fields[9])
+    except ValueError:
+        return False
+    # Valid thickStart/thickEnd coordinates are ambiguous. Require an
+    # explicit narrowPeak filename for those rows.
+    return not (start <= signal <= pvalue <= end)
+
+
+def iter_peak_rows(path: Path) -> Iterator[tuple[list[str], int, int, int | None]]:
+    """Read fields, bounds and relative summit (-1 unknown, None for ordinary BED)."""
+    narrow = is_narrowpeak(path)
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "rt") as handle:
+        for number, line in enumerate(handle, 1):
+            line = line.strip()
+            if not line or line.startswith(("#", "track", "browser")):
+                continue
+            fields = line.split()
+            if len(fields) < (10 if narrow else 3):
+                kind = "narrowPeak" if narrow else "BED"
+                raise ValueError(f"Invalid {kind} line {number} in {path}: {line}")
+            start, end = int(fields[1]), int(fields[2])
+            offset = None
+            if narrow or _macs_row(fields, start, end):
+                offset = int(fields[9])
+                if offset != -1 and not 0 <= offset < end - start:
+                    raise ValueError(f"{path} line {number}: summit outside peak")
+            yield fields, start, end, offset
 
 
 def write_intervals_bed(

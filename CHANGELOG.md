@@ -434,6 +434,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   be read without the Tn5 bias branch.
 
 ### Changed
+- Bulk ATAC and scATAC record the selected peak files in `bulk_merge.inputs.json`
+  and reuse the indexed consensus while those inputs are unchanged. Sampling
+  uses the median known summit or the region midpoint.
 - **One spelling for the flags the tools share; every earlier spelling still
   works.** The run directory is `--run-dir` in every tool that reads a trained
   run: `export_bigwig`, `export_predictions`, `export_metrics`,

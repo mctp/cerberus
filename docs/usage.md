@@ -734,7 +734,8 @@ cell_type_A.narrowPeak.bed.gz.tbi
 ...
 bulk.bw                              # bulk (all-cells) BigWig (always)
 bulk_call.narrowPeak.bed.gz          # with --bulk-peaks --call-peaks
-bulk_merge.narrowPeak.bed.gz         # merged per-group peaks (with --call-peaks)
+bulk_merge.narrowPeak.bed.gz         # consensus of the selected groups (with --call-peaks)
+bulk_merge.inputs.json               # peak files and revisions used for that consensus
 ```
 
 See `examples/scatac_kidney_pseudobulk.sh` for a complete example using the kidney scATAC-seq dataset.

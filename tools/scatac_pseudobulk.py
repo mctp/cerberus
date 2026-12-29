@@ -55,6 +55,7 @@ Output layout (all files in output_dir/):
     bulk_call.narrowPeak.bed.gz     (with --bulk-peaks --call-peaks)
     bulk_call.narrowPeak.bed.gz.tbi
     bulk_merge.narrowPeak.bed.gz    (with --call-peaks, disable with --no-merge)
+    bulk_merge.inputs.json          (selected peak files and revisions)
     bulk_merge.narrowPeak.bed.gz.tbi
 
 Usage:
@@ -85,7 +86,6 @@ import gzip
 import logging
 import multiprocessing
 import os
-import shutil
 import warnings
 from collections.abc import Iterable, Sequence
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
@@ -99,9 +99,8 @@ os.environ.setdefault("HDF5_USE_FILE_LOCKING", "FALSE")
 
 import anndata as ad
 import snapatac2 as snap  # type: ignore
-from _tracks_cli import BULK_MERGE_PREFIX, load_chrom_sizes
+from _tracks_cli import BULK_MERGE_PREFIX, load_chrom_sizes, merge_peaks
 from _tracks_cli import bgzip_and_tabix as _bgzip_and_tabix
-from _tracks_cli import merge_peaks as _merge_peaks
 
 logger = logging.getLogger(__name__)
 
@@ -117,7 +116,6 @@ GENOME_ALIASES: dict[str, Any] = {
 _BULK_GROUP_COL = "_bulk_group"
 _BULK_GROUP_VAL = "bulk"
 _BULK_CALL_PREFIX = "bulk_call"
-_BULK_MERGE_PREFIX = BULK_MERGE_PREFIX
 
 
 _BARCODE_PLACEHOLDER = "{barcode}"
@@ -738,9 +736,9 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=(
             "Disable merging of per-group narrowPeak files. By default, when "
-            "--call-peaks is set, all per-group narrowPeak files are merged into "
-            "bulk_merge.narrowPeak.bed.gz. Overlapping peaks are collapsed and "
-            "the summit is set to the median of constituent summits."
+            "--call-peaks is set, selected groups are merged into "
+            "bulk_merge.narrowPeak.bed.gz. Overlapping and touching peaks "
+            "share the median of their known summit positions."
         ),
     )
 
@@ -872,12 +870,9 @@ def main(argv: Sequence[str] | None = None) -> None:
         [out_dir / f"{g}.bw" for g in expected_groups],
         "per-group coverage",
     )
+    peak_files = [out_dir / f"{g}.narrowPeak.bed.gz" for g in expected_groups]
     skip_group_peaks = not args.call_peaks or (
-        not args.overwrite
-        and _outputs_exist(
-            [out_dir / f"{g}.narrowPeak.bed.gz" for g in expected_groups],
-            "per-group peaks",
-        )
+        not args.overwrite and _outputs_exist(peak_files, "per-group peaks")
     )
     skip_bulk_cov = not args.overwrite and _outputs_exist(
         [out_dir / f"{_BULK_GROUP_VAL}.bw"],
@@ -890,27 +885,10 @@ def main(argv: Sequence[str] | None = None) -> None:
             "bulk peaks",
         )
     )
-    skip_merge = (
-        args.no_merge
-        or not args.call_peaks
-        or (
-            not args.overwrite
-            and _outputs_exist(
-                [out_dir / f"{_BULK_MERGE_PREFIX}.narrowPeak.bed.gz"],
-                "merged peaks",
-            )
-        )
-    )
-
-    all_skipped = (
-        skip_group_cov
-        and skip_group_peaks
-        and skip_bulk_cov
-        and skip_bulk_peaks
-        and skip_merge
-    )
-    if all_skipped:
-        logger.info("All outputs already exist. Nothing to do.")
+    merge = args.call_peaks and not args.no_merge
+    if skip_group_cov and skip_group_peaks and skip_bulk_cov and skip_bulk_peaks:
+        if merge:
+            merge_peaks(peak_files, out_dir, out_name=BULK_MERGE_PREFIX)
         logger.info("All done.")
         return
 
@@ -1122,34 +1100,8 @@ def main(argv: Sequence[str] | None = None) -> None:
                 f"See log output above for details."
             ) from next(iter(errors.values()))
 
-    # --- Merge peaks ---
-    if not skip_merge:
-        merge_out = f"{_BULK_MERGE_PREFIX}.narrowPeak"
-        peak_files = sorted(out_dir.glob("*.narrowPeak.bed.gz"))
-        # Exclude previous merge output and bulk called peaks (all-cells aggregate,
-        # not a biological group — including it would double-count every peak)
-        _exclude = {
-            f"{_BULK_MERGE_PREFIX}.narrowPeak.bed.gz",
-            f"{_BULK_CALL_PREFIX}.narrowPeak.bed.gz",
-        }
-        peak_files = [p for p in peak_files if p.name not in _exclude]
-        if len(peak_files) > 1:
-            logger.info(
-                f"Merging {len(peak_files)} narrowPeak files into {merge_out}.bed.gz..."
-            )
-            _merge_peaks(peak_files, out_dir, out_name=_BULK_MERGE_PREFIX)
-        elif len(peak_files) == 1:
-            logger.info(
-                f"Only one peak file ({peak_files[0].name}), "
-                f"copying as {merge_out}.bed.gz"
-            )
-            merged_path = out_dir / f"{merge_out}.bed.gz"
-            shutil.copy2(peak_files[0], merged_path)
-            tbi_src = peak_files[0].parent / (peak_files[0].name + ".tbi")
-            if tbi_src.exists():
-                shutil.copy2(tbi_src, out_dir / f"{merge_out}.bed.gz.tbi")
-        else:
-            logger.info("No peak files found to merge.")
+    if merge:
+        merge_peaks(peak_files, out_dir, out_name=BULK_MERGE_PREFIX)
 
     # Keep snap h5ad for future reuse (skipped on next run without --overwrite).
     # Delete with --overwrite on the *next* run (import_fragments overwrites it).

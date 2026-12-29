@@ -133,6 +133,35 @@ preprocess:
 - **QC.** `insertion_qc.json` holds, per BAM, the reads kept, what was dropped and the
   fraction of fragments shorter than 100 bp (the nucleosome-free fraction).
 
+Bulk ATAC and scATAC preprocessing write the selected peak paths, sizes and
+modification times to `bulk_merge.inputs.json`. An unchanged selection reuses
+the indexed `bulk_merge.narrowPeak.bed.gz` without changing its timestamp.
+Changing the selected peak files rebuilds the consensus. The scATAC merge
+excludes the all-cell call and files left by previously selected groups.
+
+### Consensus peak positions
+
+- **Per-task peaks.** The union includes regions unique to one task. Duplicate,
+  overlapping and touching intervals on one chromosome become one sampling
+  region. Each input can be plain or gzipped. BED regions without summit
+  information use their midpoint.
+- **Summits.** `cerberus.iter_peak_rows` applies the same rules to merging,
+  sampling and held-out BED selection. A filename containing
+  `narrowPeak` declares the format (`cerberus.is_narrowpeak`, case insensitive).
+  For a plain or gzipped BED, an unstranded MACS row is also recognized when
+  it has exactly ten columns, `.` for strand, integer score and offset, numeric
+  columns 7–9 and columns 7–8 that cannot represent a BED thick interval
+  inside the peak. Use a narrowPeak filename for ambiguous or stranded MACS
+  records. Ordinary BED and BED12 use the midpoint. For a recognized summit,
+  `-1` means unknown and uses the midpoint when sampled. Other offsets must
+  lie inside the peak. The example `chr1 850 1150 name 0 . 0 0 0 5` centers
+  on 855 even when supplied directly as `.bed.gz`.
+- **Consensus.** The merger takes the median of known absolute summit
+  positions, ignoring `-1` and
+  plain BED intervals, then writes the offset from the merged start. For
+  example, summits at 1020 and 1040 in a union spanning 900–1900 give offset
+  130. A 100 bp training window spans [980, 1080).
+
 ## scATAC pseudobulk normalisation
 
 For multi-task training on scATAC-seq cell-type pseudobulks, raw

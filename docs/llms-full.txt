@@ -831,7 +831,8 @@ cell_type_A.narrowPeak.bed.gz.tbi
 ...
 bulk.bw                              # bulk (all-cells) BigWig (always)
 bulk_call.narrowPeak.bed.gz          # with --bulk-peaks --call-peaks
-bulk_merge.narrowPeak.bed.gz         # merged per-group peaks (with --call-peaks)
+bulk_merge.narrowPeak.bed.gz         # consensus of the selected groups (with --call-peaks)
+bulk_merge.inputs.json               # peak files and revisions used for that consensus
 ```
 
 See `examples/scatac_kidney_pseudobulk.sh` for a complete example using the kidney scATAC-seq dataset.
@@ -2331,7 +2332,7 @@ four rows are steps of the `preprocess` stage; the rest are keys of the training
 | Part | Options | Selected by |
 |---|---|---|
 | Signal tracks from scATAC fragments | ✓ Tn5 insertion sites<br>✓ fragment coverage<br>◐ `paired-insertion`: offered, fails in the SnapATAC2 backend<br>✓ Tn5 shift: default, none, custom<br>✓ blacklist<br>✓ raw, CPM, RPKM, BPM | step `scatac_pseudobulk`: `counting-strategy`, `shift-left`, `shift-right`, `no-shift`, `blacklist`, `normalization`, `groupby`, `groups` |
-| Peak set | ◐ MACS3 per-group peaks and merged consensus (needs `macs3`; no test) | step `scatac_pseudobulk`: `call-peaks`, `peak-qvalue`, `no-merge` |
+| Peak set | ✓ shared consensus with median summit in `tools/_tracks_cli.py`<br>✓ `cerberus.iter_peak_rows` reads BED, unambiguous MACS and declared narrowPeak rows for merging, training and evaluation<br>◐ per-group peak calling requires `macs3` | step `scatac_pseudobulk`: `call-peaks`, `peak-qvalue`, `no-merge` |
 | Track normalization | ✓ constitutive-anchor weights fitted on the training folds or on all peaks<br>✓ anchor set per group or shared<br>✓ reference max, median, mean<br>✓ the normalized tracks and the fitted `target_scale` are written as `data_config.yaml`, a configuration file for the next invocation<br>◐ tracks that were CPM already (`input-scale: cpm`): `target_scale` is not known, and the file names the tracks only<br>◐ fitted for one split: with `run.multi`, the training folds of the other folds differ from the ones the fit used | step `scatac_normalize_pseudobulk`: `fit-peaks`, `anchor-set`, `reference-strategy`, and the fold flags as references to `genome_config` |
 | Signal tracks from bulk ATAC | ✓ Tn5 insertion sites from BAMs, in the layout of `scatac_pseudobulk` (one BigWig of raw counts per group, its peaks, the consensus set, `group_summary.tsv` with the library sizes and `insertion_qc.json`), so the normalization step reads it as it reads a pseudobulk directory<br>✓ several BAMs per group are pooled; blacklist; `mapq`; the shift of each strand<br>✓ the chromosomes to read are named (`chrom-sizes`, `species`, `chroms`), and only the positions that have an insertion are held, so a genome of contigs is neither read by surprise nor dense in memory<br>✓ a rerun keeps the groups that finished and redoes a group whose track is there without its peaks or its summary row<br>✓ peaks with MACS3 on the insertion sites, or the peaks that came with the data<br>◐ read coverage from BAM (`bamCoverage`, no Tn5 shift): a shell step, which the entry cannot check before it runs<br>◐ one process per run: a panel of large BAMs is read one BAM at a time | step `bulk_insertions`: `bam` (`NAME=FILE`, once per BAM), `chrom-sizes` or `species`, `chroms`, `blacklist`, `mapq`, `shift-forward`, `shift-reverse`, `call-peaks`, `peaks`, `peak-qvalue`, `macs-genome-size`, `no-merge`, `overwrite`.<br>Or: step `preprocess_bam_bed_for_cerberus`; its repeated flags go in `args: [--bam, r1.bam, --bed, peaks.bed]` |
 | Genome | ✓ human and mouse through the `species` short form<br>✓ any genome in the full form | `genome_config.species` with `fasta_path`, or `allowed_chroms` + `chrom_sizes` |
@@ -6140,7 +6141,14 @@ from .interpret.estimators import (
     resolve_ism_span,
 )
 from .interpret.readout import TARGET_REDUCTIONS, AttributionTarget
-from .interval import Interval, load_intervals_bed, write_intervals_bed
+from .interval import (
+    Interval,
+    is_narrowpeak,
+    iter_peak_rows,
+    load_intervals_bed,
+    peak_center,
+    write_intervals_bed,
+)
 from .layers import one_vs_rest_contrast
 from .logging import setup_logging
 from .metrics import (
@@ -6176,7 +6184,12 @@ from .train import (
     train_multi,
     train_single,
 )
-from .utils import get_precision_kwargs, parse_use_folds, resolve_device
+from .utils import (
+    get_precision_kwargs,
+    input_revisions,
+    parse_use_folds,
+    resolve_device,
+)
 from .variants import (
     Variant,
     compute_variant_effects,
@@ -6190,6 +6203,9 @@ __all__ = [
     # Core
     "Interval",
     "write_intervals_bed",
+    "is_narrowpeak",
+    "iter_peak_rows",
+    "peak_center",
     "load_intervals_bed",
     "Variant",
     "load_variants",
@@ -6286,6 +6302,7 @@ __all__ = [
     "train_single",
     "train_multi",
     "resume_checkpoint",
+    "input_revisions",
     "resolve_folds",
     "load_experiment",
     "dump_experiment",
@@ -6705,6 +6722,7 @@ class CerberusConfig(BaseModel):
 
 import gzip
 import logging
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -6760,6 +6778,53 @@ class Interval:
         new_start = self.start + offset
         new_end = new_start + width
         return Interval(self.chrom, new_start, new_end, self.strand)
+
+
+def peak_center(start: int, end: int, offset: int | None) -> int:
+    """Position that owns this peak, independent of the width used to score it."""
+    return (start + end) // 2 if offset in (None, -1) else start + offset
+
+
+def is_narrowpeak(path: Path) -> bool:
+    """Whether a filename explicitly declares the narrowPeak format."""
+    return "narrowpeak" in path.name.lower()
+
+
+def _macs_row(fields: list[str], start: int, end: int) -> bool:
+    """Recognize unstranded MACS rows saved as .bed, not BED thick/block fields."""
+    if len(fields) != 10 or fields[5] != ".":
+        return False
+    try:
+        int(fields[4])
+        signal, pvalue, _ = map(float, fields[6:9])
+        int(fields[9])
+    except ValueError:
+        return False
+    # Valid thickStart/thickEnd coordinates are ambiguous. Require an
+    # explicit narrowPeak filename for those rows.
+    return not (start <= signal <= pvalue <= end)
+
+
+def iter_peak_rows(path: Path) -> Iterator[tuple[list[str], int, int, int | None]]:
+    """Read fields, bounds and relative summit (-1 unknown, None for ordinary BED)."""
+    narrow = is_narrowpeak(path)
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "rt") as handle:
+        for number, line in enumerate(handle, 1):
+            line = line.strip()
+            if not line or line.startswith(("#", "track", "browser")):
+                continue
+            fields = line.split()
+            if len(fields) < (10 if narrow else 3):
+                kind = "narrowPeak" if narrow else "BED"
+                raise ValueError(f"Invalid {kind} line {number} in {path}: {line}")
+            start, end = int(fields[1]), int(fields[2])
+            offset = None
+            if narrow or _macs_row(fields, start, end):
+                offset = int(fields[9])
+                if offset != -1 and not 0 <= offset < end - start:
+                    raise ValueError(f"{path} line {number}: summit outside peak")
+            yield fields, start, end, offset
 
 
 def write_intervals_bed(
@@ -8586,7 +8651,6 @@ def compute_hist(metrics: np.ndarray, bins: int) -> dict[tuple[int, ...], int]:
 ## src/cerberus/samplers.py
 
 import copy
-import gzip
 import logging
 import random
 from collections import defaultdict
@@ -8600,7 +8664,7 @@ from interlap import InterLap
 from .complexity import compute_hist, compute_intervals_complexity, get_bin_index
 from .config import SamplerConfig
 from .exclude import is_excluded
-from .interval import Interval
+from .interval import Interval, iter_peak_rows, peak_center
 
 logger = logging.getLogger(__name__)
 
@@ -9338,116 +9402,20 @@ class IntervalSampler(ListSampler):
         self._load()
         self._filter_excludes()
 
-    @staticmethod
-    def _is_narrowpeak(path: Path) -> bool:
-        """Return True if *path* looks like a narrowPeak file (case-insensitive).
-
-        Recognised patterns: ``*.narrowPeak``, ``*.narrowPeak.gz``,
-        ``*.narrowPeak.bed``, ``*.narrowPeak.bed.gz``.
-        """
-        return "narrowpeak" in path.name.lower()
-
     def _load(self) -> None:
-        if not self.file_path.exists():
-            raise FileNotFoundError(f"File not found: {self.file_path}")
-
-        if self._is_narrowpeak(self.file_path):
-            self._load_narrowPeak()
-        else:
-            self._load_bed()
-
-    def _read_file(self) -> Iterator[list[str]]:
-        if self.file_path.suffix == ".gz":
-            with gzip.open(self.file_path, "rt") as f:
-                for line in f:
-                    line = line.strip()
-                    if not line or line.startswith(("#", "track", "browser")):
-                        continue
-                    yield line.split()
-        else:
-            with open(self.file_path) as f:
-                for line in f:
-                    line = line.strip()
-                    if not line or line.startswith(("#", "track", "browser")):
-                        continue
-                    yield line.split()
-
-    def _apply_centering(
-        self, start: int, end: int, center: int | None = None
-    ) -> tuple[int, int]:
-        if self.padded_size is not None:
-            if center is None:
-                center = (start + end) // 2
-
-            # Start is center - padded_size/2
-            start = center - self.padded_size // 2
-            end = start + self.padded_size
-        return start, end
-
-    def _is_valid(self, chrom: str, start: int, end: int) -> bool:
-        if start < 0:
-            return False
-        if chrom not in self.chrom_sizes:
-            return False
-        if end > self.chrom_sizes[chrom]:
-            return False
-
-        return True
-
-    def _load_bed(self) -> None:
-        for parts in self._read_file():
-            if len(parts) < 3:
-                raise ValueError(
-                    f"Invalid BED line: expected at least 3 columns, got {len(parts)}. Line: {' '.join(parts)}"
-                )
-
-            chrom = parts[0]
-            start = int(parts[1])
-            end = int(parts[2])
-
-            strand = "+"
-            if len(parts) >= 6:
-                s = parts[5]
-                if s in ("+", "-"):
-                    strand = s
-
-            start, end = self._apply_centering(start, end)
-
-            if not self._is_valid(chrom, start, end):
-                continue
-
-            self._intervals.append(Interval(chrom, start, end, strand))
-
-    def _load_narrowPeak(self) -> None:
-        for parts in self._read_file():
-            if len(parts) < 10:
-                raise ValueError(
-                    f"Invalid narrowPeak line: expected at least 10 columns, got {len(parts)}. Line: {' '.join(parts)}"
-                )
-
-            chrom = parts[0]
-            start = int(parts[1])
-            end = int(parts[2])
-
-            # narrowPeak strand is col 6 (idx 5)
-            strand = "+"
-            s = parts[5]
-            if s in ("+", "-"):
-                strand = s
-
-            # Summit in col 10 (idx 9)
-            summit_offset = int(parts[9])
-
-            center = None
-            if summit_offset != -1:
-                center = start + summit_offset
-
-            start, end = self._apply_centering(start, end, center)
-
-            if not self._is_valid(chrom, start, end):
-                continue
-
-            self._intervals.append(Interval(chrom, start, end, strand))
+        for fields, start, end, offset in iter_peak_rows(self.file_path):
+            chrom = fields[0]
+            strand = "-" if len(fields) >= 6 and fields[5] == "-" else "+"
+            if self.padded_size is not None:
+                center = peak_center(start, end, offset)
+                start = center - self.padded_size // 2
+                end = start + self.padded_size
+            if (
+                start >= 0
+                and chrom in self.chrom_sizes
+                and end <= self.chrom_sizes[chrom]
+            ):
+                self._intervals.append(Interval(chrom, start, end, strand))
 
     def _filter_excludes(self) -> None:
         if not self.exclude_intervals or not self._intervals:

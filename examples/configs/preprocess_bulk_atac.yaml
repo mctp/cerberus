@@ -3,9 +3,9 @@
 # when the data is bulk ATAC (one or more BAMs per sample, not a fragment file).
 #
 # `tracks` writes the layout the next step reads: <group>.bw (raw insertion counts),
-# <group>.narrowPeak.bed.gz, bulk_merge.narrowPeak.bed.gz, group_summary.tsv (the library
-# size of each group) and insertion_qc.json. Give --bam once per BAM; the BAMs of one name
-# are pooled, so replicates and sequencing runs make one track. Peaks come from MACS3 on the
+# <group>.narrowPeak.bed.gz, bulk_merge.narrowPeak.bed.gz, bulk_merge.inputs.json,
+# group_summary.tsv (the library size of each group) and insertion_qc.json.
+# Give --bam once per BAM. BAMs of the same name pool into one track. Peaks come from MACS3 on the
 # insertion sites (`call-peaks: true`), or from the files that came with the data
 # (`peaks: [LNCaP=lncap_peaks.narrowPeak, ...]`).
 #

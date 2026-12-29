@@ -1,5 +1,4 @@
 import copy
-import gzip
 import logging
 import random
 from collections import defaultdict
@@ -13,7 +12,7 @@ from interlap import InterLap
 from .complexity import compute_hist, compute_intervals_complexity, get_bin_index
 from .config import SamplerConfig
 from .exclude import is_excluded
-from .interval import Interval
+from .interval import Interval, iter_peak_rows, peak_center
 
 logger = logging.getLogger(__name__)
 
@@ -751,116 +750,20 @@ class IntervalSampler(ListSampler):
         self._load()
         self._filter_excludes()
 
-    @staticmethod
-    def _is_narrowpeak(path: Path) -> bool:
-        """Return True if *path* looks like a narrowPeak file (case-insensitive).
-
-        Recognised patterns: ``*.narrowPeak``, ``*.narrowPeak.gz``,
-        ``*.narrowPeak.bed``, ``*.narrowPeak.bed.gz``.
-        """
-        return "narrowpeak" in path.name.lower()
-
     def _load(self) -> None:
-        if not self.file_path.exists():
-            raise FileNotFoundError(f"File not found: {self.file_path}")
-
-        if self._is_narrowpeak(self.file_path):
-            self._load_narrowPeak()
-        else:
-            self._load_bed()
-
-    def _read_file(self) -> Iterator[list[str]]:
-        if self.file_path.suffix == ".gz":
-            with gzip.open(self.file_path, "rt") as f:
-                for line in f:
-                    line = line.strip()
-                    if not line or line.startswith(("#", "track", "browser")):
-                        continue
-                    yield line.split()
-        else:
-            with open(self.file_path) as f:
-                for line in f:
-                    line = line.strip()
-                    if not line or line.startswith(("#", "track", "browser")):
-                        continue
-                    yield line.split()
-
-    def _apply_centering(
-        self, start: int, end: int, center: int | None = None
-    ) -> tuple[int, int]:
-        if self.padded_size is not None:
-            if center is None:
-                center = (start + end) // 2
-
-            # Start is center - padded_size/2
-            start = center - self.padded_size // 2
-            end = start + self.padded_size
-        return start, end
-
-    def _is_valid(self, chrom: str, start: int, end: int) -> bool:
-        if start < 0:
-            return False
-        if chrom not in self.chrom_sizes:
-            return False
-        if end > self.chrom_sizes[chrom]:
-            return False
-
-        return True
-
-    def _load_bed(self) -> None:
-        for parts in self._read_file():
-            if len(parts) < 3:
-                raise ValueError(
-                    f"Invalid BED line: expected at least 3 columns, got {len(parts)}. Line: {' '.join(parts)}"
-                )
-
-            chrom = parts[0]
-            start = int(parts[1])
-            end = int(parts[2])
-
-            strand = "+"
-            if len(parts) >= 6:
-                s = parts[5]
-                if s in ("+", "-"):
-                    strand = s
-
-            start, end = self._apply_centering(start, end)
-
-            if not self._is_valid(chrom, start, end):
-                continue
-
-            self._intervals.append(Interval(chrom, start, end, strand))
-
-    def _load_narrowPeak(self) -> None:
-        for parts in self._read_file():
-            if len(parts) < 10:
-                raise ValueError(
-                    f"Invalid narrowPeak line: expected at least 10 columns, got {len(parts)}. Line: {' '.join(parts)}"
-                )
-
-            chrom = parts[0]
-            start = int(parts[1])
-            end = int(parts[2])
-
-            # narrowPeak strand is col 6 (idx 5)
-            strand = "+"
-            s = parts[5]
-            if s in ("+", "-"):
-                strand = s
-
-            # Summit in col 10 (idx 9)
-            summit_offset = int(parts[9])
-
-            center = None
-            if summit_offset != -1:
-                center = start + summit_offset
-
-            start, end = self._apply_centering(start, end, center)
-
-            if not self._is_valid(chrom, start, end):
-                continue
-
-            self._intervals.append(Interval(chrom, start, end, strand))
+        for fields, start, end, offset in iter_peak_rows(self.file_path):
+            chrom = fields[0]
+            strand = "-" if len(fields) >= 6 and fields[5] == "-" else "+"
+            if self.padded_size is not None:
+                center = peak_center(start, end, offset)
+                start = center - self.padded_size // 2
+                end = start + self.padded_size
+            if (
+                start >= 0
+                and chrom in self.chrom_sizes
+                and end <= self.chrom_sizes[chrom]
+            ):
+                self._intervals.append(Interval(chrom, start, end, strand))
 
     def _filter_excludes(self) -> None:
         if not self.exclude_intervals or not self._intervals:

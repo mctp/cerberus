@@ -9,19 +9,25 @@ set, and :func:`call_peaks_macs3` calls peaks on a BED of insertion sites with M
 
 ``tools/scatac_pseudobulk.py`` (fragments of a scATAC run) and ``tools/bulk_insertions.py``
 (alignments of a bulk ATAC library) both write through these functions.
+Multi-task training uses the same consensus rules without requiring tabix.
 """
 
 from __future__ import annotations
 
 import gzip
+import hashlib
+import json
 import logging
 import shutil
 import statistics
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import NamedTuple
 
-import pysam  # type: ignore
+from cerberus.utils import input_revisions
 
 logger = logging.getLogger(__name__)
 
@@ -57,8 +63,6 @@ def bgzip_and_tabix(bed_path: Path) -> Path:
     Returns:
         Path to the bgzipped file (.bed.gz).
     """
-    gz_path = bed_path.parent / (bed_path.name + ".gz")
-
     # Sort by chrom, start, end in memory then write sorted file back
     with open(bed_path) as f:
         lines = f.readlines()
@@ -66,7 +70,13 @@ def bgzip_and_tabix(bed_path: Path) -> Path:
     with open(bed_path, "w") as f:
         f.writelines(lines)
 
-    # bgzip and tabix via pysam (no external binaries needed)
+    return _index_sorted_bed(bed_path)
+
+
+def _index_sorted_bed(bed_path: Path) -> Path:
+    import pysam  # type: ignore
+
+    gz_path = bed_path.with_name(bed_path.name + ".gz")
     pysam.tabix_compress(str(bed_path), str(gz_path), force=True)  # type: ignore[attr-defined]
     bed_path.unlink()
     pysam.tabix_index(str(gz_path), preset="bed", force=True)  # type: ignore[attr-defined]
@@ -78,9 +88,8 @@ def bgzip_and_tabix(bed_path: Path) -> Path:
 def read_peaks(path: Path) -> str:
     """A peak file as text, gzipped or not, with the ten narrowPeak columns checked.
 
-    :func:`merge_peaks` reads the score, the signal, the p-value, the q-value and the summit
-    of every peak, so a BED of three columns would fail inside it, line by line, after the
-    tracks were written.
+    Bulk track directories publish a narrowPeak file per group, so supplied
+    peaks must have all ten columns even when their original suffix was BED.
 
     Raises:
         ValueError: If a line has fewer than ten columns.
@@ -100,130 +109,120 @@ def read_peaks(path: Path) -> str:
     return text
 
 
+class _Peak(NamedTuple):
+    chrom: str
+    start: int
+    end: int
+    score: int = 0
+    signal: float = -1
+    pvalue: float = -1
+    qvalue: float = -1
+    summit: int | None = None  # absolute coordinate
+
+
+def _iter_peaks(path: Path) -> Iterator[_Peak]:
+    from cerberus.interval import iter_peak_rows
+
+    for fields, start, end, offset in iter_peak_rows(path):
+        if offset is None:
+            yield _Peak(fields[0], start, end)
+        else:
+            yield _Peak(
+                fields[0],
+                start,
+                end,
+                int(fields[4]),
+                float(fields[6]),
+                float(fields[7]),
+                float(fields[8]),
+                start + offset if offset != -1 else None,
+            )
+
+
+def _consensus_rows(peaks: list[_Peak], narrow: bool) -> Iterator[str]:
+    """Collapse each connected set once, including intervals sharing an endpoint."""
+    peaks.sort(key=lambda peak: (peak.chrom, peak.start))
+    i = 0
+    while i < len(peaks):
+        chrom, start, end, score, signal, pvalue, qvalue, summit = peaks[i]
+        summits = [] if summit is None else [summit]
+        i += 1
+        while i < len(peaks) and peaks[i].chrom == chrom and peaks[i].start <= end:
+            peak = peaks[i]
+            end = max(end, peak.end)
+            score = max(score, peak.score)
+            signal = max(signal, peak.signal)
+            pvalue = max(pvalue, peak.pvalue)
+            qvalue = max(qvalue, peak.qvalue)
+            if peak.summit is not None:
+                summits.append(peak.summit)
+            i += 1
+        row = f"{chrom}\t{start}\t{end}"
+        if narrow:
+            offset = int(statistics.median(summits)) - start if summits else -1
+            row += f"\t.\t{min(score, 1000)}\t.\t{signal}\t{pvalue}\t{qvalue}\t{offset}"
+        yield row + "\n"
+
+
 def merge_peaks(
     peak_files: list[Path],
     out_dir: Path,
-    out_name: str = "merged",
+    out_name: str | None = "merged",
 ) -> Path:
-    """Merge overlapping narrowPeak peaks across groups into a single peak set.
+    """Build one consensus from BED and narrowPeak files, plain or gzipped.
 
-    Overlapping peaks are collapsed into one interval spanning the union.
-    The merged summit is the median absolute summit position of all
-    constituent peaks (reported as offset from the merged chromStart).
-    Score, signalValue, pValue, and qValue are taken as the max across
-    constituents.
-
-    Args:
-        peak_files: List of bgzipped narrowPeak BED files to merge.
-        out_dir: Output directory for the merged file.
-        out_name: Base name for the output file (default: "merged").
-
-    Returns:
-        Path to the bgzipped+tabixed merged file.
+    A named track set is published as indexed narrowPeak. With no name, keep
+    a content-addressed training BED. Its suffix tells IntervalSampler when
+    to use the median summit. Regions without a known summit use the midpoint.
     """
-    # Read all peaks: (chrom, start, end, score, signal, pval, qval, abs_summit)
-    peaks: list[tuple[str, int, int, int, float, float, float, int]] = []
-    for pf in peak_files:
-        with gzip.open(pf, "rt") as f:
-            for line in f:
-                parts = line.rstrip("\n").split("\t")
-                chrom = parts[0]
-                start = int(parts[1])
-                end = int(parts[2])
-                score = int(parts[4])
-                signal = float(parts[6])
-                pval = float(parts[7])
-                qval = float(parts[8])
-                summit_offset = int(parts[9])
-                peaks.append(
-                    (
-                        chrom,
-                        start,
-                        end,
-                        score,
-                        signal,
-                        pval,
-                        qval,
-                        start + summit_offset,
-                    )
-                )
+    out_dir.mkdir(parents=True, exist_ok=True)
+    paths = sorted(set(peak_files))
+    if out_name is not None:
+        # A stable filename can outlive its group selection. Keep the inputs
+        # beside it so an unchanged rerun also preserves the normalization fit.
+        bed = out_dir / f"{out_name}.narrowPeak.bed"
+        indexed = out_dir / f"{bed.name}.gz"
+        record = out_dir / f"{out_name}.inputs.json"
+        inputs = json.dumps(input_revisions(paths), indent=2) + "\n"
+        if (
+            indexed.is_file()
+            and (out_dir / f"{indexed.name}.tbi").is_file()
+            and record.is_file()
+            and record.read_text() == inputs
+        ):
+            logger.info("Reusing consensus %s", indexed)
+            return indexed
 
-    logger.info(f"Read {len(peaks)} peaks from {len(peak_files)} files for merging")
-    if not peaks:
-        logger.info("No peaks to merge.")
-        bed_path = out_dir / f"{out_name}.narrowPeak.bed"
-        bed_path.write_text("")
-        return bgzip_and_tabix(bed_path)
+    peaks = [peak for path in paths for peak in _iter_peaks(path)]
+    if out_name is not None:
+        with bed.open("w") as handle:
+            handle.writelines(_consensus_rows(peaks, narrow=True))
+        record.unlink(missing_ok=True)
+        indexed = _index_sorted_bed(bed)
+        record.write_text(inputs)
+        return indexed
 
-    peaks.sort(key=lambda p: (p[0], p[1]))
+    from cerberus.interval import is_narrowpeak
 
-    # Merge overlapping intervals
-    merged: list[tuple[str, int, int, str, int, str, float, float, float, int]] = []
-    cur_chrom, cur_start, cur_end = peaks[0][0], peaks[0][1], peaks[0][2]
-    cur_scores = [peaks[0][3]]
-    cur_signals = [peaks[0][4]]
-    cur_pvals = [peaks[0][5]]
-    cur_qvals = [peaks[0][6]]
-    cur_summits = [peaks[0][7]]
-
-    for chrom, start, end, score, signal, pval, qval, abs_summit in peaks[1:]:
-        if chrom == cur_chrom and start <= cur_end:
-            # Overlapping — extend
-            cur_end = max(cur_end, end)
-            cur_scores.append(score)
-            cur_signals.append(signal)
-            cur_pvals.append(pval)
-            cur_qvals.append(qval)
-            cur_summits.append(abs_summit)
-        else:
-            # Emit merged peak
-            median_summit = int(statistics.median(cur_summits))
-            merged.append(
-                (
-                    cur_chrom,
-                    cur_start,
-                    cur_end,
-                    ".",
-                    min(max(cur_scores), 1000),
-                    ".",
-                    max(cur_signals),
-                    max(cur_pvals),
-                    max(cur_qvals),
-                    median_summit - cur_start,
-                )
-            )
-            cur_chrom, cur_start, cur_end = chrom, start, end
-            cur_scores = [score]
-            cur_signals = [signal]
-            cur_pvals = [pval]
-            cur_qvals = [qval]
-            cur_summits = [abs_summit]
-
-    # Emit last
-    median_summit = int(statistics.median(cur_summits))
-    merged.append(
-        (
-            cur_chrom,
-            cur_start,
-            cur_end,
-            ".",
-            min(max(cur_scores), 1000),
-            ".",
-            max(cur_signals),
-            max(cur_pvals),
-            max(cur_qvals),
-            median_summit - cur_start,
-        )
+    narrow = any(is_narrowpeak(path) for path in paths) or any(
+        peak.summit is not None for peak in peaks
     )
-
-    logger.info(f"Merged into {len(merged)} peaks")
-
-    bed_path = out_dir / f"{out_name}.narrowPeak.bed"
-    with open(bed_path, "w") as f:
-        for row in merged:
-            f.write("\t".join(str(x) for x in row) + "\n")
-
-    return bgzip_and_tabix(bed_path)
+    # Publish a complete BED even when several ranks start together. Previous
+    # runs can keep referencing their own BED after the input files change.
+    digest = hashlib.sha256()
+    with TemporaryDirectory(dir=out_dir) as tmp:
+        bed = Path(tmp) / "peaks.bed"
+        with bed.open("wb") as handle:
+            for row in _consensus_rows(peaks, narrow):
+                data = row.encode()
+                digest.update(data)
+                handle.write(data)
+        suffix = "narrowPeak.bed" if narrow else "bed"
+        path = out_dir / f"merged_peaks.{digest.hexdigest()[:16]}.{suffix}"
+        if not path.exists():
+            bed.replace(path)
+    logger.info("Consensus of %d peaks: %s", len(peaks), path)
+    return path
 
 
 def call_peaks_macs3(

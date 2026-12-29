@@ -291,10 +291,13 @@ def test_the_bams_of_a_group_are_pooled(tmp_path: Path):
 
     # A rerun leaves the tracks alone unless --overwrite.
     written = (out / "A.bw").stat().st_mtime_ns
+    consensus = out / "bulk_merge.narrowPeak.bed.gz"
+    merged = consensus.stat().st_mtime_ns
     main([
         str(out), "--bam", f"A={tmp_path / 'one.bam'}", "--chrom-sizes", str(sizes),
     ])  # fmt: skip
     assert (out / "A.bw").stat().st_mtime_ns == written
+    assert consensus.stat().st_mtime_ns == merged
 
 
 def test_the_layout_is_the_one_the_next_step_reads(tmp_path: Path):
