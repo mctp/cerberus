@@ -1,0 +1,376 @@
+# Cerberus
+
+> A PyTorch-based framework for genomic sequence-to-function (S2F) model training.
+
+Cerberus provides modular data loading for genomic intervals, DNA sequences (FASTA), and functional signal tracks (BigWig/BigBed). It supports multiple neural network architectures (BPNet, GemiNet, LyraNet, GlobalProfileCNN) with PyTorch Lightning integration for training, cross-validation, and genome-wide inference.
+
+## Documentation
+
+- [Workflow Map](https://mctp.github.io/cerberus/joanne-feature1/workflow_map.html)
+- [Home](https://mctp.github.io/cerberus/joanne-feature1/)
+- [Quick Start](https://mctp.github.io/cerberus/joanne-feature1/usage/)
+- [Configuration](https://mctp.github.io/cerberus/joanne-feature1/configuration/)
+- [Training Settings by Model](https://mctp.github.io/cerberus/joanne-feature1/training_settings/)
+- [Architecture Plan](https://mctp.github.io/cerberus/joanne-feature1/experiment_components/)
+- [Samplers](https://mctp.github.io/cerberus/joanne-feature1/samplers/)
+- [Core Components](https://mctp.github.io/cerberus/joanne-feature1/components/)
+- [Prediction](https://mctp.github.io/cerberus/joanne-feature1/prediction/)
+- [Interpretation](https://mctp.github.io/cerberus/joanne-feature1/interpret/)
+- [Multi-GPU](https://mctp.github.io/cerberus/joanne-feature1/multi_gpu/)
+- [Maintaining Docs](https://mctp.github.io/cerberus/joanne-feature1/contributing/)
+- [Models](https://mctp.github.io/cerberus/joanne-feature1/models/)
+- [DeepPBMC](https://mctp.github.io/cerberus/joanne-feature1/deeppbmc/)
+- [Complexity Metrics](https://mctp.github.io/cerberus/joanne-feature1/complexity/)
+- [Model Comparison (K5 vs K9)](https://mctp.github.io/cerberus/joanne-feature1/model_comparison_k5_vs_k9/)
+
+## API Reference
+
+### `cerberus.config`
+
+- **`class GenomeConfig(BaseModel)`** — Configuration for the genome assembly.
+- **`class SamplerConfig(BaseModel)`** — Configuration for data samplers.
+- **`class DataConfig(BaseModel)`** — Configuration for input/output data handling.
+- **`class TrainConfig(BaseModel)`** — Configuration for training hyperparameters.
+- **`class PretrainedConfig(BaseModel)`** — Configuration for loading pretrained weights into a model sub-module.
+- **`class FreezeSpec(BaseModel)`** — Declarative freeze rule applied after model instantiation.
+- **`class ModelConfig(BaseModel)`** — Configuration for the model architecture.
+- **`class CerberusConfig(BaseModel)`** — Combined configuration for Cerberus.
+
+### `cerberus._model_selection`
+
+- **`class ModelSelection(BaseModel)`** — Model choices for the experiment's single model_config block.
+
+### `cerberus.interval`
+
+- **`class Interval`** — Represents a genomic interval.
+- **`peak_center()`** — Position that owns this peak, independent of the width used to score it.
+- **`is_narrowpeak()`** — Whether a filename explicitly declares the narrowPeak format.
+- **`iter_peak_rows()`** — Read fields, bounds and relative summit (-1 unknown, None for ordinary BED).
+- **`write_intervals_bed()`** — Write intervals with source labels to a BED-like TSV file.
+- **`load_intervals_bed()`** — Load intervals and source labels from a BED-like TSV file.
+- **`resolve_interval()`** — Resolves a query into an Interval object.
+- **`parse_intervals()`** — Parses intervals from a list of strings and paths to BED files.
+- **`merge_intervals()`** — Sorts and merges overlapping or adjacent intervals.
+
+### `cerberus.genome`
+
+- **`fold_bed_path()`** — Return the path to a packaged Borzoi cross-validation fold BED.
+- **`standard_chrom_sizes()`** — Keep the standard chromosomes of *species*, in karyotype order.
+- **`create_genome_config()`** — Creates a valid GenomeConfig by parsing the FASTA index.
+- **`partition_fingerprint()`** — Identify the inputs that assign genomic positions to folds.
+- **`resolve_folds()`** — The test and validation fold of a single-fold run.
+- **`create_genome_folds()`** — Creates genome folds based on the specified strategy.
+- **`create_human_genome_config()`** — Creates GenomeConfig from a downloaded bundle (specifically for human hg38).
+- **`create_mouse_genome_config()`** — Creates GenomeConfig from a downloaded bundle (specifically for mouse mm10).
+
+### `cerberus.sequence`
+
+- **`encode_dna()`** — One-hot encodes a DNA sequence string into a tensor.
+- **`compute_intervals_gc()`** — Computes GC content for a collection of intervals using a FASTA file.
+- **`class BaseSequenceExtractor(Protocol)`** — Protocol for sequence extractors.
+- **`class SequenceExtractor(BaseSequenceExtractor)`** — Extracts DNA sequence from a FASTA file on-the-fly.
+- **`class InMemorySequenceExtractor(BaseSequenceExtractor)`** — Extracts DNA sequence from memory.
+
+### `cerberus.signal`
+
+- **`register_extractor()`** — Register an extractor class for a file extension.
+- **`class BaseSignalExtractor(Protocol)`** — Protocol for signal extractors.
+- **`class SignalExtractor(BaseSignalExtractor)`** — Extracts raw signal from BigWig files on-the-fly.
+- **`class UniversalExtractor(BaseSignalExtractor)`** — Routes input channels to the appropriate extractor based on file extension.
+- **`class InMemorySignalExtractor(BaseSignalExtractor)`** — Extracts signal from BigWig files loaded into memory.
+
+### `cerberus.mask`
+
+- **`class BaseMaskExtractor(Protocol)`** — Protocol for mask extractors.
+- **`class BigBedMaskExtractor(BaseMaskExtractor)`** — Extracts binary masks from BigBed files on-the-fly.
+- **`class InMemoryBigBedMaskExtractor(BaseMaskExtractor)`** — Extracts binary masks from BigBed files loaded into memory.
+- **`class BedMaskExtractor(BaseMaskExtractor)`** — Extracts binary masks from text-based BED files.
+
+### `cerberus.complexity`
+
+- **`calculate_gc_content()`** — Calculates the GC content of a DNA sequence.
+- **`calculate_dust_score()`** — Calculates the DUST score for a DNA sequence.
+- **`calculate_log_cpg_ratio()`** — Calculates the log-transformed Observed/Expected CpG ratio.
+- **`compute_intervals_complexity()`** — Computes selected complexity metrics for a collection of intervals.
+- **`get_bin_index()`** — Computes the multi-dimensional bin index for a given metric row.
+- **`compute_hist()`** — Computes a histogram of metric occurrences across defined bins.
+
+### `cerberus.samplers`
+
+- **`generate_sub_seeds()`** — Generates n independent seeds from a master seed.
+- **`match_bin_counts()`** — Selects indices from candidate_metrics to match the distribution of target_metrics.
+- **`owning_fold()`** — Return the index of the single fold that owns interval ``[start, end)``.
+- **`partition_intervals_by_fold()`** — Partitions intervals into train, validation, and test lists based on folds.
+- **`class Sampler(Protocol)`** — Protocol for data samplers.
+- **`class BaseSampler(Sampler)`** — Base class for samplers providing common configuration and exclusion logic.
+- **`class ProxySampler(BaseSampler)`** — Base class for samplers that wrap another sampler and provide index-based access.
+- **`class MultiSampler(BaseSampler)`** — Combines multiple samplers into a single stream.
+- **`class ListSampler(BaseSampler)`** — Base class for samplers that store a concrete list of intervals.
+- **`class RandomSampler(BaseSampler)`** — Samples random intervals from the genome, respecting exclusions.
+- **`class IntervalSampler(ListSampler)`** — Samples from a list of genomic intervals provided in a file.
+- **`class FixedBackgroundSampler(IntervalSampler)`** — Background (non-peak) intervals loaded from a fixed BED/narrowPeak file.
+- **`class SlidingWindowSampler(ListSampler)`** — Generates samples by sliding a window across the genome.
+- **`class ScaledSampler(ProxySampler)`** — Wraps a sampler to resize it (subsample or oversample).
+- **`class ComplexityMatchedSampler(ProxySampler)`** — Selects candidates from a candidate_sampler that match the distributional properties
+- **`class PeakSampler(MultiSampler)`** — A specialized MultiSampler that combines a set of positive intervals (peaks)
+- **`class PeakFixedBackgroundSampler(MultiSampler)`** — Combines peaks with a **fixed**, externally-supplied negative set.
+- **`class NegativePeakSampler(MultiSampler)`** — Background-only sampler: complexity-matched non-peak intervals.
+- **`create_sampler()`** — Factory function to create a Sampler from a config.
+
+### `cerberus.transform`
+
+- **`class DataTransform(Protocol)`** — Protocol for data transformations.
+- **`class Compose`** — Composes multiple transforms together.
+- **`class Jitter`** — Randomly crops input/target tensors to input_len.
+- **`class TargetCrop`** — Crops target tensors to the center to match output_len.
+- **`class ReverseComplement`** — Randomly reverse complements the sequence and reverses signal positions.
+- **`class Log1p`** — Applies log1p transformation (log(x + 1)).
+- **`class Sqrt`** — Applies sqrt transformation.
+- **`class Arcsinh`** — Applies arcsinh transformation (log(x + sqrt(x^2 + 1))).
+- **`class Scale`** — Multiplies targets (or inputs) by a constant factor.
+- **`class Bin`** — Bins the signal by pooling.
+- **`create_reverse_complement_transform()`** — Build a reverse-complement transform with configured channel swaps.
+- **`create_default_transforms()`** — Creates a list of default transforms based on DataConfig options.
+
+### `cerberus.dataset`
+
+- **`class CerberusDataset(Dataset)`** — A PyTorch Dataset for loading genomic data using the Cerberus framework.
+
+### `cerberus.datamodule`
+
+- **`class CerberusDataModule(pl.LightningDataModule)`** — PyTorch Lightning DataModule for Cerberus.
+
+### `cerberus.module`
+
+- **`class CerberusModule(pl.LightningModule)`** — PyTorch Lightning Module for Sequence-to-Function models.
+- **`configure_callbacks()`** — Helper to configure default callbacks (LearningRateMonitor, ModelCheckpoint,
+- **`instantiate_model()`** — Instantiates just the user model (backbone) from configurations.
+- **`instantiate()`** — Factory function to instantiate a CerberusModule from configurations.
+- **`check_task_count()`** — Refuse a loss or a metric collection built for another number of tasks.
+- **`instantiate_metrics_and_loss()`** — Instantiates metrics and loss functions from model configuration.
+- **`configured_objective()`** — Build the objective and expose the exact metric arguments used for scoring.
+
+### `cerberus.train`
+
+- **`compute_counts_loss_weight()`** — Compute the count loss weight (alpha) from training data statistics.
+- **`resolve_adaptive_loss_args()`** — Resolve "adaptive" sentinel values in loss_args to data-derived floats.
+- **`resume_checkpoint()`** — The checkpoint an interrupted run continues from, or ``None`` to train from scratch.
+- **`check_resume_config()`** — Verify the split, inputs, objective and optimizer before restoring or skipping.
+- **`train_single()`** — Train a single model for a specific fold from configurations.
+- **`fold_pairs()`** — Test and validation indices in the order used by multi-fold training.
+- **`train_multi()`** — Train multiple models using k-fold cross-validation.
+
+### `cerberus.output`
+
+- **`get_log_count_params()`** — Determine log-count transform parameters from the model configuration.
+- **`class ModelOutput`** — Base class for model outputs.
+- **`class PeakRegressionOutput(ModelOutput)`** — Output for models predicting one scalar signal value per task.
+- **`class LogCountOutput(PeakRegressionOutput)`** — One log count per task from a scalar head, with no profile.
+- **`reduce_peak_regression_tensors()`** — Return matching ``(batch, task)`` peak-regression tensors.
+- **`class ProfileLogits(ModelOutput)`** — Output for models predicting a profile shape as unnormalized log-probabilities.
+- **`class ProfileLogRates(ModelOutput)`** — Output for models predicting log-rates (log-intensities).
+- **`class ProfileCountOutput(ProfileLogits)`** — Output for models with factored profile shape (logits) and total counts.
+- **`class FactorizedProfileCountOutput(ProfileCountOutput)`** — Combined output with decomposed sub-model outputs for the Dalmatian model.
+- **`unbatch_modeloutput()`** — Splits a batched ModelOutput into per-sample dictionaries.
+- **`aggregate_tensor_track_values()`** — Spatially merges overlapping prediction tensors by averaging overlapping bins.
+- **`aggregate_intervals()`** — Merges predictions from multiple genomic intervals into a single ModelOutput.
+- **`aggregate_models()`** — Ensembles outputs from multiple models by reducing each tensor field.
+- **`compute_total_log_counts()`** — Computes total log counts across all channels, returning shape (B,).
+- **`compute_signal()`** — Convert a model output to predicted signal in linear space.
+- **`compute_profile_probs()`** — Compute the normalized profile probability distribution.
+- **`compute_channel_log_counts()`** — Compute per-channel total counts in log space.
+- **`compute_obs_total_log_counts()`** — Computes observed total log-counts from raw target counts.
+- **`declared_output()`** — The :class:`ModelOutput` type a model returns, from its ``forward`` annotation.
+- **`output_consumer()`** — Follow a loss or metric's declared wrappers to the part reading the output.
+- **`accepted_outputs()`** — The output types a loss or a metric collection reads, or ``None`` when it says
+- **`check_output_contract()`** — Refuse a combination whose parts do not read the same output type.
+
+### `cerberus.loss`
+
+- **`class CerberusLoss(Protocol)`** — Protocol for all cerberus loss functions.
+- **`linear_counts()`** — Invert the MSE-family log-count contract without overflowing float32.
+- **`add_regularization()`** — Add a model-supplied regularization term to a data loss, if present.
+- **`class CosineMSELogLoss(nn.Module)`** — CREsted peak-regression loss, reproduced exactly in PyTorch.
+- **`class LogCountSoftmaxKLLoss(nn.Module)`** — Log-count MSE plus compositional softmax KL, for scalar log-count outputs.
+- **`class ProfilePoissonNLLLoss(nn.PoissonNLLLoss)`** — Poisson NLL Loss on Profile LogRates.
+- **`class BPAITACPoissonNLLLoss(nn.Module)`** — bpAI-TAC-style Poisson NLL on reconstructed base-resolution counts.
+- **`class ProfileJSDLoss(nn.Module)`** — Profile-only Jensen-Shannon divergence loss.
+- **`class MSEMultinomialLoss(nn.Module)`** — Multinomial NLL Profile Loss + MSE Count Loss.
+- **`class CoupledMSEMultinomialLoss(MSEMultinomialLoss)`** — Multinomial NLL Profile Loss + MSE Count Loss (Coupled).
+- **`class PoissonMultinomialLoss(nn.Module)`** — Poisson Multinomial Loss (Global Count).
+- **`class CoupledPoissonMultinomialLoss(PoissonMultinomialLoss)`** — Poisson Multinomial Loss (Coupled/Global Count).
+- **`class NegativeBinomialMultinomialLoss(PoissonMultinomialLoss)`** — Negative Binomial Multinomial Loss.
+- **`class CoupledNegativeBinomialMultinomialLoss(NegativeBinomialMultinomialLoss)`** — Negative Binomial Multinomial Loss (Coupled).
+- **`class DifferentialCountLoss(nn.Module)`** — Differential count-head loss supervising pc-shrunk predicted log-ratios.
+- **`class DalmatianLoss(nn.Module)`** — Peak-conditioned factorized loss for the Dalmatian architecture.
+- **`class UncertaintyWeightedLoss(nn.Module)`** — Learned loss balancing in the form used by upstream Cherimoya.
+- **`class CrossTaskTerm(nn.Module)`** — One cross-task term of an objective: a contrast basis, a space, and a distance.
+- **`class ComposedLoss(nn.Module)`** — A per-task objective plus any number of cross-task terms, from configuration.
+
+### `cerberus.metrics`
+
+- **`class PerTaskPearsonCorrCoef(PearsonCorrCoef)`** — Pearson correlation across regions independently for every task.
+- **`class FlattenedPearsonCorrCoef(PearsonCorrCoef)`** — One Pearson correlation pooled across all regions and tasks.
+- **`class FlattenedConcordanceCorrCoef(ConcordanceCorrCoef)`** — One concordance correlation pooled across all regions and tasks.
+- **`class ProfilePearsonCorrCoef(Metric)`** — Pearson Correlation Coefficient for profile probabilities.
+- **`class CountProfilePearsonCorrCoef(Metric)`** — Pearson Correlation for reconstructed profile counts (BPNet-style).
+- **`class CountProfileMeanSquaredError(MeanSquaredError)`** — Mean Squared Error for reconstructed profile counts (BPNet-style).
+- **`class ProfileMeanSquaredError(MeanSquaredError)`** — Mean Squared Error on Probability Profiles.
+- **`class LogCountsMeanSquaredError(MeanSquaredError)`** — Mean Squared Error on Log Counts.
+- **`class LogCountsPearsonCorrCoef(Metric)`** — Pearson Correlation on Log Counts.
+- **`class DifferentialLogCountsMeanSquaredError(MeanSquaredError)`** — Mean Squared Error on differential log-count targets.
+- **`class DifferentialLogCountsRootMeanSquaredError(DifferentialLogCountsMeanSquaredError)`** — Root Mean Squared Error on differential log-count targets.
+- **`class DifferentialLogCountsPearsonCorrCoef(Metric)`** — Pearson Correlation on differential log-count targets.
+- **`class OneVsRestLogCountsMetrics(WrapperMetric)`** — Atomic OVR evaluation: one input transform and three tensor metrics.
+- **`class DefaultMetricCollection(MetricCollection)`** — Profile probabilities and log counts, or just shape for a profile-only fit.
+- **`class LogCountRegressionMetricCollection(MetricCollection)`** — Log-count metrics for scalar outputs that are per-task log counts.
+
+### `cerberus.layers`
+
+- **`one_vs_rest_contrast()`** — Subtract the mean of the other tasks along the final dimension.
+- **`make_channel_norm()`** — Build the normalization selected by ``norm`` for ``channels`` features.
+- **`apply_channel_norm()`** — Apply a :func:`make_channel_norm` module to ``x`` of shape ``(B, C, L)``.
+- **`class GRN1d(nn.Module)`** — ConvNeXt v2 GRN (Global Response Normalization) layer, adapted for 1d.
+- **`class ConvNeXtV2Block(nn.Module)`** — ConvNeXt V2 Block adapted for 1D genomic data.
+- **`class PGCBlock(nn.Module)`** — Projected Gated Convolution Block.
+- **`class DilatedResidualBlock(nn.Module)`** — Dilated Residual Block for BPNet.
+- **`class SimpleResidualBlock(nn.Module)`** — Conv1d + ReLU residual block with valid padding.
+- **`class CheriBlock(nn.Module)`** — Cherimoya's Cheri block, written in plain PyTorch on ``(B, C, L)`` input.
+
+### `cerberus.interpret.readout`
+
+- **`class LogCountsReadout(QuantityReadout)`** — Per-condition log counts ``(B, T)`` of a Cerberus model.
+- **`readout_weights()`** — Condition weights of a readout: one-hot, or target minus mean of the rest.
+- **`class WeightedReadout`** — One scalar per sequence, ``sum_t weights[t] * readout(x)[:, t]``, shape ``(B,)``.
+- **`class ContrastReadout`** — Every row of a :class:`~cerberus.contrast.ContrastBasis`, shape ``(B, K)``.
+- **`class AttributionTarget`** — Wrap Cerberus model output into a scalar target tensor.
+
+### `cerberus.interpret.backend`
+
+- **`class ForwardBackend(Protocol)`** — Batched readout predictions ``(N, 4, L) -> (N, T)``, NumPy in and out.
+- **`class GradientBackend(ForwardBackend, Protocol)`** — A :class:`ForwardBackend` that also returns input gradients.
+- **`has_gradient()`** — Whether ``backend`` provides input gradients.
+- **`jacobian()`** — Per-condition input gradients ``(T, 4, L)`` at one sequence ``(4, L)``.
+- **`class ReadoutBackend`** — PyTorch :class:`GradientBackend` around a readout module.
+- **`module_device()`** — Device of ``module``'s first parameter, or CPU when it has none.
+
+### `cerberus.interpret.references`
+
+- **`shuffled_references()`** — Mononucleotide-shuffled references ``(n, 4, L)`` for Expected IG.
+- **`dinucleotide_references()`** — Dinucleotide-shuffled references ``(n, 4, L)`` from tangermeme.
+
+### `cerberus.interpret.estimators`
+
+- **`estimator_versions()`** — Installed versions of the estimator libraries (``None`` when absent).
+- **`saliency()`** — Input gradient of the weighted readout, by Captum ``Saliency(abs=False)``.
+- **`input_x_gradient()`** — Gradient times input of the weighted readout, by Captum ``InputXGradient``.
+- **`class ExpectedIG`** — Result of :func:`expected_integrated_gradients` for one readout.
+- **`expected_integrated_gradients()`** — Expected Integrated Gradients of ``weights @ readout`` from ``references``.
+- **`deep_lift_shap()`** — DeepLIFT-SHAP of the weighted readout, by :func:`tangermeme.deep_lift_shap.deep_lift_shap`.
+- **`ism()`** — Readout change of every single-base substitution, by tangermeme's saturation mutagenesis.
+- **`resolve_ism_span()`** — Resolve and validate the inclusive/exclusive ISM mutation window.
+- **`compute_ism_attributions()`** — Compute single-position ISM deltas as ``(B, 4, L)`` attribution scores.
+- **`compute_taylor_ism_attributions()`** — First-order Taylor approximation of :func:`compute_ism_attributions`.
+- **`mean_center_attributions()`** — Subtract the per-position mean across nucleotide channels.
+
+### `cerberus.interpret.checks`
+
+- **`map_agreement()`** — Pearson correlation between two attribution maps.
+- **`step_convergence()`** — Expected IG at two step counts with the same references.
+- **`reference_convergence()`** — Expected IG from two independent reference sets at the same steps.
+- **`check_locus()`** — Completeness, step convergence and reference convergence of Expected IG at one locus.
+- **`contribution_offset()`** — Map-wide offset of observed-base contributions.
+
+### `cerberus.interpret.edit_panel`
+
+- **`class EditBank`** — Model-independent edits of one locus (see :func:`make_edit_bank`).
+- **`make_edit_bank()`** — Freeze window shuffles and SNVs for one locus before any inference.
+- **`random_window()`** — Index of the random control window (the benchmark draws it with ``seed + 31``).
+- **`class LocusResponses`** — A readout's responses to one locus and its edit bank.
+- **`score_locus()`** — Evaluate ``backend`` on ``x``, its reverse complement and every edit.
+- **`input_gradient_scores()`** — Readout gradient ``(4, L)``, centered over the four bases at each position.
+- **`window_attribution_scores()`** — Observed-base attribution summed over each edit-bank window.
+- **`window_log_drops()`** — Mean log drop per window and condition on the selection and held-out repeats.
+- **`selectivity_metrics()`** — Condition selectivity of one edit's per-condition log drop ``(T,)``.
+- **`window_choice_metrics()`** — Held-out effect of shuffling window ``chosen`` (from :func:`window_log_drops`).
+- **`snv_taylor_metrics()`** — How well the native gradient predicts single-SNV effects on the readout.
+- **`window_taylor_additivity()`** — First-order (gradient) prediction of each window shuffle's effect.
+- **`evaluate_locus()`** — Score each method's chosen window on the held-out shuffles of one locus.
+- **`interpret_locus()`** — Edit-panel rows for one locus: every readout mode and method.
+
+### `cerberus.interpret.stats`
+
+- **`correlation()`** — Pearson (or, with ``rank=True``, Spearman) correlation; NaN if constant.
+- **`percentile()`** — Mid-rank percentile of ``value`` among ``candidates`` (ties count half).
+- **`block_bootstrap_mean()`** — Mean with a 95% interval from resampling genomic blocks.
+- **`block_bootstrap_ratio()`** — Ratio of means over the same loci with a block-bootstrap 95% interval.
+- **`paired_difference()`** — Mean per-locus difference ``a - b`` of ``metric`` with a block interval.
+- **`retrieval_ratio()`** — Edit gain of ``method`` relative to ``reference`` on the same loci.
+
+### `cerberus.model_ensemble`
+
+- **`parse_hparams_config()`** — Parse a ``hparams.yaml`` file into a validated :class:`CerberusConfig`.
+- **`find_latest_hparams()`** — Find the most recently modified hparams.yaml under the given root.
+- **`trained_folds()`** — The trained folds of a run directory, or ``[fold]`` when that fold is one of them.
+- **`fold_log_dir()`** — Lightning log directory of the fold's published model.
+- **`load_fold_config()`** — Read the configuration that produced model.pt, even during an extension.
+- **`select_best_checkpoint()`** — Select the best checkpoint by lowest val_loss in filename.
+- **`load_backbone_weights_from_checkpoint()`** — Load backbone weights from either a clean ``model.pt`` or Lightning ``.ckpt``.
+- **`load_backbone_weights_from_fold_dir()`** — Load a model from ``fold_dir`` by preferring ``model.pt`` then best ``.ckpt``.
+- **`class ModelEnsemble(nn.ModuleDict)`** — Wraps a dictionary of models (fold_idx -> model) and manages
+- **`update_ensemble_metadata()`** — Updates or creates ensemble_metadata.yaml in the root directory
+
+### `cerberus.predict_bigwig`
+
+- **`predict_to_bigwig()`** — Generates predictions and writes to a BigWig file.
+
+### `cerberus.download`
+
+- **`download_dataset()`** — Downloads a specified dataset.
+- **`download_reference_genome()`** — Downloads and prepares reference genome resources.
+- **`download_human_reference()`** — Wrapper for download_reference_genome to maintain backward compatibility.
+
+### `cerberus.logging`
+
+- **`setup_logging()`** — Configures the ``cerberus`` logger hierarchy.
+
+### `cerberus.models.gopher`
+
+- **`class GlobalProfileCNN(nn.Module)`** — GlobalProfileCNN (Baseline CNN) for genomic profile prediction.
+
+### `cerberus.models.bpnet`
+
+- **`class BPNet(nn.Module)`** — BPNet: Base-Resolution Prediction Net.
+- **`class BPNet1024(BPNet)`** — BPNet1024: A configuration of BPNet optimized for 2112 -> 1024 prediction without cropping.
+- **`class BPNetLoss(MSEMultinomialLoss)`** — BPNet Loss with parameters fixed to match chrombpnet-pytorch implementation.
+- **`class MultitaskBPNet(BPNet)`** — Multi-task BPNet: shared dilated tower with N condition-specific output channels.
+- **`class MultitaskBPNetLoss(MSEMultinomialLoss)`** — Multi-task BPNet loss: per-channel profile + count for :class:`MultitaskBPNet`.
+- **`class MultitaskBPNetCosineLoss(MultitaskBPNetLoss)`** — Multi-task BPNet loss with cross-condition count-direction supervision.
+- **`class MultitaskBPNetDynamicCosineLoss(MultitaskBPNetCosineLoss)`** — Profile/count loss with count-error-weighted cosine distance.
+- **`class MultitaskBPNetCosineMSELogLoss(nn.Module)`** — Apply CREsted's count-only peak-regression loss to BPNet count heads.
+- **`class MultitaskBPNetJointDifferentialLoss(MultitaskBPNetLoss)`** — Multi-task absolute BPNet loss with an added differential count target.
+- **`class MultitaskBPNetOneVsRestLoss(MultitaskBPNetLoss)`** — Absolute multi-task BPNet objective plus OVR differential Huber loss.
+- **`class MultitaskBPNetSoftmaxKLLoss(MultitaskBPNetLoss)`** — Absolute multi-task BPNet objective plus compositional softmax KL.
+- **`class BPNetMetricCollection(DefaultMetricCollection)`** — Measure reconstructed profile counts and log counts for BPNet.
+- **`class DifferentialBPNetMetricCollection(MetricCollection)`** — MetricCollection for log-fold-change supervision (``DifferentialCountLoss``).
+- **`class JointBPNetMetricCollection(MetricCollection)`** — Absolute profile/count metrics plus differential log-count metrics.
+- **`class OneVsRestBPNetMetricCollection(MetricCollection)`** — Compose absolute BPNet metrics with an atomic OVR evaluation metric.
+
+### `cerberus.models.deeppbmc`
+
+- **`class DeepPBMC(nn.Module)`** — CREsted DeepPBMC peak-regression architecture.
+- **`class DeepPBMCMetricCollection(MetricCollection)`** — CREsted metrics for scalar DeepPBMC peak-regression outputs.
+
+### `cerberus.models.film`
+
+- **`class MultitaskFiLM(nn.Module)`** — One single-output trunk, run once per task and conditioned on a task embedding.
+
+### `cerberus.models.pomeranian`
+
+- **`class Pomeranian(nn.Module)`** — Pomeranian: A lightweight model mirroring BPNet (valid padding) but using modern components.
+- **`class PomeranianK5(Pomeranian)`** — PomeranianK5 (Medium Kernel): K5 body with a 2-layer factorized stem.
+- **`class PomeranianMetricCollection(DefaultMetricCollection)`** — Measure reconstructed profile counts and log counts for Pomeranian.
+
+### `cerberus.models.asap`
+
+- **`class ConvNeXtDCNN(nn.Module)`**

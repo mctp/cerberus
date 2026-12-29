@@ -1,0 +1,2036 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="A PyTorch-based framework for genomic sequence-to-function model training.">
+      
+      
+      
+        <link rel="canonical" href="https://mctp.github.io/cerberus/joanne-feature1/training_settings/">
+      
+      
+        <link rel="prev" href="../configuration/">
+      
+      
+        <link rel="next" href="../samplers/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+    
+    
+      
+        <title>Training Settings by Model - Cerberus (joanne-feature1)</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.ec1eaa64.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="teal" data-md-color-accent="cyan">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#training-settings-by-model" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Cerberus (joanne-feature1)" class="md-header__button md-logo" aria-label="Cerberus (joanne-feature1)" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Cerberus (joanne-feature1)
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Training Settings by Model
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="teal" data-md-color-accent="cyan"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="teal" data-md-color-accent="cyan"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/mctp/cerberus/tree/joanne-feature1" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    mctp/cerberus
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../usage/" class="md-tabs__link">
+          
+  
+  
+  Getting Started
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../configuration/" class="md-tabs__link">
+          
+  
+  
+  User Guide
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../developing/" class="md-tabs__link">
+          
+  
+  
+  Contributing
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../models/" class="md-tabs__link">
+          
+  
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+  
+
+<nav class="md-nav md-nav--primary md-nav--lifted md-nav--integrated" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Cerberus (joanne-feature1)" class="md-nav__button md-logo" aria-label="Cerberus (joanne-feature1)" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Cerberus (joanne-feature1)
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/mctp/cerberus/tree/joanne-feature1" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    mctp/cerberus
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting Started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../usage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quick Start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../workflow_map.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Workflow Map
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../experiment_components/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture Plan
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../preprocessing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Preprocessing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    User Guide
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    User Guide
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Training Settings by Model
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Training Settings by Model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#single-task-reference" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Single-task reference
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reproduce-a-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reproduce a run
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Reproduce a run">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#shared-single-task-arguments" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Shared single-task arguments
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#bpnet" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        BPNet
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#pomeranian" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pomeranian
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#gopher" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Gopher
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#asap" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ASAP
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#biasnet" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        BiasNet
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#chrombpnet-bias-pretraining" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ChromBPNet bias pretraining
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#dalmatian" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Dalmatian
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#variants" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Variants
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Variants">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#bpnet-1024" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        BPNet 1024
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stable-bpnet" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stable BPNet
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#pomeranian-k5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pomeranian K5
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#multitask-settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Multitask settings
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Multitask settings">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#alphagenome-fine-tuning" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        AlphaGenome fine-tuning
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#move-the-flags-into-yaml-or-set" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Move the flags into YAML or --set
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Move the flags into YAML or --set">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#model-specific-settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Model-specific settings
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#replace-an-objective-or-use-stranded-bpnet" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Replace an objective or use stranded BPNet
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reproducibility" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reproducibility
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../samplers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Samplers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../components/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Core Components
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../prediction/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Prediction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../variants/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Variant Effect Prediction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../interpret/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Interpretation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../multi_gpu/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Multi-GPU
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Contributing
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../developing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Developing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Maintaining Docs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Models
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../deeppbmc/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DeepPBMC
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../complexity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Complexity Metrics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model_comparison_k5_vs_k9/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Model Comparison (K5 vs K9)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="training-settings-by-model">Training settings by model<a class="headerlink" href="#training-settings-by-model" title="Permanent link">&para;</a></h1>
+<p>Use the <a href="../usage/">same five configuration files</a> for one or many targets.
+The tables record the starting values from the former examples and
+<code>tools/train_*.py</code> defaults. They are useful for reproducing a run. Changing
+<code>backbone</code> alone keeps the shared window, sampler, optimizer and hardware
+settings. Use <a href="../configuration/#backbones-and-automatic-choices">the compatibility table</a>
+to check which settings can stay fixed in a comparison.</p>
+<h2 id="single-task-reference">Single-task reference<a class="headerlink" href="#single-task-reference" title="Permanent link">&para;</a></h2>
+<p>The seven original single-task examples used seed 42, five chromosome folds
+(test 0, validation 1), batches of 32 for training and 128 for validation,
+50 epochs, patience 10, random reverse complementation, jitter 256 bp and
+<code>target_scale: 1.0</code>. They used one background example per peak. With
+<code>negative_peak</code>, only background examples reach the model.</p>
+<table>
+<thead>
+<tr>
+<th>Model or training goal</th>
+<th>Input → output (bp)</th>
+<th>Bin (bp)</th>
+<th>Padded size</th>
+<th>Sampler</th>
+<th>log1p targets</th>
+<th>Count pseudocount</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>BPNet</td>
+<td>2114 → 1000</td>
+<td>1</td>
+<td>2626</td>
+<td><code>peak</code></td>
+<td>No</td>
+<td>150</td>
+</tr>
+<tr>
+<td>Pomeranian</td>
+<td>2112 → 1024</td>
+<td>1</td>
+<td>2624</td>
+<td><code>peak</code></td>
+<td>No</td>
+<td>150</td>
+</tr>
+<tr>
+<td>Gopher</td>
+<td>2048 → 1024</td>
+<td>4</td>
+<td>2560</td>
+<td><code>peak</code></td>
+<td>Yes</td>
+<td>1</td>
+</tr>
+<tr>
+<td>ASAP</td>
+<td>2048 → 2048</td>
+<td>4</td>
+<td>2560</td>
+<td><code>peak</code></td>
+<td>Yes</td>
+<td>1</td>
+</tr>
+<tr>
+<td>BiasNet</td>
+<td>1128 → 1024</td>
+<td>1</td>
+<td>1640</td>
+<td><code>negative_peak</code></td>
+<td>No</td>
+<td>1</td>
+</tr>
+<tr>
+<td>ChromBPNet bias pretraining</td>
+<td>2114 → 1000</td>
+<td>1</td>
+<td>2626</td>
+<td><code>negative_peak</code></td>
+<td>No</td>
+<td>1</td>
+</tr>
+<tr>
+<td>Dalmatian</td>
+<td>2112 → 1024</td>
+<td>1</td>
+<td>2624</td>
+<td><code>peak</code></td>
+<td>No</td>
+<td>1</td>
+</tr>
+</tbody>
+</table>
+<table>
+<thead>
+<tr>
+<th>Model or training goal</th>
+<th>Optimizer</th>
+<th>Learning rate</th>
+<th>Weight decay</th>
+<th>Adam ε</th>
+<th>Scheduler</th>
+<th>Warmup epochs</th>
+<th>Min LR</th>
+<th>Precision</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>BPNet, ChromBPNet bias</td>
+<td>Adam</td>
+<td>0.001</td>
+<td>0</td>
+<td>1e-7</td>
+<td>default</td>
+<td>0</td>
+<td>1e-6</td>
+<td>full</td>
+</tr>
+<tr>
+<td>Pomeranian</td>
+<td>AdamW</td>
+<td>0.0005</td>
+<td>0.01</td>
+<td>1e-8</td>
+<td>cosine</td>
+<td>10</td>
+<td>5e-6</td>
+<td>bf16</td>
+</tr>
+<tr>
+<td>Gopher, ASAP</td>
+<td>AdamW</td>
+<td>0.001</td>
+<td>0.01</td>
+<td>1e-8</td>
+<td>cosine</td>
+<td>10</td>
+<td>1e-5</td>
+<td>bf16</td>
+</tr>
+<tr>
+<td>BiasNet, Dalmatian</td>
+<td>AdamW</td>
+<td>0.001</td>
+<td>0.0001</td>
+<td>1e-8</td>
+<td>default</td>
+<td>0</td>
+<td>5e-6</td>
+<td>bf16</td>
+</tr>
+</tbody>
+</table>
+<p>By default BPNet, Pomeranian and the background BPNet use <code>profile_count</code>.
+BiasNet uses <code>mse_multinomial</code>, Dalmatian uses <code>dalmatian</code> with an MSE base,
+and Gopher and ASAP use <code>poisson</code>. Pomeranian is the only single-task example
+that overrides <code>metrics: auto</code>. See the <a href="../configuration/#backbones-and-automatic-choices">automatic choices</a>.</p>
+<p>The <code>default</code> schedule keeps the learning rate constant. Its warmup and minimum
+LR values are recorded for parity with older runs. All seven use
+<code>filter_bias_and_bn: true</code>, no gradient clipping and <code>val_loss</code> minimization.
+For Gopher and ASAP, the shared runner accounts for log1p targets in both the
+loss and metrics. See <a href="../configuration/#override-the-objective-or-metrics">metric conventions</a>
+before comparing historical scores.</p>
+<h2 id="reproduce-a-run">Reproduce a run<a class="headerlink" href="#reproduce-a-run" title="Permanent link">&para;</a></h2>
+<h3 id="shared-single-task-arguments">Shared single-task arguments<a class="headerlink" href="#shared-single-task-arguments" title="Permanent link">&para;</a></h3>
+<p>Run this block once in Bash from the repository root. Choose a reference and
+one dataset from <code>examples/configs/inputs/</code> and check their paths first.
+Then run <strong>one</strong> of the commands below. Append <code>--dry-run</code> to preview the
+merged settings. You can also put the values directly in the shared files.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nv">cfg</span><span class="o">=</span>examples/configs
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="nv">single</span><span class="o">=(</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="w">    </span><span class="s2">&quot;</span><span class="nv">$cfg</span><span class="s2">&quot;</span>/<span class="o">{</span>data,sampler,model,train,run<span class="o">}</span>.yaml
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="w">    </span><span class="s2">&quot;</span><span class="nv">$cfg</span><span class="s2">/inputs/hg38.yaml&quot;</span><span class="w"> </span><span class="s2">&quot;</span><span class="nv">$cfg</span><span class="s2">/inputs/atac_k562.yaml&quot;</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="w">    </span>--set<span class="w"> </span>model_config.task_structure<span class="o">=</span>single
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="w">    </span>--set<span class="w"> </span>sampler_config.sampler_args.background_ratio<span class="o">=</span><span class="m">1</span>.0
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="w">    </span>--set<span class="w"> </span><span class="s1">&#39;train_config.scheduler_args.num_epochs=${train_config.max_epochs}&#39;</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="w">    </span>--set<span class="w"> </span>train_config.scheduler_args.warmup_epochs<span class="o">=</span><span class="m">0</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="w">    </span>--set<span class="w"> </span>train_config.scheduler_args.min_lr<span class="o">=</span><span class="m">1</span>.0e-6
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="w">    </span>--set<span class="w"> </span>run.train.devices<span class="o">=</span>auto<span class="w"> </span>--set<span class="w"> </span>run.train.in_memory<span class="o">=</span><span class="nb">false</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="w">    </span>--set<span class="w"> </span>run.train.enable_checkpointing<span class="o">=</span><span class="nb">true</span><span class="w"> </span>--set<span class="w"> </span>run.train.enable_progress_bar<span class="o">=</span><span class="nb">true</span>
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="w">    </span>--set<span class="w"> </span>run.train.log_every_n_steps<span class="o">=</span><span class="m">10</span><span class="w"> </span>--set<span class="w"> </span>run.train.val_batch_size<span class="o">=</span><span class="m">128</span>
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="o">)</span>
+</code></pre></div>
+<p><code>devices=auto</code> follows the original tools and may select multiple GPUs. To
+use one CPU, append <code>--set run.train.accelerator=cpu --set run.train.devices=1 --set run.train.precision=full --set run.train.num_workers=0</code> to the model command.</p>
+<h3 id="bpnet">BPNet<a class="headerlink" href="#bpnet" title="Permanent link">&para;</a></h3>
+<p>The single-task example used 64 filters and pre-activation. The shared BPNet
+entry uses 512 filters and post-activation.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>python<span class="w"> </span>tools/run_experiment.py<span class="w"> </span><span class="s2">&quot;</span><span class="si">${</span><span class="nv">single</span><span class="p">[@]</span><span class="si">}</span><span class="s2">&quot;</span><span class="w"> </span>--set<span class="w"> </span>run.dir<span class="o">=</span>runs/bpnet<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">    </span>--set<span class="w"> </span>model_config.backbone<span class="o">=</span>bpnet<span class="w"> </span>--set<span class="w"> </span>model_config.count_pseudocount<span class="o">=</span><span class="m">150</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">    </span>--set<span class="w"> </span>model_config.backbone_args.bpnet.filters<span class="o">=</span><span class="m">64</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">    </span>--set<span class="w"> </span>model_config.backbone_args.bpnet.residual_architecture<span class="o">=</span>residual_pre-activation_conv
+</code></pre></div>
+<h3 id="pomeranian">Pomeranian<a class="headerlink" href="#pomeranian" title="Permanent link">&para;</a></h3>
+<p>The original run used RMS normalization and Pomeranian metrics.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>python<span class="w"> </span>tools/run_experiment.py<span class="w"> </span><span class="s2">&quot;</span><span class="si">${</span><span class="nv">single</span><span class="p">[@]</span><span class="si">}</span><span class="s2">&quot;</span><span class="w"> </span>--set<span class="w"> </span>run.dir<span class="o">=</span>runs/pomeranian<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">    </span>--set<span class="w"> </span>model_config.backbone<span class="o">=</span>pomeranian<span class="w"> </span>--set<span class="w"> </span>model_config.count_pseudocount<span class="o">=</span><span class="m">150</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">    </span>--set<span class="w"> </span>model_config.backbone_args.pomeranian.norm<span class="o">=</span>rms<span class="w"> </span>--set<span class="w"> </span>model_config.metrics<span class="o">=</span>pomeranian<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">    </span>--set<span class="w"> </span>data_config.input_len<span class="o">=</span><span class="m">2112</span><span class="w"> </span>--set<span class="w"> </span>data_config.output_len<span class="o">=</span><span class="m">1024</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="w">    </span>--set<span class="w"> </span>sampler_config.padded_size<span class="o">=</span><span class="m">2624</span><span class="w"> </span>--set<span class="w"> </span>run.train.precision<span class="o">=</span>bf16<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="w">    </span>--set<span class="w"> </span>train_config.optimizer<span class="o">=</span>adamw<span class="w"> </span>--set<span class="w"> </span>train_config.learning_rate<span class="o">=</span><span class="m">0</span>.0005<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="w">    </span>--set<span class="w"> </span>train_config.weight_decay<span class="o">=</span><span class="m">0</span>.01<span class="w"> </span>--set<span class="w"> </span>train_config.adam_eps<span class="o">=</span><span class="m">1</span>.0e-8<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="w">    </span>--set<span class="w"> </span>train_config.scheduler_type<span class="o">=</span>cosine<span class="w"> </span>--set<span class="w"> </span>train_config.scheduler_args.warmup_epochs<span class="o">=</span><span class="m">10</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a><span class="w">    </span>--set<span class="w"> </span>train_config.scheduler_args.min_lr<span class="o">=</span><span class="m">5</span>.0e-6
+</code></pre></div>
+<h3 id="gopher">Gopher<a class="headerlink" href="#gopher" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>python<span class="w"> </span>tools/run_experiment.py<span class="w"> </span><span class="s2">&quot;</span><span class="si">${</span><span class="nv">single</span><span class="p">[@]</span><span class="si">}</span><span class="s2">&quot;</span><span class="w"> </span>--set<span class="w"> </span>run.dir<span class="o">=</span>runs/gopher<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">    </span>--set<span class="w"> </span>model_config.backbone<span class="o">=</span>gopher<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">    </span>--set<span class="w"> </span>data_config.input_len<span class="o">=</span><span class="m">2048</span><span class="w"> </span>--set<span class="w"> </span>data_config.output_len<span class="o">=</span><span class="m">1024</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">    </span>--set<span class="w"> </span>data_config.output_bin_size<span class="o">=</span><span class="m">4</span><span class="w"> </span>--set<span class="w"> </span>data_config.log_transform<span class="o">=</span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="w">    </span>--set<span class="w"> </span>sampler_config.padded_size<span class="o">=</span><span class="m">2560</span><span class="w"> </span>--set<span class="w"> </span>run.train.precision<span class="o">=</span>bf16<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="w">    </span>--set<span class="w"> </span>train_config.optimizer<span class="o">=</span>adamw<span class="w"> </span>--set<span class="w"> </span>train_config.weight_decay<span class="o">=</span><span class="m">0</span>.01<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="w">    </span>--set<span class="w"> </span>train_config.adam_eps<span class="o">=</span><span class="m">1</span>.0e-8<span class="w"> </span>--set<span class="w"> </span>train_config.scheduler_type<span class="o">=</span>cosine<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="w">    </span>--set<span class="w"> </span>train_config.scheduler_args.warmup_epochs<span class="o">=</span><span class="m">10</span><span class="w"> </span>--set<span class="w"> </span>train_config.scheduler_args.min_lr<span class="o">=</span><span class="m">1</span>.0e-5
+</code></pre></div>
+<h3 id="asap">ASAP<a class="headerlink" href="#asap" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>python<span class="w"> </span>tools/run_experiment.py<span class="w"> </span><span class="s2">&quot;</span><span class="si">${</span><span class="nv">single</span><span class="p">[@]</span><span class="si">}</span><span class="s2">&quot;</span><span class="w"> </span>--set<span class="w"> </span>run.dir<span class="o">=</span>runs/asap<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="w">    </span>--set<span class="w"> </span>model_config.backbone<span class="o">=</span>asap<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="w">    </span>--set<span class="w"> </span>data_config.input_len<span class="o">=</span><span class="m">2048</span><span class="w"> </span>--set<span class="w"> </span>data_config.output_len<span class="o">=</span><span class="m">2048</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="w">    </span>--set<span class="w"> </span>data_config.output_bin_size<span class="o">=</span><span class="m">4</span><span class="w"> </span>--set<span class="w"> </span>data_config.log_transform<span class="o">=</span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="w">    </span>--set<span class="w"> </span>sampler_config.padded_size<span class="o">=</span><span class="m">2560</span><span class="w"> </span>--set<span class="w"> </span>run.train.precision<span class="o">=</span>bf16<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="w">    </span>--set<span class="w"> </span>train_config.optimizer<span class="o">=</span>adamw<span class="w"> </span>--set<span class="w"> </span>train_config.weight_decay<span class="o">=</span><span class="m">0</span>.01<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="w">    </span>--set<span class="w"> </span>train_config.adam_eps<span class="o">=</span><span class="m">1</span>.0e-8<span class="w"> </span>--set<span class="w"> </span>train_config.scheduler_type<span class="o">=</span>cosine<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="w">    </span>--set<span class="w"> </span>train_config.scheduler_args.warmup_epochs<span class="o">=</span><span class="m">10</span><span class="w"> </span>--set<span class="w"> </span>train_config.scheduler_args.min_lr<span class="o">=</span><span class="m">1</span>.0e-5
+</code></pre></div>
+<h3 id="biasnet">BiasNet<a class="headerlink" href="#biasnet" title="Permanent link">&para;</a></h3>
+<p>For the K562 warm start, append
+<code>--set 'model_config.pretrained=[{weights_path: pretrained/biasnet/scatac_kidney.pt, source: null, target: null}]'</code>
+when that file is available.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>python<span class="w"> </span>tools/run_experiment.py<span class="w"> </span><span class="s2">&quot;</span><span class="si">${</span><span class="nv">single</span><span class="p">[@]</span><span class="si">}</span><span class="s2">&quot;</span><span class="w"> </span>--set<span class="w"> </span>run.dir<span class="o">=</span>runs/biasnet<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="w">    </span>--set<span class="w"> </span>model_config.backbone<span class="o">=</span>biasnet<span class="w"> </span>--set<span class="w"> </span>sampler_config.sampler_type<span class="o">=</span>negative_peak<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="w">    </span>--set<span class="w"> </span>data_config.input_len<span class="o">=</span><span class="m">1128</span><span class="w"> </span>--set<span class="w"> </span>data_config.output_len<span class="o">=</span><span class="m">1024</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="w">    </span>--set<span class="w"> </span>sampler_config.padded_size<span class="o">=</span><span class="m">1640</span><span class="w"> </span>--set<span class="w"> </span>run.train.precision<span class="o">=</span>bf16<span class="w"> </span>--set<span class="w"> </span>run.train.strategy<span class="o">=</span>auto<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="w">    </span>--set<span class="w"> </span>train_config.optimizer<span class="o">=</span>adamw<span class="w"> </span>--set<span class="w"> </span>train_config.weight_decay<span class="o">=</span><span class="m">0</span>.0001<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="w">    </span>--set<span class="w"> </span>train_config.adam_eps<span class="o">=</span><span class="m">1</span>.0e-8<span class="w"> </span>--set<span class="w"> </span>train_config.scheduler_args.min_lr<span class="o">=</span><span class="m">5</span>.0e-6
+</code></pre></div>
+<h3 id="chrombpnet-bias-pretraining">ChromBPNet bias pretraining<a class="headerlink" href="#chrombpnet-bias-pretraining" title="Permanent link">&para;</a></h3>
+<p>The quoted reference copies the four-layer BPNet settings from <code>bias_args</code>.
+Use the same split and branch settings for <a href="../usage/#calibrate-a-pretrained-bias-branch">calibration</a>.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>python<span class="w"> </span>tools/run_experiment.py<span class="w"> </span><span class="s2">&quot;</span><span class="si">${</span><span class="nv">single</span><span class="p">[@]</span><span class="si">}</span><span class="s2">&quot;</span><span class="w"> </span>--set<span class="w"> </span>run.dir<span class="o">=</span>runs/bias<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="w">    </span>--set<span class="w"> </span>model_config.backbone<span class="o">=</span>bpnet<span class="w"> </span>--set<span class="w"> </span>sampler_config.sampler_type<span class="o">=</span>negative_peak<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">    </span>--set<span class="w"> </span><span class="s1">&#39;model_config.backbone_args.bpnet=${model_config.bias_args}&#39;</span>
+</code></pre></div>
+<h3 id="dalmatian">Dalmatian<a class="headerlink" href="#dalmatian" title="Permanent link">&para;</a></h3>
+<p>Its internal BiasNet learns from background intervals. Keep the positive
+background ratio in the shared single-task arguments for this run.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>python<span class="w"> </span>tools/run_experiment.py<span class="w"> </span><span class="s2">&quot;</span><span class="si">${</span><span class="nv">single</span><span class="p">[@]</span><span class="si">}</span><span class="s2">&quot;</span><span class="w"> </span>--set<span class="w"> </span>run.dir<span class="o">=</span>runs/dalmatian<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="w">    </span>--set<span class="w"> </span>model_config.backbone<span class="o">=</span>dalmatian<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="w">    </span>--set<span class="w"> </span>data_config.input_len<span class="o">=</span><span class="m">2112</span><span class="w"> </span>--set<span class="w"> </span>data_config.output_len<span class="o">=</span><span class="m">1024</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="w">    </span>--set<span class="w"> </span>sampler_config.padded_size<span class="o">=</span><span class="m">2624</span><span class="w"> </span>--set<span class="w"> </span>run.train.precision<span class="o">=</span>bf16<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="w">    </span>--set<span class="w"> </span>train_config.optimizer<span class="o">=</span>adamw<span class="w"> </span>--set<span class="w"> </span>train_config.weight_decay<span class="o">=</span><span class="m">0</span>.0001<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="w">    </span>--set<span class="w"> </span>train_config.adam_eps<span class="o">=</span><span class="m">1</span>.0e-8<span class="w"> </span>--set<span class="w"> </span>train_config.scheduler_args.min_lr<span class="o">=</span><span class="m">5</span>.0e-6
+</code></pre></div>
+<h2 id="variants">Variants<a class="headerlink" href="#variants" title="Permanent link">&para;</a></h2>
+<p>Append the overrides to the indicated command, using a fresh <code>run.dir</code>.
+Later <code>--set</code> values take precedence.</p>
+<h3 id="bpnet-1024">BPNet 1024<a class="headerlink" href="#bpnet-1024" title="Permanent link">&para;</a></h3>
+<p>For <code>--1024</code>, append these arguments to BPNet. The <code>bpnet_1024</code> entry uses
+77 filters and a 49 bp profile kernel.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>--set<span class="w"> </span>model_config.backbone<span class="o">=</span>bpnet_1024<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>--set<span class="w"> </span>data_config.input_len<span class="o">=</span><span class="m">2112</span><span class="w"> </span>--set<span class="w"> </span>data_config.output_len<span class="o">=</span><span class="m">1024</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>--set<span class="w"> </span>sampler_config.padded_size<span class="o">=</span><span class="m">2624</span>
+</code></pre></div>
+<h3 id="stable-bpnet">Stable BPNet<a class="headerlink" href="#stable-bpnet" title="Permanent link">&para;</a></h3>
+<p>For <code>--stable</code>, append these arguments to either BPNet command. Only the
+selected backbone's settings reach the model.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>--set<span class="w"> </span>model_config.backbone_args.bpnet.activation<span class="o">=</span>gelu<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>--set<span class="w"> </span>model_config.backbone_args.bpnet.weight_norm<span class="o">=</span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>--set<span class="w"> </span>model_config.backbone_args.bpnet_1024.activation<span class="o">=</span>gelu<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a>--set<span class="w"> </span>model_config.backbone_args.bpnet_1024.weight_norm<span class="o">=</span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a>--set<span class="w"> </span>train_config.optimizer<span class="o">=</span>adamw<span class="w"> </span>--set<span class="w"> </span>train_config.weight_decay<span class="o">=</span><span class="m">0</span>.01<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a>--set<span class="w"> </span>train_config.scheduler_type<span class="o">=</span>cosine<span class="w"> </span>--set<span class="w"> </span>train_config.scheduler_args.warmup_epochs<span class="o">=</span><span class="m">5</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a>--set<span class="w"> </span>train_config.scheduler_args.min_lr<span class="o">=</span><span class="m">1</span>.0e-5
+</code></pre></div>
+<h3 id="pomeranian-k5">Pomeranian K5<a class="headerlink" href="#pomeranian-k5" title="Permanent link">&para;</a></h3>
+<p>For <code>--k5</code>, append this argument to Pomeranian. The window stays at 2112 → 1024 bp.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>--set<span class="w"> </span>model_config.backbone<span class="o">=</span>pomeranian_k5
+</code></pre></div>
+<h2 id="multitask-settings">Multitask settings<a class="headerlink" href="#multitask-settings" title="Permanent link">&para;</a></h2>
+<p>The former multitask ATAC example used 2114 → 1000 bp at bin 1, no log1p,
+jitter 256, peak sampling without added background, Adam at 0.001, ε = 1e-7,
+zero weight decay and the default schedule. These are the shared defaults.
+Set <code>run.train.accelerator=gpu</code> for the previous one-GPU runtime. To preserve
+the exact old split exclusions, supply the original blacklist and omit <code>gaps</code>
+if it was unused. For a frozen ChromBPNet, supply the matching branch weights
+and select <code>bias: frozen</code>. See <a href="../configuration/#migrating-existing-experiments">model migration</a>.</p>
+<p>Cherimoya and DeepPBMC had no separate single-task recipes. Use the shared
+training settings as a starting point and check their
+<a href="../configuration/#backbones-and-automatic-choices">window and output requirements</a>.</p>
+<h3 id="alphagenome-fine-tuning">AlphaGenome fine-tuning<a class="headerlink" href="#alphagenome-fine-tuning" title="Permanent link">&para;</a></h3>
+<p>This reproduces the former fine-tuning example. Supply local weights and the
+optional <code>cerberus[alphagenome]</code> dependency. A null weight path initializes
+randomly. Use the shared files directly, without the single-task arguments.
+The original runner used automatic device selection and zero data loader
+workers. Keep the original reference exclusions when replaying an experiment.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="nv">cfg</span><span class="o">=</span>examples/configs
+<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>python<span class="w"> </span>tools/run_experiment.py<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$cfg</span><span class="s2">&quot;</span>/<span class="o">{</span>data,sampler,model,train,run<span class="o">}</span>.yaml<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="w">    </span><span class="s2">&quot;</span><span class="nv">$cfg</span><span class="s2">/inputs/hg38.yaml&quot;</span><span class="w"> </span><span class="s2">&quot;</span><span class="nv">$cfg</span><span class="s2">/inputs/atac_multitask.yaml&quot;</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a><span class="w">    </span>--set<span class="w"> </span>model_config.backbone<span class="o">=</span>alphagenome<span class="w"> </span>--set<span class="w"> </span>run.dir<span class="o">=</span>runs/alphagenome<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="w">    </span>--set<span class="w"> </span>run.train.devices<span class="o">=</span>auto<span class="w"> </span>--set<span class="w"> </span>run.train.num_workers<span class="o">=</span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a><span class="w">    </span>--set<span class="w"> </span>model_config.backbone_args.alphagenome.weights<span class="o">=</span>/path/to/model.safetensors<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a><span class="w">    </span>--set<span class="w"> </span>data_config.input_len<span class="o">=</span><span class="m">2048</span><span class="w"> </span>--set<span class="w"> </span>data_config.max_jitter<span class="o">=</span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-8" name="__codelineno-11-8" href="#__codelineno-11-8"></a><span class="w">    </span>--set<span class="w"> </span>train_config.max_epochs<span class="o">=</span><span class="m">20</span><span class="w"> </span>--set<span class="w"> </span>train_config.patience<span class="o">=</span><span class="m">4</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-9" name="__codelineno-11-9" href="#__codelineno-11-9"></a><span class="w">    </span>--set<span class="w"> </span>train_config.optimizer<span class="o">=</span>adamw<span class="w"> </span>--set<span class="w"> </span>train_config.learning_rate<span class="o">=</span><span class="m">1</span>.0e-5<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-10" name="__codelineno-11-10" href="#__codelineno-11-10"></a><span class="w">    </span>--set<span class="w"> </span>train_config.weight_decay<span class="o">=</span><span class="m">0</span>.0001<span class="w"> </span>--set<span class="w"> </span>train_config.adam_eps<span class="o">=</span><span class="m">1</span>.0e-8<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-11" name="__codelineno-11-11" href="#__codelineno-11-11"></a><span class="w">    </span>--set<span class="w"> </span>train_config.gradient_clip_val<span class="o">=</span><span class="m">1</span>.0<span class="w"> </span>--set<span class="w"> </span>train_config.filter_bias_and_bn<span class="o">=</span><span class="nb">false</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-12" name="__codelineno-11-12" href="#__codelineno-11-12"></a><span class="w">    </span>--set<span class="w"> </span>train_config.checkpoint_monitor<span class="o">=</span>val_count_loss
+</code></pre></div>
+<h2 id="move-the-flags-into-yaml-or-set">Move the flags into YAML or --set<a class="headerlink" href="#move-the-flags-into-yaml-or-set" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Legacy flag</th>
+<th>Key or operation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--genome</code>, <code>--species</code>, <code>--fasta</code></td>
+<td><code>genome_config.name</code>, <code>.species</code>, <code>.fasta_path</code></td>
+</tr>
+<tr>
+<td><code>--blacklist</code>, <code>--gaps</code></td>
+<td><code>genome_config.exclude_intervals.blacklist</code>, <code>.gaps</code></td>
+</tr>
+<tr>
+<td><code>--bigwig</code>, <code>--peaks</code></td>
+<td><code>data_config.targets.signal</code>, <code>sampler_config.sampler_args.intervals_path</code></td>
+</tr>
+<tr>
+<td><code>--fold-type</code>, <code>--num-folds</code>, <code>--fold-bed</code></td>
+<td><code>genome_config.fold_type</code>, <code>genome_config.fold_args.k</code> and <code>.path</code> for <code>bed_partition</code></td>
+</tr>
+<tr>
+<td><code>--test-fold</code>, <code>--val-fold</code></td>
+<td><code>genome_config.fold_args.test_fold</code> and <code>.val_fold</code>. Set both for a single fold.</td>
+</tr>
+<tr>
+<td><code>--output-dir</code>, <code>--multi</code></td>
+<td>Set <code>run.dir=ROOT/single-fold</code>. For all folds use <code>run.multi=true</code> and <code>run.dir=ROOT/multi-fold</code>. Fold <code>i</code> validates on <code>(i+1) % k</code>.</td>
+</tr>
+<tr>
+<td><code>--seed</code>, <code>--silent</code></td>
+<td><code>seed</code>, <code>run.train.enable_progress_bar=false</code></td>
+</tr>
+<tr>
+<td><code>--num-workers</code>, <code>--precision</code>, <code>--devices</code>, <code>--accelerator</code></td>
+<td><code>run.train</code> with underscores. Use a numeric device count. On Apple Silicon set <code>accelerator=mps</code> explicitly to match the old auto-detection. BiasNet keeps <code>strategy: auto</code> on multiple GPUs.</td>
+</tr>
+<tr>
+<td><code>--learning-rate</code>, <code>--weight-decay</code>, <code>--optimizer</code>, <code>--patience</code>, <code>--scheduler-type</code></td>
+<td><code>train_config</code> with underscores</td>
+</tr>
+<tr>
+<td><code>--warmup-epochs</code>, <code>--min-lr</code></td>
+<td><code>train_config.scheduler_args.warmup_epochs</code> and <code>.min_lr</code></td>
+</tr>
+<tr>
+<td><code>--max-epochs</code></td>
+<td><code>train_config.max_epochs</code>. The single-task arguments reference this value for the scheduler.</td>
+</tr>
+<tr>
+<td><code>--batch-size</code></td>
+<td><code>train_config.batch_size</code> and <code>run.train.val_batch_size</code> = 4 × batch size</td>
+</tr>
+<tr>
+<td><code>--input-len</code>, <code>--output-len</code>, <code>--output-bin-size</code>, <code>--jitter</code></td>
+<td><code>data_config.input_len</code>, <code>.output_len</code>, <code>.output_bin_size</code>, <code>.max_jitter</code>. Set <code>sampler_config.padded_size</code> = input length + 2 × jitter.</td>
+</tr>
+<tr>
+<td><code>--sampler-type</code>, <code>--background-ratio</code></td>
+<td><code>sampler_config.sampler_type</code> and <code>sampler_config.sampler_args.background_ratio</code></td>
+</tr>
+<tr>
+<td><code>--target-scale</code>, <code>--count-pseudocount</code></td>
+<td><code>data_config.target_scale</code> and <code>model_config.count_pseudocount</code> = raw pseudocount × scale. Raw default is 150 for BPNet and Pomeranian, 1 elsewhere. Profile JSD uses zero.</td>
+</tr>
+<tr>
+<td><code>--pseudocount-reads</code>, <code>--read-length</code>, <code>--input-scale</code>, <code>--total-reads</code></td>
+<td>Use <code>cerberus.pseudocount.resolve_read_coverage_pseudocount</code> and set its result as <code>model_config.count_pseudocount</code>. It replaces the raw calculation.</td>
+</tr>
+<tr>
+<td><code>--pretrained</code></td>
+<td><code>model_config.pretrained=[{weights_path: model.pt, source: null, target: null}]</code></td>
+</tr>
+</tbody>
+</table>
+<p>The old tools calculate some settings together. YAML references copy a value without
+arithmetic. When changing the batch size, jitter, window, scaling or BiasNet kernels,
+update the dependent values in the same overlay. Example for 2 reads of length 100,
+1 bp bins, target scale 2 and a CPM track normalized over 10 million reads:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">cerberus.pseudocount</span><span class="w"> </span><span class="kn">import</span> <span class="n">resolve_read_coverage_pseudocount</span>
+<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>
+<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a><span class="n">pc</span> <span class="o">=</span> <span class="n">resolve_read_coverage_pseudocount</span><span class="p">(</span>
+<a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a>    <span class="n">reads_equiv</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span> <span class="n">read_length</span><span class="o">=</span><span class="mi">100</span><span class="p">,</span> <span class="n">bin_size</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">target_scale</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span>
+<a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a>    <span class="n">input_scale</span><span class="o">=</span><span class="s2">&quot;cpm&quot;</span><span class="p">,</span> <span class="n">total_reads</span><span class="o">=</span><span class="mi">10_000_000</span><span class="p">,</span>
+<a id="__codelineno-12-6" name="__codelineno-12-6" href="#__codelineno-12-6"></a><span class="p">)</span>  <span class="c1"># 40.0, or 10.0 for 4 bp bins</span>
+</code></pre></div>
+<h3 id="model-specific-settings">Model-specific settings<a class="headerlink" href="#model-specific-settings" title="Permanent link">&para;</a></h3>
+<p>Set arguments under <code>model_config.backbone_args.&lt;backbone&gt;</code>. For example,
+<code>--set model_config.backbone_args.gopher.bottleneck_channels=16</code> changes only Gopher.</p>
+<ul>
+<li><strong>ASAP</strong> uses <code>residual_blocks</code>, <code>filters0</code>, <code>filters1</code> and <code>dropout</code>.</li>
+<li><strong>BPNet</strong> uses <code>filters</code>, <code>n_dilated_layers</code>, <code>conv_kernel_size</code>, <code>dil_kernel_size</code>,
+  <code>profile_kernel_size</code> and <code>residual_architecture</code>. See <a href="#variants">variants</a> for
+  <code>--1024</code>, <code>--stable</code> and Pomeranian's <code>--k5</code>.</li>
+<li><strong>ChromBPNet bias</strong> takes its BPNet parameters from <code>model_config.bias_args</code> so the
+  external branch and the standalone background run use the same architecture.</li>
+<li><strong>BiasNet</strong> uses <code>filters</code>, <code>n_layers</code>, <code>dilations</code>, <code>conv_kernel_size</code>,
+  <code>dil_kernel_size</code>, <code>profile_kernel_size</code>, <code>dropout</code>, <code>residual</code> and <code>linear_head</code>.
+  Derive <code>input_len</code> as `output_len + sum(k - 1 for k in conv_kernel_size)</li>
+<li>sum(dilations) * (dil_kernel_size - 1) + profile_kernel_size - 1`.</li>
+<li><strong>Dalmatian</strong> uses <code>model_config.backbone_args.dalmatian.signal_preset</code>,
+  <code>signal_args</code> and <code>bias_args</code>. Set <code>model_config.loss_args.bias_weight</code> and
+  <code>.base_loss</code> (<code>mse_multinomial</code> or <code>poisson_multinomial</code>). For
+  <code>--pretrained-bias … --freeze-bias</code>, use
+  <code>--set 'model_config.pretrained=[{weights_path: bias.pt, source: null, target: bias_model}]' --set 'model_config.freeze=[{pattern: bias_model, eval_mode: true}]'</code>.</li>
+</ul>
+<h3 id="replace-an-objective-or-use-stranded-bpnet">Replace an objective or use stranded BPNet<a class="headerlink" href="#replace-an-objective-or-use-stranded-bpnet" title="Permanent link">&para;</a></h3>
+<p>For BPNet and Pomeranian, reproduce <code>--loss nb --alpha 0.2 --total-count 5</code> with</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>--set<span class="w"> </span>model_config.objective<span class="o">=</span>negative_binomial<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>--set<span class="w"> </span>model_config.loss_args.alpha<span class="o">=</span><span class="m">0</span>.2<span class="w"> </span>--set<span class="w"> </span>model_config.loss_args.total_count<span class="o">=</span><span class="m">5</span>
+</code></pre></div>
+<p>Use <code>profile_count</code> for BPNet loss, <code>poisson_multinomial</code> for Poisson count loss
+or <code>mse_multinomial</code> for BiasNet's default. For the ChromBPNet background run,
+<code>--set model_config.objective=profile_jsd --set model_config.count_pseudocount=0</code>
+trains only the profile and freezes the unused count head.</p>
+<p>For <code>--plus-bigwig</code> and <code>--minus-bigwig</code>, replace the signal, pair the strands
+on reverse complement and use one shared count head.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>--set<span class="w"> </span><span class="s1">&#39;data_config.targets={minus: minus.bw, plus: plus.bw}&#39;</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>--set<span class="w"> </span><span class="s1">&#39;data_config.reverse_complement_target_channel_pairs=[[plus, minus]]&#39;</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a>--set<span class="w"> </span>model_config.task_structure<span class="o">=</span>stranded
+</code></pre></div>
+<p>With <code>data_config.reverse_complement=false</code>, leave the pairs empty. Stranded BPNet
+defaults to <code>mse_multinomial</code> and also accepts <code>poisson_multinomial</code> or <code>negative_binomial</code>.</p>
+<h3 id="reproducibility">Reproducibility<a class="headerlink" href="#reproducibility" title="Permanent link">&para;</a></h3>
+<p>The unified runner seeds Python, NumPy and torch before training. The original tools pass
+the seed to the sampler and inherit the process RNG state for model initialization.
+Match that state before comparing weights. The runner also checks for completed folds
+and writes a replayable <code>train.yaml</code>. Use a fresh <code>run.dir</code> for comparisons.</p>
+
+
+
+
+
+
+
+  
+    
+  
+  
+    
+  
+
+
+  <aside class="md-source-file">
+    
+      
+  <span class="md-source-file__fact">
+    <span class="md-icon" title="Last update">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
+    </span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 29, 2026 10:35:57 UTC">December 29, 2026</span>
+  </span>
+
+    
+    
+      
+  <span class="md-source-file__fact">
+    <span class="md-icon" title="Created">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M14.47 15.08 11 13V7h1.5v5.25l3.08 1.83c-.41.28-.79.62-1.11 1m-1.39 4.84c-.36.05-.71.08-1.08.08-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8c0 .37-.03.72-.08 1.08.69.1 1.33.32 1.92.64.1-.56.16-1.13.16-1.72 0-5.5-4.5-10-10-10S2 6.5 2 12s4.47 10 10 10c.59 0 1.16-.06 1.72-.16-.32-.59-.54-1.23-.64-1.92M18 15v3h-3v2h3v3h2v-3h3v-2h-3v-3z"/></svg>
+    </span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 29, 2026 10:35:57 UTC">December 29, 2026</span>
+  </span>
+
+    
+    
+    
+  </aside>
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../configuration/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Configuration">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Configuration
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../samplers/" class="md-footer__link md-footer__link--next" aria-label="Next: Samplers">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Samplers
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; Marcin Cieslik, University of Michigan
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.tabs.sticky", "navigation.sections", "navigation.top", "navigation.footer", "search.suggest", "search.highlight", "content.code.copy", "toc.integrate"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.d7400e89.min.js"></script>
+      
+        <script src="https://polyfill.io/v3/polyfill.min.js?features=es6"></script>
+      
+        <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+      
+    
+  </body>
+</html>

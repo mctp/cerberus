@@ -1,0 +1,939 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Workflow map · Cerberus</title>
+<style>
+:root {
+  color-scheme:light dark;
+  --paper:#fff; --surface:#f6f8f9; --ink:#182f3b; --muted:#506677; --line:#d5e0e6; --dot:#dfe8ed;
+  --core:#46677d; --protocol:#a3570c; --train:#007567; --output:#ad4157;
+  --evaluate:#275db0; --interpret:#803fa6; --hub:#123845; --hubText:#fff; --link:#115ba3;
+}
+@media(prefers-color-scheme:dark) {
+  :root {
+    --paper:#121d26; --surface:#192831; --ink:#ecf4f6; --muted:#a9c0ce; --line:#364a57; --dot:#273a45;
+    --core:#9abbd7; --protocol:#f7bc79; --train:#69dcc5; --output:#ffa7b6;
+    --evaluate:#93bcff; --interpret:#d2a4fb; --hub:#b5eddf; --hubText:#123540; --link:#94c6ff;
+  }
+}
+* {box-sizing:border-box}
+body {margin:0;background:var(--paper);color:var(--ink);font:14px/1.48 system-ui,sans-serif}
+h1,h2,h3,p {margin:0}
+a {color:var(--link);text-underline-offset:3px;text-decoration-color:color-mix(in srgb,currentColor 40%,transparent)}
+a:hover {text-decoration-color:currentColor}
+input,button,select {font:inherit;color:inherit}
+button,select {cursor:pointer}
+button {background:none;border:0;padding:0;text-align:inherit}
+:is(button,select,input,a):focus-visible {outline:3px solid var(--link);outline-offset:2px}
+[hidden] {display:none!important}
+header,.controls,.legend,.view,.brand,.tools,.pills,.zoom {display:flex;align-items:center;gap:12px}
+header,.controls,main {max-width:1690px;margin:auto}
+header,.controls {padding:13px 24px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.brand {font-weight:730;font-size:19px;letter-spacing:-.04em;gap:9px;white-space:nowrap;color:var(--train)}
+.brand h1 {color:var(--ink);font-size:inherit;line-height:1.25}
+.brand span {font-weight:400;color:var(--muted)}
+.brand svg {width:28px;height:27px}
+header a {font-size:14px;font-weight:570}
+#lookup {margin-left:auto;position:relative;width:min(340px,32vw)}
+input[type=search],select {display:block;width:100%;border:1px solid var(--line);background:var(--paper);border-radius:7px;padding:8px 10px;line-height:1.3}
+input[type=search] {background:var(--surface);padding-left:34px}
+#lookup>svg {width:17px;position:absolute;top:10px;left:10px;color:var(--muted)}
+input::placeholder {color:var(--muted);opacity:1}
+#matches {position:absolute;top:calc(100% + 4px);left:0;width:100%;max-height:340px;overflow:auto;background:var(--paper);border:1px solid var(--line);border-radius:9px;box-shadow:0 9px 25px #112c421a;z-index:5}
+#matches button,#matches p {display:block;width:100%;padding:9px 13px}
+#matches button:hover,#matches button:focus-visible {background:var(--surface);outline-offset:-2px}
+#matches small {display:block;font-size:12px;overflow-wrap:anywhere;color:var(--muted)}
+.controls {padding-block:10px;gap:16px}
+.controls label {font-size:13px;font-weight:610;display:flex;gap:7px;align-items:center}
+#route {width:290px;font-size:14px;font-weight:580}
+.view,.zoom {gap:2px;padding:3px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.view button,.zoom button {padding:5px 12px;font-weight:590;font-size:13px;border-radius:5px;white-space:nowrap}
+.view button[aria-pressed=true] {color:var(--train);background:var(--paper);box-shadow:0 1px 3px #14314326}
+.view button:disabled,.zoom button:disabled {opacity:.5;cursor:default}
+.tools {margin-left:auto;gap:18px}
+.tools input {accent-color:var(--train);height:16px;width:16px}
+.zoom button {padding:4px 10px;min-width:32px;text-align:center;font-size:16px;line-height:20px}
+.zoom button:nth-child(2) {font-size:12px;min-width:55px}
+.zoom button:enabled:hover {background:var(--paper)}
+main {display:grid;grid-template-columns:minmax(0,1fr) clamp(304px,24vw,365px)}
+#map {min-width:0}
+.legend {gap:6px 14px;padding:10px 22px;min-height:43px;flex-wrap:wrap;color:var(--muted);font-size:12px}
+.legend strong {font-size:14px;color:var(--ink);margin-right:auto}
+.legend span {display:inline-flex;gap:7px;align-items:center}
+.legend i {display:inline-block;width:24px;border-top:2px solid var(--core);position:relative}
+.legend .dash {border-top-style:dashed}
+.legend .arrow::after {content:"";width:6px;height:6px;position:absolute;right:0;top:-5px;border-right:2px solid var(--core);border-top:2px solid var(--core);transform:rotate(45deg)}
+#viewport {overflow:auto;max-height:max(650px,calc(100vh - 170px));position:relative;scrollbar-width:thin;overscroll-behavior-x:contain}
+#viewport.pan {cursor:grab}
+#viewport.dragging {cursor:grabbing;user-select:none}
+#canvas {position:relative;isolation:isolate;background-image:radial-gradient(var(--dot) .8px,transparent .9px);background-size:18px 18px}
+#branches {position:absolute;inset:0;pointer-events:none;overflow:visible;width:100%;height:100%;z-index:-1}
+.node {--shade:color-mix(in srgb,var(--c) 10%,var(--paper));position:absolute;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  white-space:nowrap;color:var(--ink);background:var(--paper);transform:translate(-50%,-50%);border-radius:8px;line-height:1.18;
+  padding:.24em .55em;min-height:2em;font-size:inherit;font-weight:590;letter-spacing:-.015em}
+.node small {font:400 .81em/1.3 ui-monospace,"Liberation Mono",monospace;letter-spacing:0;margin-top:.15em;color:var(--muted)}
+.node.left {align-items:flex-end}
+.node.right {align-items:flex-start}
+.node.leaf::before {position:absolute;content:"";width:.46em;height:.46em;top:50%;transform:translate(-50%,-50%);border-radius:50%;background:var(--c);left:0}
+.node.leaf.left::before {left:100%}
+.node.leaf {padding-inline:.82em}
+.node.group {font-size:1.04em;font-weight:710;letter-spacing:-.02em;border-radius:.7em;padding:.6em .8em;background:var(--shade);color:var(--c)}
+.node.root {padding:1em .9em;font-size:1.12em;border-radius:1.1em;background:var(--hub);color:var(--hubText);font-weight:750}
+.node.root small {color:inherit;font-size:.74em}
+.node.step {border:1.5px solid var(--c);border-radius:12px;min-height:3.45em;background:var(--paper);font-weight:690;padding:.48em 1em}
+.node .n {position:absolute;border-radius:50%;background:var(--c);color:var(--paper);font-size:.84em;font-weight:720;line-height:1.9em;min-width:1.9em;text-align:center;right:calc(100% - .85em);top:calc(50% - .95em)}
+.node.left .n {right:100%}
+.node.right .n {right:auto;left:100%}
+.node.leaf[aria-pressed=true],.node.step[aria-pressed=true],.node.leaf:hover,.node.step:hover {background:var(--shade);color:var(--c)}
+.node[aria-pressed=true] {box-shadow:0 0 0 2px var(--c)}
+.node.root[aria-pressed=true] {box-shadow:0 0 0 3px var(--paper),0 0 0 5px var(--train)}
+.node:hover {box-shadow:0 0 0 1.5px var(--c);z-index:1}
+.node.faint {opacity:.42}
+.node.faint:hover,.node.faint:focus-visible {opacity:1}
+.edgeLabel {position:absolute;transform:translate(-50%,-50%);border-radius:4px;background:var(--paper);font:500 .86em/1.3 ui-monospace,"Liberation Mono",monospace;color:var(--muted);padding:3px 6px;white-space:nowrap}
+aside {max-height:max(690px,calc(100vh - 130px));overflow:auto;scrollbar-width:thin;background:var(--surface);border-left:1px solid var(--line);min-width:0;overflow-wrap:anywhere;padding:22px 22px 28px;min-height:calc(100vh - 130px)}
+aside h2 {font-size:22px;line-height:1.24;letter-spacing:-.035em;margin:7px 0}
+aside h3,.eyebrow {font-size:11.5px;letter-spacing:.08em;font-weight:730;text-transform:uppercase;color:var(--muted)}
+aside h3 {margin:17px 0 7px}
+aside p {line-height:1.52}
+aside .intro {font-size:13px;color:var(--muted);padding:0 0 13px;margin-bottom:17px;border-bottom:1px solid var(--line)}
+.intro b {display:block;color:var(--ink);margin-bottom:4px;font-size:14px}
+.files {display:grid;gap:7px}
+.files a {display:block;font:12.5px/1.45 ui-monospace,"Liberation Mono",monospace;text-decoration:none}
+.files a span {color:var(--muted)}
+.files a:hover {text-decoration:underline}
+.files a b {font-weight:650;display:inline-block;max-width:100%}
+.relation {position:absolute;transform:translateX(-50%);white-space:nowrap;font-size:.96em;font-weight:680;color:var(--muted)}
+.pills {flex-wrap:wrap;gap:6px}
+.pills button {font-size:12px;padding:5px 8px;border-radius:6px;background:var(--paper);border:1px solid var(--line);font-weight:560}
+.pills button:hover {color:var(--link);border-color:var(--link)}
+.routeLinks {display:grid;gap:5px}
+.routeLinks button {font-size:13px;color:var(--link);text-align:left;display:flex;align-items:baseline;justify-content:space-between;gap:6px;padding:3px 0}
+.routeLinks button::after {content:"↗"}
+.routeLinks button:hover {text-decoration:underline}
+#nearby {margin-top:9px;color:var(--link);font-size:13px;font-weight:600}
+#nearby:hover {text-decoration:underline}
+#close,#return {display:none}
+#inspect:focus {outline:none}
+@media(max-width:1210px) {
+  main {display:block}
+  aside {max-height:none;border-left:0;border-top:1px solid var(--line);min-height:auto}
+  aside.open {position:fixed;right:0;top:0;max-height:100dvh;overflow:auto;width:min(370px,95%);box-shadow:-10px 0 35px #122a4030;z-index:8;border-left:1px solid var(--line)}
+  aside.open #close {display:block;float:right;padding:2px 9px;border-radius:6px;border:1px solid var(--line);font-size:22px}
+  #viewport {max-height:none}
+  #viewport.pan {max-height:80vh}
+}
+@media(max-width:880px) {
+  header,.controls {padding:9px 14px;gap:9px 12px}
+  .tools {gap:9px}
+  .brand {font-size:17px}
+  .legend {padding:9px 14px}
+  .legend strong {width:100%}
+  .controls label[for=route] {flex:1}
+  #route {max-width:100%;width:100%;min-width:0}
+  #lookup {width:100%;order:4}
+  header a {margin-left:auto}
+  .controls label[for=route] {flex-basis:100%}
+  .zoom button,.view button {padding-inline:9px}
+  #return {display:block;margin:10px auto;color:var(--link)}
+}
+@media(max-width:520px) {
+  .brand {font-size:16px;gap:5px}
+  .brand svg {width:22px}
+  header a {font-size:13px}
+  input[type=search],select {font-size:16px}
+  .legend {gap:4px 12px}
+  .tools {flex:1;justify-content:space-between}
+  .tools label {font-size:12px;gap:3px}
+  .zoom button {padding-inline:5px;min-width:29px}
+  .zoom button:nth-child(2) {min-width:43px}
+  .view button {font-size:12px;padding-inline:7px}
+  aside.open {top:auto;bottom:0;max-height:55dvh;width:100%;border-radius:14px 14px 0 0;box-shadow:0 -10px 36px #122a4030}
+}
+@media(max-width:395px) {
+  .controls label[for=route] {font-size:0;gap:0}
+  .tools {flex-basis:100%}
+  .controls:has(#views:not([hidden])) .tools {flex-basis:auto}
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg viewBox="0 0 28 27" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="2">
+      <path d="M4 14C15 14 11 4 23 4M4 14H23M4 14C15 14 11 23 23 23"/>
+      <g fill="currentColor" stroke="none"><circle cx="4" cy="14" r="3.3"/><circle cx="23" cy="4" r="3"/><circle cx="23" cy="14" r="3"/><circle cx="23" cy="23" r="3"/></g>
+    </svg>
+    Cerberus <span>/</span> <h1>Workflow map</h1>
+  </div>
+  <form id="lookup" role="search">
+    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="8" cy="8" r="5.8"/><path d="M12.5 12.5L18 18"/></svg>
+    <input type="search" id="search" placeholder="Find a component or script…" aria-label="Find a component or script" autocomplete="off">
+    <div id="matches" hidden></div>
+  </form>
+  <a href="experiment_components.md" id="plan">Architecture plan</a>
+</header>
+<div class="controls">
+  <label for="route">Workflow <select id="route" aria-label="Choose workflow"><option value="all">All components</option></select></label>
+  <div class="view" id="views" hidden aria-label="Workflow display">
+    <button id="trail">Route only</button>
+    <button id="context">In full map</button>
+  </div>
+  <div class="tools">
+    <label><input type="checkbox" checked id="names">Filenames</label>
+    <div class="zoom">
+      <button id="out" aria-label="Zoom out">−</button>
+      <button id="fit" aria-label="Reset zoom">100%</button>
+      <button id="in" aria-label="Zoom in">+</button>
+    </div>
+  </div>
+</div>
+<main>
+  <section id="map" aria-label="Interactive mind map">
+    <div class="legend" id="legend"></div>
+    <div id="viewport">
+      <div id="canvas"><svg id="branches" aria-hidden="true"></svg></div>
+    </div>
+    <button id="return">Back to workflows ↑</button>
+  </section>
+  <aside id="inspect" tabindex="-1" aria-label="Component details">
+    <button id="close" aria-label="Close component details">×</button>
+    <div id="info" aria-live="polite"></div>
+  </aside>
+</main>
+<noscript>Enable JavaScript to explore the map or follow the Architecture plan link above.</noscript>
+<script>
+'use strict';
+const get = id => document.getElementById(id);
+const route = get('route'), viewport = get('viewport'), canvas = get('canvas'), branches = get('branches');
+const inspect = get('inspect'), info = get('info'), search = get('search'), matches = get('matches');
+const local = location.protocol === 'file:' || location.pathname.endsWith('/docs/workflow_map.html');
+if (!local) get('plan').href = 'experiment_components/';
+
+// Topics drive search, the map and the inspector. Article IDs preserve existing deep links.
+function topic(name, article, summary, scripts, presets = '', tests = '') {
+  const words = s => s.split(' ').filter(Boolean);
+  const files = words(scripts).map(f => f.startsWith('tools/') ? f : 'src/cerberus/' + f);
+  const yaml = words(presets).map(f => 'examples/configs/' + f + '.yaml');
+  const checks = words(tests).map(f => 'tests/test_' + f + '.py');
+  return {name, article, summary, files, yaml, checks};
+}
+const nodes = {
+  entry: topic('Cerberus','configuration','One runner reads your YAML files, applies overrides and runs the selected stages. Choose a workflow to trace its files, or select any branch to find its implementation.','tools/run_experiment.py experiment.py','run','experiment'),
+  protocol: topic('Data & protocol','splits','The genome, regions, tasks and scales define the benchmark. Keep them fixed when comparing models.','config.py genome.py samplers.py','data sampler inputs/hg38 inputs/atac_k562 inputs/atac_multitask','experiment'),
+  bulk: topic('Bulk ATAC','sources','Turn aligned reads into grouped Tn5 insertion tracks. Use the returned group summaries for normalization.','tools/bulk_insertions.py tools/_tracks_cli.py tools/preprocess_bam_bed_for_cerberus.sh','preprocess_bulk_atac','bulk_insertions'),
+  single: topic('Single-cell ATAC','sources','Group scATAC fragments by cell metadata and write pseudobulk tracks. Optionally call and merge peaks.','tools/scatac_pseudobulk.py tools/_tracks_cli.py','preprocess_scatac','scatac_pseudobulk'),
+  norm: topic('Normalize tracks','normalization','Training fits use the original summit or midpoint for anchors and Gini. targets.json links to data_config.yaml for scale, split and fit ID. Training and scoring check the fit ID and each selected track.','tools/scatac_normalize_pseudobulk.py interval.py config.py','preprocess_scatac preprocess_bulk_atac','scatac_normalize_pseudobulk'),
+  folds: topic('Genome & folds','splits','Use chromosome partitions or a BED. Validation defaults to the next fold. Training and normalization accept another distinct validation fold. Each split has its own training noise floor.','genome.py train.py tools/_fold_cli.py exclude.py tools/train_multitask_differential_bpnet.py tools/train_chrombpnet_multitask_differential.py tools/_differential_cli.py','data inputs/hg38','bed_partition_folds'),
+  sampler: topic('Region sampler','splits','Choose peak, peak_fixed_background, negative_peak, complexity_matched, interval, sliding_window or random sampling. Keep the same regions when comparing models.','samplers.py datamodule.py','sampler','create_sampler'),
+  tracks: topic('Tracks & windows','targets','Sorted task names set channel order. Supply one shared BED unchanged, or merge per-task peaks into a consensus. Each window centers on the median summit when known, otherwise the midpoint.','signal.py sequence.py config.py tools/prepare_multitask.py tools/_multitask_inputs.py tools/_tracks_cli.py samplers.py','data inputs/atac_multitask preprocess_tracks','experiment train_chrombpnet_multitask'),
+
+  core: topic('Shared core','engine','Configuration validation, data loading, training and model access are shared by many workflows. The runner selects the stages.','experiment.py train.py module.py','run','experiment'),
+  config: topic('YAML & overrides','configuration','Single-task and multitask runs share the same five files. Supply a reference and one dataset from inputs/. Select task_structure in model.yaml. Use --set for final overrides and --dry-run for a preview.','experiment.py _model_selection.py config.py tools/run_experiment.py','data sampler model train run','experiment training_settings'),
+  tools: topic('Step interface','configuration','Non-training tools expose build_parser() and main(argv). Each tool owns its flags and uses shared CLI helpers.','tools/_step_cli.py tools/_heldout_cli.py tools/_readout_cli.py experiment.py','','tool_contract'),
+  data: topic('Data loading','engine','CerberusDataModule builds split-specific datasets and loaders. Samples combine sequence, input tracks and targets.','datamodule.py dataset.py signal.py sequence.py transform.py','data','dataset_transforms_integration'),
+  validation: topic('Output checks','validation','Check declared model outputs against loss and metric types and verify the number of tasks. Undeclared custom components need separate checks.','output.py module.py tools/print_model_dims.py','','output_contract'),
+  run: topic('Saved run','artifacts','Prediction routes each interval by its center and the saved test and validation folds. Compare runs using the selected fold when train.yaml describes a different one.','model_ensemble.py train.py tools/_heldout_cli.py tools/compare_runs.py','run','experiment'),
+  resume: topic('Resume training','artifacts','Use run.train.resume with a compatible last.ckpt for each interrupted fold. Each epoch advances last.ckpt. The best model across versions supplies model.pt. Check file revisions, split, sampler, accumulation and optimizer. Linked cosine schedules follow the extended budget.','train.py module.py tools/run_experiment.py','','resume'),
+
+  train: topic('Train','engine','Select the trunk, task structure, optional bias, loss and recipe. Each new training design needs a new run directory.','_model_selection.py module.py train.py','model train','experiment'),
+  trunk: topic('Architecture / trunk','trunk','Choose any backbone in model.yaml, including Gopher, ASAP, BiasNet, Dalmatian, AlphaGenome and DeepPBMC. Match the window and readout to the selected model.','models/bpnet.py models/pomeranian.py models/cherimoya_native.py models/alphagenome.py models/deeppbmc.py models/gopher.py models/asap.py models/biasnet.py models/dalmatian.py','model','experiment'),
+  film: topic('Task structure · FiLM','task-structure','Set task_structure to multitask for a head per task, single for one target or stranded for a BPNet strand pair. FiLM conditions BPNet, Pomeranian, their variants and Cherimoya on the task.','models/film.py models/pomeranian.py models/chrombpnet.py','model','film experiment'),
+  bias: topic('Tn5 bias','bias','Choose none, frozen or trainable for an external BPNet branch. Dalmatian has its own BiasNet. Frozen needs bias_weights from the matching split. Set bias_logcount_offset to a number or adaptive to fit on training negatives. profile_only skips calibration.','models/chrombpnet.py module.py datamodule.py samplers.py output.py models/bpnet.py models/biasnet.py models/dalmatian.py','model sampler','chrombpnet experiment fixed_background_sampler'),
+  init: topic('Weights & freezing','initialization','Load compatible weights and freeze selected modules. AlphaGenome loads its trunk through backbone_args.alphagenome.weights in alphagenome.py. To restore the original epoch and optimizer use Resume training.','pretrained.py freeze.py models/alphagenome.py','model','pretrained freeze'),
+  loss: topic('Loss & metrics','objective','Set objective and metrics to auto to match the output type. Override either with a compatible choice. A dry run shows the resolved classes.','loss.py metrics.py models/bpnet.py pseudocount.py','model','composed_loss output_contract'),
+  recipe: topic('Recipe & seed','recipe','Choose the optimizer, learning-rate schedule, augmentation, selection rule and seed. Hold them fixed in an architecture comparison.','optim.py transform.py ema.py train.py','data train run','train_config training_settings'),
+  fit: topic('Fit model','engine','train_single fits one split. train_multi rotates folds using the supplied data. Keep fold-dependent preprocessing separate. Each fit saves weights and training state.','train.py module.py datamodule.py','train run','experiment train_multi'),
+
+  outputs: topic('Model outputs','validation','These five model return types determine compatible losses, metrics and readouts. A Quantity selects one value per task from a supported output.','output.py quantity.py','','output_contract'),
+  profile: topic('ProfileCountOutput','profile-count','Profile logits plus log counts. BPNet, Pomeranian, Cherimoya and FiLM support the four standard quantities. Per-task count contrasts require per-task counts.','output.py models/bpnet.py models/pomeranian.py models/cherimoya_native.py models/film.py','model','output_contract'),
+  logcount: topic('LogCountOutput','log-count','AlphaGenomeFinetune returns one log count per task. Use log_counts with a matching loss and metric collection. There is no spatial profile.','output.py models/alphagenome.py quantity.py','model','alphagenome_finetune'),
+  scalar: topic('PeakRegressionOutput','peak-regression','DeepPBMC returns linear signal per task. Use its regression loss and metrics. Standard Quantity readouts cannot assume these values are log counts.','output.py models/deeppbmc.py loss.py','model','deeppbmc'),
+  rates: topic('ProfileLogRates','log-rates','Gopher and ASAP return log rates by bin. They use compatible profile losses. The standard Quantity interface does not read this output.','output.py models/gopher.py models/asap.py loss.py','model','output_contract gopher'),
+  factor: topic('FactorizedProfileCountOutput','factorized','Dalmatian returns combined, bias and signal predictions. DalmatianLoss uses the separate fields. Standard Quantity reads only the total branch.','output.py models/dalmatian.py models/biasnet.py loss.py','model','dalmatian'),
+
+  evaluate: topic('Evaluate','scores','Verify normalized tracks and choose regions independently of the score. Run standard and contrast metrics separately or together on each held-out fold.','tools/_heldout_cli.py tools/export_metrics.py','evaluate_metrics evaluate_tracks','experiment'),
+  curves: topic('Training curves','scores','Read the Lightning metrics.csv logs to plot the available loss and correlation curves. A saved model alone does not contain the history.','tools/plot_training_results.py'),
+  pred: topic('Peak predictions','predictions','Export predicted and observed log counts for a supplied peak file and the chosen folds. This tool requires a single target.','tools/export_predictions.py output.py','','export_predictions_logic'),
+  metrics: topic('Held-out metrics','scores','Score the configured loss and metrics. Use the original sampler or supply --regions BED to select test or validation windows without added background.','tools/export_metrics.py tools/_heldout_cli.py module.py','evaluate_metrics','experiment'),
+  contrasts: topic('Task contrasts','scores','Choose log-count contrasts on any held-out region set. Add --metrics-output to write standard scores in the same forward pass. --branch selects total or accessibility for contrasts.','tools/export_contrast_metrics.py tools/_heldout_cli.py contrast.py quantity.py','evaluate_metrics','export_contrast_metrics'),
+  bigwig: topic('Prediction tracks','predictions','Write a BigWig for a selected channel and region. The model must supply a spatial prediction.','tools/export_bigwig.py predict_bigwig.py tools/_tracks_cli.py','evaluate_tracks','export_bigwig'),
+  variants: topic('Variant effects','edits','Score reference and alternate alleles using a VCF or a variant table. Select folds for the genomic region.','tools/score_variants.py predict_variants.py variants.py','','predict_variants'),
+  insertion: topic('Motif insertion','edits','Measure responses to supplied motifs on original or shuffled sequence backgrounds. Motif discovery is a separate analysis.','tools/score_motif_insertions.py','','score_motif_insertions'),
+  edit: topic('Edit panel','edits','Evaluate occlusion and single-base edits on held-out loci. The panel reads log_counts with absolute or one_vs_rest contrasts.','tools/score_edit_panel.py tools/_loci_cli.py interpret/edit_panel.py interpret/stats.py','evaluate_metrics','score_edit_panel'),
+  compare: topic('Compare runs','compare','Pair existing results by relative file path and shared fold. Check target windows, track revisions and partitions. A different loss still allows differences for unchanged metrics. Keep raw scores where a comparison is unsafe.','tools/compare_runs.py components.py interpret/stats.py','evaluate_metrics','compare_runs components'),
+
+  interpret: topic('Interpret','quantity','Choose a value, task contrast and estimator for a compatible trained model. You can interpret a run without first running evaluation.','interpret/readout.py interpret/backend.py tools/_readout_cli.py','interpret_tfmodisco','quantity contrast'),
+  quantity: topic('Quantity & branch','quantity','Select log_counts, profile_window_sum, pred_count_window_sum or profile_shape. Choose total or a supported accessibility branch. Match branch settings across analyses.','quantity.py tools/_readout_cli.py','interpret_tfmodisco','quantity'),
+  basis: topic('Contrast basis','basis','Read a task, one task against the rest, a pairwise difference or a saved custom basis. Select a row by name when attributing one contrast.','contrast.py interpret/readout.py tools/_readout_cli.py','interpret_tfmodisco evaluate_metrics','contrast'),
+  attr: topic('Attribution maps','attribution','Choose integrated gradients, Expected IG, saliency, input × gradient, ISM, Taylor ISM or a compatible DeepLIFT-SHAP path. Export sequences, contribution scores and genomic intervals.','tools/export_tfmodisco_inputs.py interpret/estimators.py interpret/backend.py','interpret_tfmodisco','export_tfmodisco_inputs'),
+  qc: topic('Expected IG checks','attribution','Recompute Expected IG on selected loci to check completeness and convergence. This step reads the trained model directly. It does not validate maps from a different estimator.','tools/check_attributions.py interpret/checks.py interpret/references.py','interpret_tfmodisco','check_attributions'),
+  motifs: topic('Motif discovery','motifs','TF-MoDISco reads ohe.npz and shap.npz from the attribution export. It produces motif results and an optional report.','tools/run_tfmodisco.py','interpret_tfmodisco','run_tfmodisco'),
+  attrtrack: topic('Attribution tracks','motifs','Project contributions onto genomic intervals to write a BigWig. This track shows the bases affecting a prediction.','tools/export_attribution_bigwig.py','','export_attribution_bigwig'),
+  ism: topic('Bias model ISM','attribution','Inspect a compatible bias model with single or pairwise in-silico mutations. The two plotting scripts are alternatives. Each writes an image and a matrix.','tools/plot_biasnet_ism.py tools/plot_biasnet_pairwise_ism.py models/biasnet.py','','plot_biasnet_ism'),
+  tpcav: topic('Concept scores','motifs','TPCAV tests concept sensitivity on a single-task BPNet model. It starts from the trained model and concept inputs.','tools/run_tpcav.py tpcav.py','','tpcav')
+};
+
+// Two halves, three families on each side. Leaves are clickable even when dimmed.
+const groups = [
+  ['protocol','protocol','bulk single norm folds sampler tracks'],
+  ['core','core','config tools data validation run resume'],
+  ['train','train','trunk film bias init loss recipe fit'],
+  ['outputs','output','profile logcount scalar rates factor'],
+  ['evaluate','evaluate','curves metrics contrasts pred bigwig variants insertion edit compare'],
+  ['interpret','interpret','quantity basis attr qc motifs attrtrack ism tpcav']
+];
+const parent = {entry:null}, children = {entry:[]}, color = {entry:'train'};
+for (const [key,hue,leaves] of groups) {
+  color[key] = hue;
+  children.entry.push(key);
+  children[key] = leaves.split(' ');
+  parent[key] = 'entry';
+  for (const child of children[key]) {
+    parent[child] = key;
+    color[child] = hue;
+  }
+}
+
+// A step names a component, its outgoing artifact and the components used on either side.
+// A leading > marks a parallel consumer of the same artifact, as opposed to a dependency.
+const routes = {};
+function addRoute(id, group, title, note, rows) {
+  const split = value => value ? value.split(' ').map(key => ({
+    key:key.replace(/^>/,''), output:key.startsWith('>')
+  })) : [];
+  const steps = rows.map(([key, file, left, right]) => ({key,file,left:split(left),right:split(right)}));
+  const keys = steps.flatMap(s => [s.key, ...s.left.map(b => b.key), ...s.right.map(b => b.key)]);
+  routes[id] = {title,note,steps,keys};
+  let section = route.lastElementChild;
+  if (section.label !== group) {
+    section = document.createElement('optgroup');
+    section.label = group;
+    route.append(section);
+  }
+  section.append(new Option(title, id));
+}
+const prepare = 'Preprocess & train', training = 'Training choices';
+const scoring = 'Evaluate a saved run', reading = 'Interpret a saved run';
+const save = ['run','model.pt + hparams.yaml'];
+const exportMaps = ['attr','ohe.npz + shap.npz','quantity basis','folds'];
+const discover = ['motifs','modisco_results.h5'];
+addRoute('end-to-end',prepare,'scATAC to metrics & motifs',
+  'Preprocess fragments and cell labels first. Pass the resulting data_config.yaml to the training command. Metrics and attribution each read the saved run. TF-MoDISco uses the attribution maps and sequences.',[
+    ['single','group tracks + peaks','config','tools'],
+    ['norm','data_config.yaml','folds','tracks'],
+    ['fit','trained folds','data sampler','trunk loss recipe'],
+    ['run','model.pt + hparams.yaml','','>metrics'],
+    ['attr','ohe.npz + shap.npz','quantity','basis'],discover
+  ]);
+for (const [source,title,note] of [
+  ['bulk','Bulk ATAC to trained model','Pool aligned reads by sample. Add the generated data_config.yaml to the training invocation. The bulk example runs preprocessing separately.'],
+  ['single','scATAC to trained model','Group fragments by cell type with --set run.stages=preprocess. In a second invocation, pass the generated data_config.yaml after the shared training files and use --set run.stages=train.']
+]) addRoute(source,prepare,title,note,[
+  [source,'tracks + group_summary.tsv','config','tools'],
+  ['norm','data_config.yaml','folds','tracks'],
+  ['fit','trained folds','data sampler','trunk loss recipe'],save
+]);
+addRoute('tracks',prepare,'Existing tracks to trained model',
+  'Supply target tracks directly with their genome, regions and scale. Training still needs a model, a compatible objective and a recipe.',[
+    ['tracks','targets + windows','config','folds'],['data','batches','sampler'],
+    ['fit','trained folds','trunk validation','loss recipe'],save
+  ]);
+addRoute('bias',training,'Train a Tn5 bias model',
+  'Select single-task BPNet with negative_peak sampling and reuse bias_args for the BPNet architecture. Use its weights to initialize a matching bias branch in a separate run.',[
+    ['sampler','negative_peak','tracks','folds'],['fit','bias weights','data bias','trunk recipe'],save
+  ]);
+addRoute('calibration',training,'Calibrate bias counts',
+  'With bias enabled in model.yaml, use --set model_config.bias_logcount_offset=adaptive with BPNet, Pomeranian, CherimoyaNative or FiLM. Match the bias weights to the split. The base loss sets total or per-task counts and the pseudocount. Resume restores the fitted shift. Profiles stay unchanged.',[
+    ['init','loaded bias branch','config','trunk'],
+    ['bias','offset per fold','sampler folds','data loss'],
+    ['fit','trained folds','profile','recipe'],save
+  ]);
+addRoute('film',training,'Train with FiLM',
+  'Set backbone to pomeranian, task_structure to film and bias to frozen. Supply bias_weights. Change task_structure to multitask in a fresh run to compare with task heads.',[
+    ['init','frozen bias branch','bias','config'],
+    ['fit','trained folds','trunk film profile','data loss recipe'],
+    save
+  ]);
+addRoute('resume',training,'Resume an interrupted fit',
+  'Check that the fold and training configuration still match. Resume reads training state from last.ckpt. Only new folds may start from scratch.',[
+    ['resume','last.ckpt','config','folds'],['fit','updated folds','data','recipe'],save
+  ]);
+for (const [id,title,type,note] of [
+  ['bpnet','BPNet · profile + counts','profile','Choose a profile and count objective. The standard readout supports all four quantities on this output.'],
+  ['alpha','AlphaGenome · log counts','logcount','Set backbone to alphagenome and provide local weights for fine-tuning. Use ACGT and an input length divisible by 2048. Only log_counts is available through Quantity.'],
+  ['deep','DeepPBMC · linear signal','scalar','Use CosineMSELogLoss and DeepPBMCMetricCollection with this model. The standard Quantity interface does not read linear outputs.'],
+  ['rates','Gopher or ASAP · log rates','rates','Pair the binned rates with a compatible profile loss and DefaultMetricCollection. The standard Quantity interface does not read these rates.'],
+  ['dalmatian','Dalmatian · factorized','factor','BiasNet and the signal model are part of this architecture. DalmatianLoss uses both. The standard readout sees only the total.']
+]) addRoute(id,training,title,note,[
+  ['validation','compatible output + loss','trunk '+type,'loss'],
+  ['fit','trained folds',id === 'alpha' ? 'data init' : 'data tracks','recipe folds'],save
+]);
+function fromRun(id, group, title, note, last, input = 'model.pt + hparams.yaml') {
+  addRoute(id,group,title,note,[['run',input], ...last]);
+}
+fromRun('curves',scoring,'Plot training curves','Read training logs directly. This does not rerun the model.',[
+  ['curves','curve plots (.png)']],'metrics.csv');
+fromRun('metrics',scoring,'Score held-out regions','Rebuild the data split and score each fold with the configured metrics and loss.',[
+  ['metrics','test_metrics.json','folds data','loss']]);
+fromRun('contrasts',scoring,'Score task contrasts','Compare predicted and observed log counts. Choose the basis and make the branch explicit when comparing with interpretation results.',[
+  ['contrasts','test_contrast_metrics.json','folds tracks','quantity basis']]);
+fromRun('predictions',scoring,'Export peak predictions','Supply a peak file and a single-target run to obtain a table of predicted and observed counts.',[
+  ['pred','TSV + metrics JSON','folds','tracks']]);
+fromRun('bigwig',scoring,'Export prediction BigWig','Choose a region and channel of a spatial model. A log-count-only model cannot supply the profile for this track.',[
+  ['bigwig','predicted.bw','folds','tracks']]);
+fromRun('variants',scoring,'Score variants','Supply a VCF or variant table to compare reference and alternate alleles.',[
+  ['variants','variant_effects.tsv','folds']]);
+fromRun('insertion',scoring,'Score motif insertions','Supply intervals and motifs. Compare the inserted sequence with its original or shuffled background.',[
+  ['insertion','scores + summary TSV']]);
+fromRun('edits',scoring,'Score an edit panel','Use the same loci across runs. The panel reads log_counts with absolute or one_vs_rest task contrasts.',[
+  ['edit','edit_panel.json','folds tracks','quantity basis']]);
+fromRun('compare',scoring,'Compare two runs','Here both runs supply matching metrics files. Other matching JSON results can also be compared. Check the protocol, fold, readout and loci before interpreting differences.',[
+  ['metrics','test_metrics.json','folds','loss'],['compare','comparison.json','protocol','config']],'two saved runs');
+fromRun('maps',reading,'Export attributions','Choose the readout, task contrast and attribution method. The arrays feed motif discovery or projection onto genomic coordinates.',[
+  ['attr','NPZ files + intervals.tsv','quantity basis','folds']]);
+fromRun('motifs',reading,'Discover motifs','Export one-hot sequences and contributions. TF-MoDISco reads these two arrays directly. A separate evaluation step is optional.',[
+  exportMaps,discover]);
+fromRun('attrtrack',reading,'Export attribution BigWig','Project the contribution scores back onto genomic coordinates using the interval table and chromosome sizes.',[
+  ['attr','NPZ files + intervals.tsv','quantity basis','folds'],['attrtrack','attribution BigWig']]);
+fromRun('checks',reading,'Check Expected IG','Recompute Expected IG on selected loci using the same readout. This tool does not read a saved attribution map.',[
+  ['qc','attribution_checks.json','quantity basis','folds']]);
+fromRun('ism',reading,'Inspect bias with ISM','Choose single or pairwise ISM with compatible bias weights and genomic sequences.',[
+  ['ism','PNG + CSV','bias']],'bias model.pt');
+fromRun('tpcav',reading,'Test a concept with TPCAV','Use a single-task BPNet run with concept inputs. This route does not use the exported attribution arrays.',[
+  ['tpcav','concept scores','trunk']]);
+
+const leafKeys = Object.keys(nodes).filter(key => !children[key]);
+const byArticle = new Map(leafKeys.map(key => [nodes[key].article,key]));
+// Shared aliases open the primary component of each topic.
+for (const key of ['config','fit','run','single','folds','metrics','bigwig','variants','attr','motifs']) {
+  byArticle.set(nodes[key].article,key);
+}
+const base = local ? '../' : 'https://github.com/mctp/cerberus/blob/joanne-feature1/';
+const basename = path => path.split('/').pop();
+const tint = key => 'var(--' + color[key] + ')';
+const make = (tag, text, cls) => {
+  const el = document.createElement(tag);
+  if (text) el.textContent = text;
+  if (cls) el.className = cls;
+  return el;
+};
+let workflow = 'all', selected = 'entry', full = true, zoom = 1;
+let width, font, compact, current;
+const buttons = new Map();
+const names = get('names');
+const outputModels = {profile:'BPNet, FiLM, …',logcount:'AlphaGenome',scalar:'DeepPBMC',rates:'Gopher, ASAP',factor:'Dalmatian'};
+// The contract lives in output.py. The model implementing it depends on the route.
+function scriptsFor(key) {
+  const sources = nodes[key].files;
+  const trunk = {film:'pomeranian',alpha:'alphagenome',deep:'deeppbmc',rates:'gopher',dalmatian:'dalmatian'};
+  let first;
+  if (key === 'trunk' && trunk[workflow]) first = trunk[workflow]+'.py';
+  if (key === 'init' && workflow === 'alpha') first = 'alphagenome.py';
+  if (key === 'bias' && workflow === 'bias') first = 'bpnet.py';
+  if (key === 'bias' && workflow === 'ism') first = 'biasnet.py';
+  if (key === 'loss' && ['film','bias','bpnet'].includes(workflow)) first = 'bpnet.py';
+  if (!first) return sources;
+  return sources.slice().sort((a,b) => Number(basename(b) === first)-Number(basename(a) === first));
+}
+function node(key, cls, x, y, number = null) {
+  const item = nodes[key];
+  const files = scriptsFor(key);
+  const el = make('button',item.name,'node ' + cls);
+  el.dataset.key = key;
+  el.style.setProperty('--c',tint(key));
+  el.title = files.join('\n');
+  el.setAttribute('aria-pressed',String(selected === key));
+  if (current && full && key !== selected && !active(key)) el.classList.add('faint');
+  if (number) el.prepend(make('span',String(number),'n'));
+  if (names.checked && (!children[key] || key === 'entry')) {
+    const model = outputModels[key];
+    el.append(make('small',basename(files[0]) + (model && full ? ' · ' + model : '')));
+  }
+  canvas.append(el);
+  const w = el.offsetWidth, h = el.offsetHeight;
+  if (el.classList.contains('left')) x -= w/2;
+  if (el.classList.contains('right')) x += w/2;
+  el.style.left = x + 'px';
+  el.style.top = y + 'px';
+  el.onclick = () => choose(key);
+  buttons.set(key,el);
+  return {x,y,l:x-w/2,r:x+w/2,t:y-h/2,b:y+h/2};
+}
+function active(key) {
+  return key === 'entry' || current.keys.includes(key) || current.keys.some(k => parent[k] === key);
+}
+function stroke(d, hue, thickness, dash = false, opacity = 1) {
+  const path = document.createElementNS(branches.namespaceURI,'path');
+  path.setAttribute('d',d);
+  path.setAttribute('stroke',hue);
+  path.setAttribute('fill','none');
+  path.setAttribute('stroke-width',thickness);
+  path.setAttribute('stroke-linecap','round');
+  path.setAttribute('opacity',opacity);
+  if (dash) path.setAttribute('stroke-dasharray','4 5');
+  branches.append(path);
+}
+function branch(x,y,to,end,key,strong=false) {
+  const middle = x + (to-x)*.53;
+  const focus = current ? active(key) : selected === key || parent[selected] === key || parent[key] === selected;
+  const alpha = current && !focus ? .12 : focus ? .95 : strong ? .72 : .48;
+  stroke('M'+x+' '+y+' C'+middle+' '+y+' '+middle+' '+end+' '+to+' '+end,
+    tint(key),strong ? 3.4 : focus ? 2.3 : 1.45,false,alpha);
+}
+function badge(key) {
+  if (!current) return null;
+  const index = current.steps.findIndex(step => step.key === key);
+  return index >= 0 ? index + 1 : null;
+}
+function overview() {
+  const pitch = font * (names.checked ? 3.02 : 2.35);
+  const gap = font * 1.45, pad = font * .8;
+  const halves = [children.entry.slice(0,3),children.entry.slice(3)];
+  const total = family => family.reduce((n,key) => n + children[key].length,0);
+  const height = Math.max(...halves.map(total))*pitch + 2*(gap+pad);
+  const root = node('entry','root',width/2,height/2);
+  halves.forEach((family, side) => {
+    const spacing = (height-2*(gap+pad))/total(family);
+    const edge = width*(side ? .752 : .248);
+    let y = pad + spacing/2;
+    for (const key of family) {
+      const topics = children[key];
+      const hub = node(key,'group',width*(side ? .663 : .337),y+(topics.length-1)*spacing/2,badge(key));
+      branch(side ? root.r : root.l, root.y, side ? hub.l : hub.r,hub.y,key,true);
+      for (const child of topics) {
+        node(child,'leaf '+(side ? 'right' : 'left'),edge,y,badge(child));
+        branch(side ? hub.r : hub.l,hub.y,edge,y,child);
+        y += spacing;
+      }
+      y += gap;
+    }
+  });
+  return height;
+}
+// Curve from the bottom of the selected node to a common rail on small screens.
+function railStart(hub, x) {
+  const from = Math.max(x,hub.l+font);
+  return 'M'+from+' '+(hub.b-2)+' C'+from+' '+(hub.b+7)+' '+x+' '+hub.b+' '+x+' '+(hub.b+8);
+}
+// Fold the two halves into a single tree on narrow screens.
+function narrowTree() {
+  const root = node('entry','root',width/2,font*3.9);
+  const rail = font*1.28, elbow = Math.max(font*3.8,width*.24);
+  let y = root.b + 3*font;
+  for (const key of children.entry) {
+    const hub = node(key,'group',Math.max(font*7.6,width*.23),y,badge(key));
+    stroke('M'+root.l+' '+root.y+' H'+(rail+13)+' q-13 0 -13 13 V'+(y-13)+' q0 13 13 13 H'+hub.l,
+      'var(--core)',2,false,.52);
+    y = hub.b + 2*font;
+    for (const child of children[key]) {
+      const leaf = node(child,'leaf right',elbow,y,badge(child));
+      const x = Math.min(elbow-1.6*font,hub.x);
+      stroke(railStart(hub,x)+' V'+(y-12)+' q0 12 12 12 H'+leaf.l,tint(key),
+        child === selected ? 2.6 : 1.5,false,current && !active(child) ? .13 : .6);
+      y += font*(names.checked ? 3.5 : 2.95);
+    }
+    y += font*1.6;
+  }
+  return y-font*1.5;
+}
+function label(file,x,y) {
+  const el = make('span',file,'edgeLabel');
+  el.style.left = x+'px';
+  el.style.top = y+'px';
+  canvas.append(el);
+}
+function arrow(x,y,dx,dy,hue) {
+  stroke('M'+(x-dx*7-dy*4)+' '+(y-dy*7-dx*4)+' L'+x+' '+y+' L'+(x-dx*7+dy*4)+' '+(y-dy*7+dx*4),hue,2);
+}
+function routeTree() {
+  const mid = width/2;
+  const pitch = font*(names.checked ? 3.4 : 2.9);
+  const rail = font*1.35;
+  const gap = font * (current.steps.length < 4 && !compact ? 10.5 : 6.9);
+  let y = 0;
+  const rows = current.steps.map(({key,file,left,right},i) => {
+    const count = Math.max(left.length,right.length);
+    const span = compact ? 0 : Math.max(0,count-1)*pitch;
+    y += (i === 0 ? font*3.9 : gap) + span/2;
+    const hub = node(key,'step',mid,y,i+1);
+    if (!compact) {
+      for (const items of [left,right]) {
+        const west = items === left;
+        const start = west ? hub.l - font : hub.r;
+        const end = width * (west ? .304 : .696);
+        items.forEach(({key,output},index) => {
+          const ty = y + (index-(items.length-1)/2)*pitch;
+          node(key,'leaf '+(west ? 'left':'right'),end,ty);
+          const x = (start+end)/2;
+          const hue = output ? tint(key) : 'var(--core)';
+          const tip = output ? end-6 : end;
+          stroke('M'+start+' '+y+' C'+x+' '+y+' '+x+' '+ty+' '+tip+' '+ty,hue,output ? 2.3 : 1.55,!output,output ? 1 : .75);
+          if (output) arrow(tip,ty,1,0,hue);
+        });
+      }
+      y += span/2;
+    } else {
+      for (const {key,output} of [...left,...right]) {
+        y += pitch;
+        const end = Math.max(width*.27,font*5.5);
+        node(key,'leaf right',end,y);
+        const hue = output ? tint(key) : 'var(--core)';
+        const tip = output ? end-6 : end;
+        const x = Math.max(rail+font*1.45,Math.min(hub.l+font,end-2*font));
+        stroke('M'+(hub.l-font*.9)+' '+hub.y+' H'+x+' V'+(y-10)+' q0 10 10 10 H'+tip,hue,1.6,!output,.85);
+        if (output) arrow(tip,y,1,0,hue);
+      }
+    }
+    return {hub,file,bottom:y};
+  });
+  const hue = 'var(--core)';
+  for (const [i,{hub,file,bottom}] of rows.entries()) {
+    const next = rows[i+1]?.hub;
+    const end = next ? next.t - 5 : bottom + 5.3*font;
+    if (compact) {
+      const tip = next ? next.l - font*1.18 : mid - font*1.5;
+      const yy = next ? next.y : end;
+      stroke('M'+(hub.l-font)+' '+hub.y+' H'+(rail+10)+' q-10 0 -10 10 V'+(yy-10)+' q0 10 10 10 H'+tip,hue,2);
+      if (next) arrow(tip,yy,1,0,hue);
+    } else {
+      stroke('M'+mid+' '+hub.b+' V'+end,hue,2);
+      if (next) arrow(mid,end,0,1,hue);
+    }
+    label(file,mid,next ? (bottom+next.y)/2 : end);
+  }
+  return y + 7.3*font;
+}
+
+// Read both directions of every workflow edge. The second set describes
+// model composition and readout choices that happen inside a step.
+const incoming = {}, outgoing = {};
+for (const key of leafKeys) {
+  incoming[key] = new Set();
+  outgoing[key] = new Set();
+}
+function link(source, target) {
+  if (children[source] || children[target]) return;
+  incoming[target].add(source);
+  outgoing[source].add(target);
+}
+for (const {steps} of Object.values(routes)) {
+  steps.forEach(({key,left,right},i) => {
+    if (i) link(steps[i-1].key,key);
+    for (const branch of [...left,...right]) {
+      if (branch.output) link(key,branch.key);
+      else link(branch.key,key);
+    }
+  });
+}
+for (const [source,targets] of [
+  ['trunk','film profile logcount scalar rates factor'],
+  ['film','profile'], ['bias','profile factor'], ['profile','quantity bigwig'],
+  ['logcount','quantity'], ['factor','quantity'], ['tracks','data'],
+  ['sampler','data'], ['folds','data'], ['config','tools'], ['tools','single bulk'],
+  ['contrasts','compare'], ['edit','compare'], ['qc','compare']
+]) for (const target of targets.split(' ')) link(source,target);
+
+function connections() {
+  const family = children[selected];
+  const left = family ? (parent[selected] ? [parent[selected]] : []) : leafKeys.filter(key => incoming[selected].has(key));
+  const right = family || leafKeys.filter(key => outgoing[selected].has(key));
+  const pitch = font*(names.checked ? 3.35 : 2.8);
+  const length = Math.max(left.length,right.length);
+  const cy = compact ? font*4.1 : Math.max(font*11, font*4 + length*pitch/2);
+  const center = node(selected,'step',width/2,cy);
+  const elbow = Math.max(font*4.8,width*.24);
+  const rail = Math.min(elbow-2*font,center.l+font);
+  let y = center.b + font*1.5;
+  for (const side of [left,right]) {
+    if (!side.length) continue;
+    const west = side === left;
+    const heading = family ? (west ? 'Part of' : 'Components') : (west ? 'Inputs & choices' : 'Used by');
+    const title = make('span',heading,'relation');
+    const x = compact ? elbow : width*(west ? .27 : .73);
+    title.style.left = (compact ? width/2 : x + (west ? -4 : 4)*font)+'px';
+    title.style.top = (compact ? y : cy-side.length*pitch/2-font*2.1)+'px';
+    canvas.append(title);
+    if (compact) y += 3.25*font;
+    side.forEach((key,i) => {
+      if (compact) {
+        node(key,'leaf right',x,y);
+        stroke('M'+rail+' '+(y-12)+' q0 12 12 12 H'+x,tint(key),1.6,false,.8);
+        y += pitch;
+      } else {
+        const end = cy+(i-(side.length-1)/2)*pitch;
+        node(key,'leaf '+(west ? 'left' : 'right'),x,end);
+        branch(west ? center.l : center.r,cy,x,end,key);
+      }
+    });
+    y += font*.9;
+  }
+  if (compact) stroke(railStart(center,rail)+' V'+(y-pitch-font*.9-12),tint(selected),1.6,false,.8);
+  return compact ? y : cy*2;
+}
+function draw() {
+  current = routes[workflow];
+  const legend = get('legend');
+  const focus = workflow === 'links';
+  legend.replaceChildren(make('strong',current ? current.title : focus ? nodes[selected].name : 'Explore by component'));
+  if (focus) {
+    legend.append(make('span','Select a neighbor to explore its connections across workflows.'));
+  } else if (current && !full) {
+    for (const [type,text] of [['arrow','File or result'],['dash','Inputs & choices']]) {
+      const item = make('span',text);
+      item.prepend(make('i','',type));
+      legend.append(item);
+    }
+  } else {
+    legend.append(make('span',current ? 'Numbers show step order. Select Route only for file connections.' :
+      'Choose a workflow above or select a node to see its files.'));
+  }
+  route.value = current ? workflow : 'all';
+  get('views').hidden = false;
+  get('trail').textContent = current ? 'Route only' : 'All branches';
+  get('context').textContent = current ? 'In full map' : 'Connections';
+  get('trail').setAttribute('aria-pressed',String(current ? !full : !focus));
+  get('context').setAttribute('aria-pressed',String(current ? full : focus));
+  get('fit').textContent = Math.round(zoom*100)+'%';
+  get('out').disabled = zoom <= .8;
+  get('in').disabled = zoom >= 2;
+  viewport.classList.toggle('pan',zoom > 1);
+  buttons.clear();
+  canvas.replaceChildren(branches);
+  branches.replaceChildren();
+  const available = viewport.clientWidth;
+  width = available*Math.max(1,zoom);
+  compact = available < (full || focus ? 875 : 790);
+  const size = compact ? Math.min(14,available/25) : Math.min(14,available/(full || focus ? 78 : 69));
+  font = size*zoom;
+  canvas.style.width = width+'px';
+  canvas.style.fontSize = font+'px';
+  const height = focus ? connections() : full ? (compact ? narrowTree() : overview()) : routeTree();
+  canvas.style.height = Math.ceil(height)+'px';
+}
+function files(title, paths) {
+  if (!paths.length) return;
+  const list = make('div','','files');
+  for (const file of paths) {
+    const a = make('a');
+    a.href = base + file;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    const name = basename(file);
+    a.append(make('span',file.slice(0,-name.length)),make('b',name));
+    list.append(a);
+  }
+  info.append(make('h3',title),list);
+}
+function neighbors() {
+  const found = new Set();
+  current.steps.forEach(({key,left,right},i) => {
+    const near = [...left,...right].map(b => b.key);
+    if (key === selected) {
+      for (const k of [current.steps[i-1]?.key,current.steps[i+1]?.key,...near]) if (k) found.add(k);
+    } else if (near.includes(selected)) found.add(key);
+  });
+  return [...found];
+}
+function panel() {
+  const item = nodes[selected];
+  info.replaceChildren();
+  if (current) {
+    const intro = make('p',current.note,'intro');
+    intro.prepend(make('b',current.title));
+    info.append(intro);
+  }
+  const stage = parent[selected];
+  const category = stage ? nodes[stage].name : 'Shared entry point';
+  const order = badge(selected);
+  info.append(make('div',category + (order ? '  /  Step ' + order : ''),'eyebrow'),
+    make('h2',item.name),make('p',item.summary));
+  if (selected !== 'entry' && workflow !== 'links') {
+    const nearby = make('button','Explore connections ↗');
+    nearby.id = 'nearby';
+    nearby.onclick = () => {
+      workflow = 'links';
+      full = false;
+      closePanel();
+      draw();
+      panel();
+      remember();
+      locate(selected);
+    };
+    info.append(nearby);
+  }
+  const suggestions = selected === 'entry' ? ['end-to-end','film','compare','motifs'] :
+    Object.keys(routes).filter(id => id !== workflow && routes[id].keys.some(k => k === selected || parent[k] === selected));
+  function showRoutes(ids,title) {
+    if (!ids.length) return;
+    const links = make('div','','routeLinks');
+    for (const id of ids) {
+      const b = make('button',routes[id].title);
+      b.onclick = () => changeRoute(id);
+      links.append(b);
+    }
+    info.append(make('h3',title),links);
+  }
+  if (selected === 'entry') showRoutes(suggestions,'Trace a workflow');
+  files('Source files',scriptsFor(selected));
+  files('Example configurations',item.yaml);
+  files('Tests',item.checks);
+  const related = children[selected] || (current ? neighbors() : [...new Set([...incoming[selected],...outgoing[selected]])]);
+  if (related.length) {
+    const list = make('div','','pills');
+    for (const key of related) {
+      const button = make('button',nodes[key].name);
+      button.onclick = () => choose(key,true);
+      list.append(button);
+    }
+    info.append(make('h3',children[selected] ? 'Components' : 'Connected components'),list);
+  }
+  if (selected !== 'entry') showRoutes(suggestions,current ? 'Other workflows' : 'Trace a workflow');
+  inspect.scrollTop = 0;
+}
+function locate(key) {
+  const button = buttons.get(key);
+  const box = button.getBoundingClientRect(), frame = viewport.getBoundingClientRect();
+  if (box.left < frame.left || box.right > frame.right) viewport.scrollLeft += box.left + box.width/2 - frame.left - frame.width/2;
+  if (box.top < frame.top || box.bottom > frame.bottom) viewport.scrollTop += box.top + box.height/2 - frame.top - frame.height/2;
+  const pos = button.getBoundingClientRect();
+  if (pos.top < 0 || pos.bottom > window.innerHeight) button.scrollIntoView({block:'center',inline:'nearest'});
+}
+function remember() {
+  const hash = '#'+workflow+'/'+selected+(current && full ? '/context' : '');
+  if (location.hash !== hash) history.pushState(null,'',hash);
+}
+function choose(key,reveal=false) {
+  if (current && !full && !current.keys.includes(key)) full = true;
+  selected = key;
+  const focused = document.activeElement === buttons.get(key);
+  draw();
+  panel();
+  remember();
+  if (focused) buttons.get(key).focus({preventScroll:true});
+  if (reveal || workflow === 'links') locate(key);
+  inspect.classList.add('open');
+  if (window.innerWidth <= 1210) inspect.focus({preventScroll:true});
+}
+function closePanel() {
+  if (inspect.contains(document.activeElement)) buttons.get(selected).focus({preventScroll:true});
+  inspect.classList.remove('open');
+}
+function changeRoute(id) {
+  workflow = id;
+  full = id === 'all';
+  selected = full ? 'entry' : routes[id].steps[0].key;
+  inspect.classList.remove('open');
+  draw();
+  panel();
+  remember();
+  viewport.scrollTo(0,0);
+  window.scrollTo(0,0);
+  if (zoom > 1) locate(selected);
+}
+function restore() {
+  const [path,key,mode] = location.hash.slice(1).split('/');
+  workflow = path === 'links' || Object.hasOwn(routes,path) ? path : 'all';
+  const initial = routes[workflow]?.steps[0].key || 'entry';
+  selected = Object.hasOwn(nodes,key) ? key : byArticle.get(key) || initial;
+  full = workflow === 'all' || (workflow !== 'links' && (mode === 'context' || !routes[workflow].keys.includes(selected)));
+  inspect.classList.remove('open');
+  draw();
+  panel();
+  if (key && selected !== initial) locate(selected);
+}
+route.onchange = () => changeRoute(route.value);
+get('close').onclick = closePanel;
+get('return').onclick = () => {window.scrollTo(0,0);route.focus({preventScroll:true})};
+for (const mode of ['context','trail']) {
+  get(mode).onclick = () => {
+    if (current) {
+      full = mode === 'context';
+      if (!full && !current.keys.includes(selected)) selected = current.steps[0].key;
+    } else {
+      full = mode === 'trail';
+      workflow = full ? 'all' : 'links';
+      if (!full && selected === 'entry') selected = 'run';
+    }
+    draw();
+    panel();
+    remember();
+    locate(selected);
+  };
+}
+function resize(scale) {
+  zoom = scale;
+  draw();
+  locate(selected);
+}
+get('out').onclick = () => resize(Math.round((zoom-.2)*10)/10);
+get('in').onclick = () => resize(Math.round((zoom+.2)*10)/10);
+get('fit').onclick = () => resize(1);
+names.onchange = () => resize(zoom);
+let drag;
+viewport.onpointerdown = e => {
+  if (zoom <= 1 || e.pointerType !== 'mouse' || e.button || e.target.closest('button')) return;
+  drag = {x:e.clientX+viewport.scrollLeft,y:e.clientY+viewport.scrollTop};
+  viewport.setPointerCapture(e.pointerId);
+  viewport.classList.add('dragging');
+};
+viewport.onpointermove = e => {
+  if (drag) viewport.scrollTo(drag.x-e.clientX,drag.y-e.clientY);
+};
+viewport.onlostpointercapture = () => {
+  drag = null;
+  viewport.classList.remove('dragging');
+};
+function find() {
+  const q = search.value.trim().toLowerCase();
+  matches.replaceChildren();
+  matches.hidden = !q;
+  if (!q) return;
+  const results = [];
+  for (const [key,item] of Object.entries(nodes)) {
+    const fields = [item.name,...item.files,...item.yaml,...item.checks,item.summary];
+    const match = fields.find(f => f.toLowerCase().includes(q));
+    if (!match) continue;
+    const rank = match === item.name ? 0 : match === item.summary ? 3 : match === item.files[0] ? 1 : 2;
+    const b = make('button',item.name);
+    b.type = 'button';
+    b.append(make('small',rank === 0 || rank === 3 ? item.files[0] : match));
+    b.onclick = () => {
+      matches.hidden = true;
+      search.value = '';
+      choose(key,true);
+    };
+    results.push({rank,b});
+  }
+  results.sort((a,b) => a.rank-b.rank);
+  for (const result of results) matches.append(result.b);
+  if (!results.length) matches.append(make('p','No matching component or file.'));
+}
+search.oninput = find;
+search.onfocus = find;
+get('lookup').onsubmit = e => {e.preventDefault();matches.querySelector('button')?.click()};
+document.addEventListener('keydown',e => {
+  if (e.key === 'Escape') {matches.hidden = true;closePanel()}
+  if (e.key === 'ArrowDown' && e.target === search && !matches.hidden) {
+    e.preventDefault();
+    matches.querySelector('button')?.focus();
+  }
+});
+document.addEventListener('pointerdown',e => {
+  if (!e.target.closest('#lookup')) matches.hidden = true;
+  if (!inspect.contains(e.target)) closePanel();
+});
+window.addEventListener('popstate',restore);
+let previousWidth = viewport.clientWidth;
+new ResizeObserver(() => {
+  if (viewport.clientWidth !== previousWidth) {
+    previousWidth = viewport.clientWidth;
+    draw();
+  }
+}).observe(viewport);
+restore();
+</script>
+</body>
+</html>

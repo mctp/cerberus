@@ -1,0 +1,1941 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="A PyTorch-based framework for genomic sequence-to-function model training.">
+      
+      
+      
+        <link rel="canonical" href="https://mctp.github.io/cerberus/joanne-feature1/interpret/">
+      
+      
+        <link rel="prev" href="../variants/">
+      
+      
+        <link rel="next" href="../multi_gpu/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+    
+    
+      
+        <title>Interpretation - Cerberus (joanne-feature1)</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.ec1eaa64.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="teal" data-md-color-accent="cyan">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#interpretation-cerberusinterpret" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Cerberus (joanne-feature1)" class="md-header__button md-logo" aria-label="Cerberus (joanne-feature1)" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Cerberus (joanne-feature1)
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Interpretation
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="teal" data-md-color-accent="cyan"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="teal" data-md-color-accent="cyan"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/mctp/cerberus/tree/joanne-feature1" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    mctp/cerberus
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../usage/" class="md-tabs__link">
+          
+  
+  
+  Getting Started
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../configuration/" class="md-tabs__link">
+          
+  
+  
+  User Guide
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../developing/" class="md-tabs__link">
+          
+  
+  
+  Contributing
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../models/" class="md-tabs__link">
+          
+  
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+  
+
+<nav class="md-nav md-nav--primary md-nav--lifted md-nav--integrated" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Cerberus (joanne-feature1)" class="md-nav__button md-logo" aria-label="Cerberus (joanne-feature1)" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Cerberus (joanne-feature1)
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/mctp/cerberus/tree/joanne-feature1" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    mctp/cerberus
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting Started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../usage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quick Start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../workflow_map.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Workflow Map
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../experiment_components/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture Plan
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../preprocessing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Preprocessing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    User Guide
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    User Guide
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../training_settings/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Training Settings by Model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../samplers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Samplers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../components/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Core Components
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../prediction/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Prediction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../variants/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Variant Effect Prediction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Interpretation
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Interpretation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-is-attributed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What is attributed
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="What is attributed">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#quantities" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Quantities
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#contrast-bases" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Contrast bases
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#estimators" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Estimators
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#models-outside-pytorch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Models outside PyTorch
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#checks-every-map-must-pass" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Checks every map must pass
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#edit-panel-metrics" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Edit-panel metrics
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#across-loci" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Across loci
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../multi_gpu/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Multi-GPU
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Contributing
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../developing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Developing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Maintaining Docs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Models
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../deeppbmc/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DeepPBMC
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../complexity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Complexity Metrics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model_comparison_k5_vs_k9/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Model Comparison (K5 vs K9)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="interpretation-cerberusinterpret">Interpretation (<code>cerberus.interpret</code>)<a class="headerlink" href="#interpretation-cerberusinterpret" title="Permanent link">&para;</a></h1>
+<p><code>cerberus.interpret</code> scores how a model's condition-specific predictions can be
+explained. It divides the work in two:</p>
+<ul>
+<li><strong>Estimators are called, not rewritten.</strong> For PyTorch models, gradients and
+  Integrated Gradients come from <a href="https://captum.ai">Captum</a>, and DeepLIFT-SHAP,
+  in-silico mutagenesis (ISM) and dinucleotide shuffles from
+  <a href="https://github.com/jmschrei/tangermeme">tangermeme</a>. Both are optional
+  dependencies: <code>pip install -e .[extras]</code>.</li>
+<li><strong>The protocol is defined here.</strong> That covers what is attributed (a
+  condition or a contrast), the reference set shared by every model, the checks
+  a map must pass, the edit-panel metrics and the genomic-block bootstrap
+  intervals.</li>
+</ul>
+<p>Models outside PyTorch (for example a JAX model, or one behind a prediction API)
+connect through a small backend protocol, so they are scored with the same
+metrics.</p>
+<h2 id="what-is-attributed">What is attributed<a class="headerlink" href="#what-is-attributed" title="Permanent link">&para;</a></h2>
+<p>A readout is two choices: the quantity read for each task (a <code>Quantity</code>) and how the tasks are
+combined (a <code>ContrastBasis</code>, or one weight vector).</p>
+<table>
+<thead>
+<tr>
+<th>Object</th>
+<th>Output</th>
+<th>Use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>QuantityReadout(model, quantity)</code></td>
+<td><code>(B, T)</code> per-condition values of any <code>Quantity</code></td>
+<td>log counts, a profile window or predicted counts, on the total or the accessibility branch</td>
+</tr>
+<tr>
+<td><code>LogCountsReadout(model, branch)</code></td>
+<td><code>(B, T)</code> per-condition log counts</td>
+<td>the log-count <code>QuantityReadout</code>; <code>branch="accessibility"</code> explains a bias-factorized model without its Tn5 bias branch (<code>ChromBPNet.accessibility_log_counts</code>)</td>
+</tr>
+<tr>
+<td><code>readout_weights(target, n_tasks, mode)</code></td>
+<td><code>(T,)</code> weights</td>
+<td><code>"absolute"</code>: the target; <code>"mean_ovr"</code>: target minus the mean of the others</td>
+</tr>
+<tr>
+<td><code>WeightedReadout(readout, weights)</code></td>
+<td><code>(B,)</code></td>
+<td>the scalar handed to Captum and tangermeme</td>
+</tr>
+<tr>
+<td><code>ContrastReadout(readout, basis)</code></td>
+<td><code>(B, K)</code></td>
+<td>every row of a <code>ContrastBasis</code> at once</td>
+</tr>
+</tbody>
+</table>
+<p><code>cerberus.interpret.AttributionTarget</code> (<a href="../usage/#scalar-attribution-targets">Scalar attribution targets</a>)
+names eight fixed combinations of a quantity and a task combination (profile-bin and
+pairwise-delta targets among them) on the combined output. It lives in
+<code>cerberus.interpret.readout</code> with the other readouts; <code>cerberus.attribution</code> still re-exports it.
+A <code>QuantityReadout</code> plus a weight vector covers any linear contrast of any quantity, including on
+the accessibility branch.</p>
+<h3 id="quantities">Quantities<a class="headerlink" href="#quantities" title="Permanent link">&para;</a></h3>
+<p><code>cerberus.quantity.Quantity</code> (also <code>cerberus.Quantity</code>) says which per-task value is read. It is
+defined once for predictions and for observed tracks, so a loss term, a metric and a readout that
+say "log counts" use the same number.</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Options</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>output</code></td>
+<td><code>"log_counts"</code></td>
+<td>the count head, <code>(B, T)</code></td>
+</tr>
+<tr>
+<td></td>
+<td><code>"profile_window_sum"</code></td>
+<td>profile logits summed over <code>window</code> output bins</td>
+</tr>
+<tr>
+<td></td>
+<td><code>"pred_count_window_sum"</code></td>
+<td><code>softmax(logits) * exp(log_counts)</code> summed over <code>window</code></td>
+</tr>
+<tr>
+<td></td>
+<td><code>"profile_shape"</code></td>
+<td>how far the predicted profile is from flat: <code>sum_l p_l * (z_l - mean(z))</code>, <code>p = softmax(z)</code> detached</td>
+</tr>
+<tr>
+<td><code>branch</code></td>
+<td><code>"total"</code></td>
+<td>the model's output</td>
+</tr>
+<tr>
+<td></td>
+<td><code>"accessibility"</code></td>
+<td>a bias-factorized model's accessibility branch, without the Tn5 bias branch (<code>ChromBPNet.accessibility_log_counts</code>, <code>ChromBPNet.accessibility_output</code>)</td>
+</tr>
+<tr>
+<td><code>window</code></td>
+<td><code>(start, end)</code> or <code>None</code></td>
+<td>output bins of the two window sums; <code>None</code> is every bin, one bin is <code>(i, i + 1)</code></td>
+</tr>
+</tbody>
+</table>
+<p>A model with a scalar log-count head and no profile returns <code>cerberus.output.LogCountOutput</code>
+(<code>AlphaGenomeFinetune</code>): a <code>PeakRegressionOutput</code> whose <code>predictions</code>, <code>(B, T)</code>, are log counts
+and are also exposed as <code>log_counts</code>. <code>Quantity("log_counts").readout(model)</code>,
+<code>LogCountsReadout(model)</code>, <code>WeightedReadout</code> and <code>ContrastReadout</code> read it like the count head
+of a profile + count model. The three profile quantities and <code>branch="accessibility"</code> raise a
+<code>ValueError</code> for it. A plain <code>PeakRegressionOutput</code> is not read: its scalars need not be log
+counts (DeepPBMC's are linear signal), and it has no <code>log_counts</code>.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">cerberus</span><span class="w"> </span><span class="kn">import</span> <span class="n">Quantity</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">cerberus.interpret</span><span class="w"> </span><span class="kn">import</span> <span class="n">WeightedReadout</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="n">quantity</span> <span class="o">=</span> <span class="n">Quantity</span><span class="p">(</span><span class="s2">&quot;log_counts&quot;</span><span class="p">,</span> <span class="n">branch</span><span class="o">=</span><span class="s2">&quot;accessibility&quot;</span><span class="p">)</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="n">readout</span> <span class="o">=</span> <span class="n">quantity</span><span class="o">.</span><span class="n">readout</span><span class="p">(</span><span class="n">model</span><span class="p">)</span>                   <span class="c1"># QuantityReadout: (B, 4, L) -&gt; (B, T)</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="n">values</span> <span class="o">=</span> <span class="n">quantity</span><span class="o">.</span><span class="n">predicted</span><span class="p">(</span><span class="n">model</span><span class="p">(</span><span class="n">x</span><span class="p">))</span>               <span class="c1"># (B, T) from a model output</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="n">observed</span> <span class="o">=</span> <span class="n">quantity</span><span class="o">.</span><span class="n">observed</span><span class="p">(</span><span class="n">targets</span><span class="p">,</span> <span class="n">pseudocount</span><span class="p">)</span>  <span class="c1"># log(sum_l targets + pseudocount), (B, T)</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="n">quantity</span><span class="o">.</span><span class="n">to_dict</span><span class="p">()</span>                                  <span class="c1"># the run&#39;s score_config.readout.quantity</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="n">footprint</span> <span class="o">=</span> <span class="n">Quantity</span><span class="p">(</span><span class="s2">&quot;profile_window_sum&quot;</span><span class="p">,</span> <span class="n">window</span><span class="o">=</span><span class="p">(</span><span class="mi">450</span><span class="p">,</span> <span class="mi">550</span><span class="p">))</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="n">scalar</span> <span class="o">=</span> <span class="n">WeightedReadout</span><span class="p">(</span><span class="n">footprint</span><span class="o">.</span><span class="n">readout</span><span class="p">(</span><span class="n">model</span><span class="p">),</span> <span class="n">basis</span><span class="o">.</span><span class="n">row</span><span class="p">(</span><span class="s2">&quot;CD14_vs_CD16&quot;</span><span class="p">))</span>
+</code></pre></div>
+<p>A model trained without a bias branch has no <code>"accessibility"</code> branch: its total already is
+accessibility. Profile logits are defined only up to a constant per task, so
+<code>"profile_window_sum"</code> has no observed value (<code>quantity.has_observed</code> is false).</p>
+<p><code>"profile_shape"</code> (<code>cerberus.quantity.profile_shape</code>) is the profile attribution target of BPNet
+and ChromBPNet, read for each task. <code>"log_counts"</code> asks which bases change how many reads a region
+has; <code>"profile_shape"</code> asks which bases change where the reads fall, and does not depend on the
+count head.</p>
+<ul>
+<li><strong>Value.</strong> Logits <code>[2, 0, 0, -2]</code> give probabilities <code>[0.776, 0.105, 0.105, 0.014]</code> and the
+  value <code>0.776 * 2 + 0.014 * (-2) = 1.52</code>. A flat profile gives 0. The value equals
+  <code>KL(p || uniform) + KL(uniform || p)</code> and does not change when a constant is added to the logits.</li>
+<li><strong>Gradient.</strong> The probabilities are detached, so they act as fixed weights
+  (<code>d value / d z_l = p_l - 1 / L</code>), as in BPNet and ChromBPNet.</li>
+<li><strong>Window.</strong> It reads every output bin and takes no <code>window</code>. It has no observed value.</li>
+<li><strong>Tn5 bias.</strong> Enzyme sequence preference changes where reads fall much more than how many there
+  are, so it enters this quantity. On a bias-factorized model, read <code>branch="accessibility"</code>.</li>
+</ul>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="n">shape</span> <span class="o">=</span> <span class="n">Quantity</span><span class="p">(</span><span class="s2">&quot;profile_shape&quot;</span><span class="p">,</span> <span class="n">branch</span><span class="o">=</span><span class="s2">&quot;accessibility&quot;</span><span class="p">)</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="n">scalar</span> <span class="o">=</span> <span class="n">WeightedReadout</span><span class="p">(</span><span class="n">shape</span><span class="o">.</span><span class="n">readout</span><span class="p">(</span><span class="n">model</span><span class="p">),</span> <span class="n">basis</span><span class="o">.</span><span class="n">row</span><span class="p">(</span><span class="s2">&quot;CD14&quot;</span><span class="p">))</span>
+</code></pre></div>
+<p>The log-count contract itself is a set of functions on tensors in <code>cerberus.quantity</code>, called by
+the losses and metrics: <code>observed_counts</code>, <code>observed_log_counts</code>
+(<code>log(sum_l targets + pseudocount)</code>), <code>predicted_log_counts</code> (the count head in the same
+<code>log(count + pseudocount)</code> space), <code>total_log_counts</code> (one value per locus over all tasks),
+<code>log_count_contrasts</code> (predicted and observed log counts on one <code>ContrastBasis</code>) and
+<code>log_count_deltas</code> (predicted and observed log fold change between two channels).</p>
+<p>The contrast-space losses and metrics are built from those two functions, so a loss and the
+metric reported for it read the same pair of tensors:</p>
+<table>
+<thead>
+<tr>
+<th>Contrast</th>
+<th>Loss</th>
+<th>Metric</th>
+<th>Shared pair</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>one-vs-rest</td>
+<td><code>MultitaskBPNetOneVsRestLoss</code></td>
+<td><code>OneVsRestLogCountsMetrics</code></td>
+<td><code>log_count_contrasts</code> on <code>ContrastBasis.one_vs_rest</code></td>
+</tr>
+<tr>
+<td>delta between two channels</td>
+<td><code>DifferentialCountLoss</code>, <code>MultitaskBPNetJointDifferentialLoss</code></td>
+<td><code>DifferentialLogCounts*</code> metrics</td>
+<td><code>log_count_deltas</code> (a <code>pair_basis</code> row)</td>
+</tr>
+</tbody>
+</table>
+<h3 id="contrast-bases">Contrast bases<a class="headerlink" href="#contrast-bases" title="Permanent link">&para;</a></h3>
+<p><code>cerberus.contrast.ContrastBasis</code> (also <code>cerberus.ContrastBasis</code>) names <code>K</code> linear readouts over
+the <code>T</code> task outputs and holds their <code>(K, T)</code> weight matrix. The same object can weight a loss,
+define a metric and pick an attribution target, so all three use one contrast.</p>
+<table>
+<thead>
+<tr>
+<th>Constructor</th>
+<th>Rows (<code>K</code>)</th>
+<th>Row <code>k</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>absolute(tasks)</code></td>
+<td><code>T</code></td>
+<td>one task</td>
+</tr>
+<tr>
+<td><code>one_vs_rest(tasks)</code></td>
+<td><code>T</code></td>
+<td>the task minus the mean of the other tasks</td>
+</tr>
+<tr>
+<td><code>pairwise(tasks, pairs=None)</code></td>
+<td>one per pair (all <code>T(T-1)/2</code> by default)</td>
+<td><code>a - b</code></td>
+</tr>
+<tr>
+<td><code>lineage(tasks, splits, shared=True)</code></td>
+<td>1 + one per split</td>
+<td><code>shared</code>: <code>1/sqrt(T)</code> everywhere; each split <code>(name, left, right)</code>: the unit-norm balance <code>sqrt(rs/(r+s)) * (mean(left) - mean(right))</code></td>
+</tr>
+<tr>
+<td><code>pca(tasks, values, n_components=None)</code></td>
+<td>up to <code>T</code></td>
+<td>principal directions of a <code>(N, T)</code> target matrix (columns centered), largest variance first</td>
+</tr>
+<tr>
+<td><code>from_rows(tasks, rows)</code></td>
+<td>one per given row</td>
+<td>any weights, given as <code>{task: weight}</code> or a full vector</td>
+</tr>
+</tbody>
+</table>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">cerberus</span><span class="w"> </span><span class="kn">import</span> <span class="n">ContrastBasis</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">cerberus.interpret</span><span class="w"> </span><span class="kn">import</span> <span class="n">ContrastReadout</span><span class="p">,</span> <span class="n">LogCountsReadout</span><span class="p">,</span> <span class="n">WeightedReadout</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="n">basis</span> <span class="o">=</span> <span class="n">ContrastBasis</span><span class="o">.</span><span class="n">lineage</span><span class="p">(</span><span class="n">cells</span><span class="p">,</span> <span class="p">[</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>    <span class="p">(</span><span class="s2">&quot;lymphoid_vs_myeloid&quot;</span><span class="p">,</span> <span class="n">lymphoid</span><span class="p">,</span> <span class="n">myeloid</span><span class="p">),</span>
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>    <span class="p">(</span><span class="s2">&quot;CD14_vs_CD16&quot;</span><span class="p">,</span> <span class="p">[</span><span class="s2">&quot;CD14_monocyte&quot;</span><span class="p">],</span> <span class="p">[</span><span class="s2">&quot;CD16_monocyte&quot;</span><span class="p">]),</span>
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="p">])</span>
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="n">coordinates</span> <span class="o">=</span> <span class="n">basis</span><span class="o">.</span><span class="n">project</span><span class="p">(</span><span class="n">log_counts</span><span class="p">)</span>        <span class="c1"># (B, T) -&gt; (B, K); numpy or torch, any axis=</span>
+<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a><span class="n">scalar</span> <span class="o">=</span> <span class="n">WeightedReadout</span><span class="p">(</span><span class="n">LogCountsReadout</span><span class="p">(</span><span class="n">model</span><span class="p">),</span> <span class="n">basis</span><span class="o">.</span><span class="n">row</span><span class="p">(</span><span class="s2">&quot;CD14_vs_CD16&quot;</span><span class="p">))</span>
+<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a><span class="n">every_row</span> <span class="o">=</span> <span class="n">ContrastReadout</span><span class="p">(</span><span class="n">LogCountsReadout</span><span class="p">(</span><span class="n">model</span><span class="p">),</span> <span class="n">basis</span><span class="p">)</span>   <span class="c1"># (B, K)</span>
+<a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a>
+<a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a><span class="n">pca</span> <span class="o">=</span> <span class="n">ContrastBasis</span><span class="o">.</span><span class="n">pca</span><span class="p">(</span><span class="n">cells</span><span class="p">,</span> <span class="n">train_log_counts</span><span class="p">)</span>   <span class="c1"># fit on training loci only</span>
+<a id="__codelineno-2-13" name="__codelineno-2-13" href="#__codelineno-2-13"></a><span class="n">pca</span><span class="o">.</span><span class="n">save</span><span class="p">(</span><span class="n">run_dir</span> <span class="o">/</span> <span class="s2">&quot;contrast_basis.json&quot;</span><span class="p">)</span>          <span class="c1"># and keep it with the run</span>
+</code></pre></div>
+<p><code>ContrastBasis.from_name(name, tasks)</code> gives the basis that a configuration or a command line
+names: <code>"absolute"</code>, <code>"one_vs_rest"</code> and <code>"pairwise"</code> are built from the task names (pairwise
+with both orders of every pair, so <code>b_minus_a</code> is a row as well as <code>a_minus_b</code>), and any other
+value is the path of a saved basis, which must be over the same tasks in the same order.
+<code>tools/export_tfmodisco_inputs.py</code> reads its <code>--basis</code> this way, so a step of the <code>interpret</code>
+stage attributes a row of a lineage or PCA basis by naming the file:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nt">interpret</span><span class="p">:</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">  </span><span class="nt">attributions</span><span class="p">:</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">    </span><span class="nt">tool</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">export_tfmodisco_inputs</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">    </span><span class="nt">quantity</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">log_counts</span>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="w">    </span><span class="nt">basis</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">${run.dir}/contrast_basis.json</span>
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="w">    </span><span class="nt">basis-row</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">CD14_vs_CD16</span>
+</code></pre></div>
+<p><code>basis.project_log(values)</code> is <code>basis.project(log(values))</code> for positive values such as counts
+plus a pseudocount; a pairwise basis takes the log of the ratio. <code>cerberus.contrast.pair_basis(n_tasks,
+minus, plus)</code> is the cached one-row basis <code>values[plus] - values[minus]</code> by channel index.</p>
+<p><code>K</code> need not equal <code>T</code>. A basis that reweights a loss along its rows should be orthonormal
+(<code>basis.is_orthonormal()</code>): the lineage basis of a sequential binary partition and a full PCA
+basis are, one-vs-rest and pairwise rows are not. Absolute, one-vs-rest and pairwise projections
+are computed by indexing and subtraction; <code>readout_weights</code> and <code>cerberus.one_vs_rest_contrast</code>
+return exactly what they returned before and are now rows and projections of these bases.</p>
+<h2 id="estimators">Estimators<a class="headerlink" href="#estimators" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Computed by</th>
+<th>Returns</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>saliency(readout, x, weights)</code></td>
+<td>Captum <code>Saliency(abs=False)</code></td>
+<td>raw gradient, all four bases</td>
+</tr>
+<tr>
+<td><code>input_x_gradient(readout, x, weights)</code></td>
+<td>Captum <code>InputXGradient</code></td>
+<td>gradient at the observed base</td>
+</tr>
+<tr>
+<td><code>expected_integrated_gradients(backend, x, references, weights, steps, quadrature, engine)</code></td>
+<td>Captum <code>IntegratedGradients(multiply_by_inputs=False)</code>, one call per reference chunk</td>
+<td><code>ExpectedIG</code> (complete allocation, hypothetical scores, residual)</td>
+</tr>
+<tr>
+<td><code>deep_lift_shap(readout, x, weights, references=..., hypothetical=...)</code></td>
+<td>tangermeme <code>deep_lift_shap</code></td>
+<td>observed-base or hypothetical scores</td>
+</tr>
+<tr>
+<td><code>ism(readout, x, weights, start, end)</code></td>
+<td>tangermeme <code>saturation_mutagenesis(raw_outputs=True)</code></td>
+<td>readout change of every substitution (not tangermeme's z-scored aggregate)</td>
+</tr>
+<tr>
+<td><code>compute_ism_attributions(target_model, inputs, span)</code></td>
+<td>plain PyTorch, one forward per position</td>
+<td><code>(B, 4, L)</code> tensor of substitution deltas; observed base holds <code>-mean</code> of the four (TF-MoDISco convention)</td>
+</tr>
+<tr>
+<td><code>compute_taylor_ism_attributions(target_model, inputs, span, tf_modisco_format)</code></td>
+<td>plain PyTorch, one forward and one backward</td>
+<td>first-order Taylor ISM (Sasse et al. 2024), same layout as exact ISM</td>
+</tr>
+<tr>
+<td><code>mean_center_attributions(attrs)</code></td>
+<td>NumPy</td>
+<td><code>(N, 4, L)</code> minus the per-position mean over bases</td>
+</tr>
+<tr>
+<td><code>dinucleotide_references(x, n, seed)</code></td>
+<td>tangermeme <code>ersatz.dinucleotide_shuffle</code></td>
+<td><code>(n, 4, L)</code> references</td>
+</tr>
+<tr>
+<td><code>shuffled_references(x, n, seed)</code></td>
+<td>NumPy (the PBMC benchmark's generator)</td>
+<td><code>(n, 4, L)</code> mononucleotide shuffles</td>
+</tr>
+<tr>
+<td><code>estimator_versions()</code></td>
+<td><code>importlib.metadata</code></td>
+<td>installed Captum and tangermeme versions, to store with results</td>
+</tr>
+</tbody>
+</table>
+<p>The two plain-PyTorch ISM functions take a scalar target module (an <code>AttributionTarget</code> or a
+<code>WeightedReadout</code>) and torch tensors, and moved here from <code>cerberus.attribution</code>, which still
+re-exports them.</p>
+<p><code>x</code> is one-hot DNA <code>(4, L)</code> or a batch <code>(N, 4, L)</code>; arrays go in and come out
+as NumPy.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">cerberus</span><span class="w"> </span><span class="kn">import</span> <span class="n">interpret</span> <span class="k">as</span> <span class="n">ci</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="n">readout</span> <span class="o">=</span> <span class="n">ci</span><span class="o">.</span><span class="n">LogCountsReadout</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="s2">&quot;accessibility&quot;</span><span class="p">)</span>        <span class="c1"># exclude the Tn5 bias</span>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="n">w</span> <span class="o">=</span> <span class="n">ci</span><span class="o">.</span><span class="n">readout_weights</span><span class="p">(</span><span class="n">target</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span> <span class="n">n_tasks</span><span class="o">=</span><span class="mi">7</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="s2">&quot;mean_ovr&quot;</span><span class="p">)</span>  <span class="c1"># condition 2 vs the rest</span>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>
+<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="n">grad</span> <span class="o">=</span> <span class="n">ci</span><span class="o">.</span><span class="n">saliency</span><span class="p">(</span><span class="n">readout</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="n">w</span><span class="p">)</span>
+<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="n">dls</span> <span class="o">=</span> <span class="n">ci</span><span class="o">.</span><span class="n">deep_lift_shap</span><span class="p">(</span><span class="n">readout</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="n">w</span><span class="p">,</span> <span class="n">references</span><span class="o">=</span><span class="n">ci</span><span class="o">.</span><span class="n">dinucleotide_references</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="mi">20</span><span class="p">,</span> <span class="n">seed</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span>
+<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a>
+<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a><span class="n">backend</span> <span class="o">=</span> <span class="n">ci</span><span class="o">.</span><span class="n">ReadoutBackend</span><span class="p">(</span><span class="n">readout</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">&quot;cuda&quot;</span><span class="p">)</span>
+<a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a><span class="n">eig</span> <span class="o">=</span> <span class="n">ci</span><span class="o">.</span><span class="n">expected_integrated_gradients</span><span class="p">(</span><span class="n">backend</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="n">ci</span><span class="o">.</span><span class="n">shuffled_references</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="mi">25</span><span class="p">,</span> <span class="n">seed</span><span class="o">=</span><span class="mi">0</span><span class="p">),</span> <span class="n">w</span><span class="p">,</span> <span class="n">steps</span><span class="o">=</span><span class="mi">25</span><span class="p">)</span>
+<a id="__codelineno-4-11" name="__codelineno-4-11" href="#__codelineno-4-11"></a><span class="nb">print</span><span class="p">(</span><span class="n">eig</span><span class="o">.</span><span class="n">engine</span><span class="p">,</span> <span class="n">eig</span><span class="o">.</span><span class="n">scaled_residual</span><span class="p">)</span>                       <span class="c1"># &quot;captum 0.9.0&quot;, completeness error</span>
+</code></pre></div>
+<p><strong>Expected IG engines.</strong> <code>engine="captum"</code> (the default for a PyTorch
+<code>ReadoutBackend</code>) integrates with Captum. <code>engine="backend"</code> integrates the
+backend's own gradients with the same nodes. Use it for any
+<code>GradientBackend</code> (the default for non-PyTorch backends), or to reproduce the
+PBMC benchmark records bit for bit. On PyTorch models the two engines agree
+to float32 precision, which the test suite checks.</p>
+<p><strong>Captum's trapezoid weights.</strong> In Captum 0.9.0, <code>riemann_trapezoid</code> weights
+each of its <code>n</code> nodes on <code>[0, 1]</code> by <code>1/n</code>, with the two ends halved. The
+weights therefore sum to <code>(n − 1)/n</code>, and completeness falls short by <code>1/n</code>:
+4% at 26 nodes, 1% at 101. The Captum engine rescales by <code>n/(n − 1)</code>, which
+gives the trapezoid rule exactly. A test fails if a Captum release changes
+this convention. Gauss-Legendre weights are used unchanged.</p>
+<p><strong>DeepLIFT-SHAP conservation.</strong> tangermeme raises when attributions do not sum
+to the readout difference within <code>warning_threshold</code>. This happens when a
+model uses an operation that has no DeepLIFT rule. Register the operation with
+<code>additional_nonlinear_ops</code>, or use Expected IG instead.</p>
+<h2 id="models-outside-pytorch">Models outside PyTorch<a class="headerlink" href="#models-outside-pytorch" title="Permanent link">&para;</a></h2>
+<p>A backend is any object with <code>batch_size</code> and the methods below:</p>
+<table>
+<thead>
+<tr>
+<th>Protocol</th>
+<th>Methods</th>
+<th>What it can be scored on</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ForwardBackend</code></td>
+<td><code>predict(values) -&gt; (N, T)</code></td>
+<td>occlusion and random-window rows of the edit panel</td>
+</tr>
+<tr>
+<td><code>GradientBackend</code></td>
+<td><code>predict</code>, <code>gradient(values, weights) -&gt; (N, 4, L)</code></td>
+<td>everything, with Expected IG from <code>engine="backend"</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>ReadoutBackend(readout, device, batch_size)</code> is the PyTorch implementation.
+A JAX model implements <code>gradient</code> with <code>jax.grad</code> of <code>weights @ readout</code>. A
+model behind an API implements <code>predict</code> only.</p>
+<h2 id="checks-every-map-must-pass">Checks every map must pass<a class="headerlink" href="#checks-every-map-must-pass" title="Permanent link">&para;</a></h2>
+<p>Calling a standard estimator does not make its settings right for a given
+model. These checks belong to the protocol:</p>
+<table>
+<thead>
+<tr>
+<th>Check</th>
+<th>Function</th>
+<th>Fails when</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Completeness</td>
+<td><code>ExpectedIG.relative_residual</code>, <code>scaled_residual</code></td>
+<td>the allocation does not sum to the readout difference (too few steps)</td>
+</tr>
+<tr>
+<td>Step convergence</td>
+<td><code>step_convergence(backend, x, refs, w, steps=(25, 100))</code></td>
+<td>coarse and fine integration choose different positions (<code>map_r</code>)</td>
+</tr>
+<tr>
+<td>Reference convergence</td>
+<td><code>reference_convergence(backend, x, refs_a, refs_b, w)</code></td>
+<td>the map depends on which references were drawn</td>
+</tr>
+<tr>
+<td>Sign balance</td>
+<td><code>contribution_offset(scores, x)</code></td>
+<td>a map-wide offset (<code>offset_sd</code>) would push TF-MoDISco toward one sign</td>
+</tr>
+</tbody>
+</table>
+<p><code>map_agreement(a, b, x)</code> compares two maps on their observed-base
+contributions, the quantity windows and seqlets are called on. Centering scores
+over bases does not remove a contribution offset. It shifts the mean, so
+<code>contribution_offset</code> reports the offset rather than correcting it.</p>
+<h2 id="edit-panel-metrics">Edit-panel metrics<a class="headerlink" href="#edit-panel-metrics" title="Permanent link">&para;</a></h2>
+<p>The edit panel asks two questions of one locus:</p>
+<ul>
+<li><strong>Selectivity.</strong> Does shuffling the window that occlusion picks lower the
+  target condition more than every other condition?</li>
+<li><strong>Readability.</strong> Does the window that a gradient method picks do as well?</li>
+</ul>
+<p><code>make_edit_bank(x, seed)</code> fixes the edits before any model is run: 50
+windows of 20 bp tiling the central 1,000 bp, each shuffled 8 times, and 32
+SNV positions with all three alternatives. <code>score_locus</code> runs a backend on
+every edit. <code>evaluate_locus</code> chooses one window per method on the first four
+shuffle repeats and scores it on the other four. <code>interpret_locus</code> does all of
+this for one locus.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Window chosen by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>"occlusion"</code></td>
+<td>largest readout drop on the selection repeats (outputs only)</td>
+</tr>
+<tr>
+<td><code>"input_gradient"</code></td>
+<td>summed, base-centered readout gradient (gradient backends)</td>
+</tr>
+<tr>
+<td><code>"expected_ig"</code>, <code>"path_gradient"</code></td>
+<td>Expected IG hypothetical scores, centered mean path gradient</td>
+</tr>
+<tr>
+<td><code>"random"</code></td>
+<td>a seeded control window</td>
+</tr>
+<tr>
+<td>any key of <code>attributions=</code></td>
+<td>that <code>(4, L)</code> map, e.g. <code>deep_lift_shap(..., hypothetical=True)</code></td>
+</tr>
+</tbody>
+</table>
+<p>Each row reports <code>preferential_drop_10pct</code>, <code>worst_rest_margin</code>,
+<code>random_adjusted_drop</code> and <code>heldout_window_percentile</code>. The input-gradient row
+adds SNV and 20-bp window Taylor fidelity (<code>snv_taylor_metrics</code>,
+<code>window_taylor_additivity</code>). The Expected IG row adds <code>scaled_ig_residual</code> and
+<code>ig_engine</code>.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="n">rows</span> <span class="o">=</span> <span class="p">[</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>    <span class="n">row</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>    <span class="k">for</span> <span class="n">locus</span> <span class="ow">in</span> <span class="n">panel</span>                       <span class="c1"># chosen by observed specificity, never by a model</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>    <span class="k">for</span> <span class="n">row</span> <span class="ow">in</span> <span class="n">ci</span><span class="o">.</span><span class="n">interpret_locus</span><span class="p">(</span>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>        <span class="n">backend</span><span class="p">,</span> <span class="n">locus</span><span class="o">.</span><span class="n">x</span><span class="p">,</span> <span class="n">locus</span><span class="o">.</span><span class="n">target</span><span class="p">,</span> <span class="n">seed</span><span class="o">=</span><span class="mi">20260930</span> <span class="o">+</span> <span class="n">locus</span><span class="o">.</span><span class="n">index</span><span class="p">,</span>
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>        <span class="n">metadata</span><span class="o">=</span><span class="p">{</span><span class="s2">&quot;locus&quot;</span><span class="p">:</span> <span class="n">locus</span><span class="o">.</span><span class="n">index</span><span class="p">,</span> <span class="s2">&quot;block&quot;</span><span class="p">:</span> <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">locus</span><span class="o">.</span><span class="n">chrom</span><span class="si">}</span><span class="s2">:</span><span class="si">{</span><span class="n">locus</span><span class="o">.</span><span class="n">start</span><span class="w"> </span><span class="o">//</span><span class="w"> </span><span class="mi">1_000_000</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">},</span>
+<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a>    <span class="p">)</span>
+<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="p">]</span>
+</code></pre></div>
+<p>With <code>seed = 20260930 + locus index</code>, 25 references, 100 trapezoid steps and
+<code>engine="backend"</code>, <code>interpret_locus</code> reproduces the PBMC interpretation
+benchmark. The research write-up and worked example of that benchmark are kept
+with the experiments that produced it, not in this library.</p>
+<h2 id="across-loci">Across loci<a class="headerlink" href="#across-loci" title="Permanent link">&para;</a></h2>
+<p><code>block_bootstrap_mean</code>, <code>block_bootstrap_ratio</code>, <code>paired_difference</code> (model A
+minus model B on the same loci) and <code>retrieval_ratio</code> (grad/EIG) resample
+genomic blocks, for example 1-Mb bins, so nearby loci are not treated as
+independent. The intervals cover locus sampling, not variation between
+training seeds.</p>
+
+
+
+
+
+
+
+  
+    
+  
+  
+    
+  
+
+
+  <aside class="md-source-file">
+    
+      
+  <span class="md-source-file__fact">
+    <span class="md-icon" title="Last update">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
+    </span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 19, 2026 13:26:22 UTC">December 19, 2026</span>
+  </span>
+
+    
+    
+      
+  <span class="md-source-file__fact">
+    <span class="md-icon" title="Created">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M14.47 15.08 11 13V7h1.5v5.25l3.08 1.83c-.41.28-.79.62-1.11 1m-1.39 4.84c-.36.05-.71.08-1.08.08-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8c0 .37-.03.72-.08 1.08.69.1 1.33.32 1.92.64.1-.56.16-1.13.16-1.72 0-5.5-4.5-10-10-10S2 6.5 2 12s4.47 10 10 10c.59 0 1.16-.06 1.72-.16-.32-.59-.54-1.23-.64-1.92M18 15v3h-3v2h3v3h2v-3h3v-2h-3v-3z"/></svg>
+    </span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 7, 2026 07:52:09 UTC">December 7, 2026</span>
+  </span>
+
+    
+    
+    
+  </aside>
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../variants/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Variant Effect Prediction">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Variant Effect Prediction
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../multi_gpu/" class="md-footer__link md-footer__link--next" aria-label="Next: Multi-GPU">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Multi-GPU
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; Marcin Cieslik, University of Michigan
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.tabs.sticky", "navigation.sections", "navigation.top", "navigation.footer", "search.suggest", "search.highlight", "content.code.copy", "toc.integrate"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.d7400e89.min.js"></script>
+      
+        <script src="https://polyfill.io/v3/polyfill.min.js?features=es6"></script>
+      
+        <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+      
+    
+  </body>
+</html>

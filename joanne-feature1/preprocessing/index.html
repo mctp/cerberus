@@ -1,0 +1,2072 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="A PyTorch-based framework for genomic sequence-to-function model training.">
+      
+      
+      
+        <link rel="canonical" href="https://mctp.github.io/cerberus/joanne-feature1/preprocessing/">
+      
+      
+        <link rel="prev" href="../experiment_components/">
+      
+      
+        <link rel="next" href="../configuration/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+    
+    
+      
+        <title>Preprocessing - Cerberus (joanne-feature1)</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.ec1eaa64.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="teal" data-md-color-accent="cyan">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#preprocessing-bambed-for-cerberus" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Cerberus (joanne-feature1)" class="md-header__button md-logo" aria-label="Cerberus (joanne-feature1)" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Cerberus (joanne-feature1)
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Preprocessing
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="teal" data-md-color-accent="cyan"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="teal" data-md-color-accent="cyan"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/mctp/cerberus/tree/joanne-feature1" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    mctp/cerberus
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../usage/" class="md-tabs__link">
+          
+  
+  
+  Getting Started
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../configuration/" class="md-tabs__link">
+          
+  
+  
+  User Guide
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../developing/" class="md-tabs__link">
+          
+  
+  
+  Contributing
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../models/" class="md-tabs__link">
+          
+  
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+  
+
+<nav class="md-nav md-nav--primary md-nav--lifted md-nav--integrated" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Cerberus (joanne-feature1)" class="md-nav__button md-logo" aria-label="Cerberus (joanne-feature1)" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Cerberus (joanne-feature1)
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/mctp/cerberus/tree/joanne-feature1" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    mctp/cerberus
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting Started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../usage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quick Start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../workflow_map.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Workflow Map
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../experiment_components/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture Plan
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Preprocessing
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Preprocessing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#script" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Script
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#requirements" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Requirements
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#encode-foxa1-k562-example" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ENCODE FOXA1 K562 Example
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#use-outputs-for-training" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Use Outputs for Training
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#full-example-pipeline-script" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Full Example Pipeline Script
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#notes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Notes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#bulk-atac-insertion-tracks-toolsbulk_insertionspy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Bulk ATAC insertion tracks (tools/bulk_insertions.py)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#scatac-pseudobulk-normalisation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        scATAC pseudobulk normalisation
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="scATAC pseudobulk normalisation">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#constitutive-anchor-selection" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Constitutive-anchor selection
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#training-peaks-only" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Training peaks only
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#baseline-weights" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Baseline weights
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#interpretation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Interpretation
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#shared-anchors-anchor-set-shared" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Shared anchors (--anchor-set shared)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#count-scale-at-training-time-target_scale" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Count scale at training time (target_scale)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#handing-the-result-to-training-data_configyaml" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Handing the result to training (data_config.yaml)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#group-specific-peaks-specific-gini-std" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Group-specific peaks (--specific-gini-std)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#multi-task-bigwigs-and-peak-sets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Multi-task BigWigs and peak sets
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    User Guide
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    User Guide
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../training_settings/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Training Settings by Model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../samplers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Samplers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../components/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Core Components
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../prediction/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Prediction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../variants/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Variant Effect Prediction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../interpret/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Interpretation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../multi_gpu/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Multi-GPU
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Contributing
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../developing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Developing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Maintaining Docs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Models
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../deeppbmc/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DeepPBMC
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../complexity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Complexity Metrics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model_comparison_k5_vs_k9/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Model Comparison (K5 vs K9)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="preprocessing-bambed-for-cerberus">Preprocessing BAM/BED for Cerberus<a class="headerlink" href="#preprocessing-bambed-for-cerberus" title="Permanent link">&para;</a></h1>
+<p>Cerberus training tools (<code>tools/train_bpnet.py</code>, <code>tools/train_pomeranian.py</code>) expect:</p>
+<ul>
+<li>A signal file in BigWig format (<code>--bigwig</code>)</li>
+<li>A training-interval file in BED or narrowPeak format (<code>--peaks</code>)</li>
+</ul>
+<p>This repository includes a preprocessing helper script that converts BAM + BED inputs into those files using <code>bamCoverage</code>.</p>
+<h2 id="script">Script<a class="headerlink" href="#script" title="Permanent link">&para;</a></h2>
+<p><code>tools/preprocess_bam_bed_for_cerberus.sh</code></p>
+<h2 id="requirements">Requirements<a class="headerlink" href="#requirements" title="Permanent link">&para;</a></h2>
+<ul>
+<li><code>samtools</code></li>
+<li><code>deepTools</code> (<code>bamCoverage</code>)</li>
+<li><code>gzip</code></li>
+</ul>
+<h2 id="encode-foxa1-k562-example">ENCODE FOXA1 K562 Example<a class="headerlink" href="#encode-foxa1-k562-example" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>bash<span class="w"> </span>tools/preprocess_bam_bed_for_cerberus.sh<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="w">  </span>--bam<span class="w"> </span>data/ENCODE_FOXA1_K562/ENCFF543GEC_replicate1.bam<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="w">  </span>--bam<span class="w"> </span>data/ENCODE_FOXA1_K562/ENCFF933WEU_replicate2.bam<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="w">  </span>--bed<span class="w"> </span>data/ENCODE_FOXA1_K562/ENCFF624PSE_replicate1.bed.gz<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="w">  </span>--bed<span class="w"> </span>data/ENCODE_FOXA1_K562/ENCFF122DVT_replicate2.bed.gz<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="w">  </span>--out-dir<span class="w"> </span>data/ENCODE_FOXA1_K562<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="w">  </span>--prefix<span class="w"> </span>encode_foxa1_k562_encsr819lhg<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="w">  </span>--threads<span class="w"> </span><span class="m">8</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="w">  </span>--mapq<span class="w"> </span><span class="m">30</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="w">  </span>--ignore-duplicates<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="w">  </span>--blacklist<span class="w"> </span>data/genome/hg38/blacklist.bed
+</code></pre></div>
+<p>Outputs:</p>
+<ul>
+<li><code>data/ENCODE_FOXA1_K562/encode_foxa1_k562_encsr819lhg.counts.bw</code></li>
+<li><code>data/ENCODE_FOXA1_K562/encode_foxa1_k562_encsr819lhg.peaks.bed.gz</code></li>
+</ul>
+<h2 id="use-outputs-for-training">Use Outputs for Training<a class="headerlink" href="#use-outputs-for-training" title="Permanent link">&para;</a></h2>
+<p>BPNet:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>python<span class="w"> </span>tools/train_bpnet.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span>--bigwig<span class="w"> </span>data/ENCODE_FOXA1_K562/encode_foxa1_k562_encsr819lhg.counts.bw<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">  </span>--peaks<span class="w"> </span>data/ENCODE_FOXA1_K562/encode_foxa1_k562_encsr819lhg.peaks.bed.gz<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">  </span>--fasta<span class="w"> </span>data/genome/hg38/hg38.fa<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="w">  </span>--blacklist<span class="w"> </span>data/genome/hg38/blacklist.bed<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="w">  </span>--gaps<span class="w"> </span>data/genome/hg38/gaps.bed<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="w">  </span>--output-dir<span class="w"> </span>data/models/chip_foxa1_k562_encode_bpnet
+</code></pre></div>
+<p>Pomeranian:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>python<span class="w"> </span>tools/train_pomeranian.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span>--bigwig<span class="w"> </span>data/ENCODE_FOXA1_K562/encode_foxa1_k562_encsr819lhg.counts.bw<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span>--peaks<span class="w"> </span>data/ENCODE_FOXA1_K562/encode_foxa1_k562_encsr819lhg.peaks.bed.gz<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">  </span>--fasta<span class="w"> </span>data/genome/hg38/hg38.fa<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="w">  </span>--blacklist<span class="w"> </span>data/genome/hg38/blacklist.bed<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="w">  </span>--gaps<span class="w"> </span>data/genome/hg38/gaps.bed<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="w">  </span>--output-dir<span class="w"> </span>data/models/chip_foxa1_k562_encode_pomeranian
+</code></pre></div>
+<h2 id="full-example-pipeline-script">Full Example Pipeline Script<a class="headerlink" href="#full-example-pipeline-script" title="Permanent link">&para;</a></h2>
+<p>Use <code>examples/chip_foxa1_k562_encode_bpnet_pomeranian.sh</code> to run preprocessing and both trainings end-to-end.</p>
+<h2 id="notes">Notes<a class="headerlink" href="#notes" title="Permanent link">&para;</a></h2>
+<ul>
+<li><code>bamCoverage</code> is run with <code>--binSize 1 --normalizeUsing None</code> to produce base-resolution raw counts.</li>
+<li>Multiple BAMs are merged with <code>samtools merge</code> before coverage generation.</li>
+<li>Multiple BED files are concatenated, sorted, and merged into a single interval set.</li>
+</ul>
+<h2 id="bulk-atac-insertion-tracks-toolsbulk_insertionspy">Bulk ATAC insertion tracks (<code>tools/bulk_insertions.py</code>)<a class="headerlink" href="#bulk-atac-insertion-tracks-toolsbulk_insertionspy" title="Permanent link">&para;</a></h2>
+<p>The script above writes <strong>read coverage</strong>: how much sequence piled up at a base. A model of
+chromatin accessibility is trained on <strong>Tn5 insertions</strong>: where the transposase cut. For a
+bulk ATAC library (a BAM, not a fragment file), <code>tools/bulk_insertions.py</code> writes the
+insertion track, in the layout <code>tools/scatac_normalize_pseudobulk.py</code> reads, so a GEO panel
+of BAMs reaches training without a script in between.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>python<span class="w"> </span>tools/bulk_insertions.py<span class="w"> </span>tracks/<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">    </span>--bam<span class="w"> </span><span class="nv">LNCaP</span><span class="o">=</span>lncap_rep1.bam<span class="w"> </span>--bam<span class="w"> </span><span class="nv">LNCaP</span><span class="o">=</span>lncap_rep2.bam<span class="w"> </span>--bam<span class="w"> </span><span class="nv">PC3</span><span class="o">=</span>pc3.bam<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">    </span>--chrom-sizes<span class="w"> </span>hg38.chrom.sizes<span class="w"> </span>--blacklist<span class="w"> </span>hg38-blacklist.bed<span class="w"> </span>--call-peaks
+</code></pre></div>
+<p>As a step of the <code>preprocess</code> stage:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="nt">preprocess</span><span class="p">:</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="w">  </span><span class="nt">tracks</span><span class="p">:</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="w">    </span><span class="nt">tool</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">bulk_insertions</span>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="w">    </span><span class="nt">args</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">$</span><span class="p p-Indicator">{</span><span class="nv">run.dir</span><span class="p p-Indicator">}</span><span class="nv">/tracks</span><span class="p p-Indicator">]</span>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="w">    </span><span class="nt">bam</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">LNCaP=lncap_rep1.bam</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">LNCaP=lncap_rep2.bam</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">PC3=pc3.bam</span><span class="p p-Indicator">]</span>
+<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="w">    </span><span class="nt">chrom-sizes</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">hg38.chrom.sizes</span>
+<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="w">    </span><span class="nt">blacklist</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">hg38-blacklist.bed</span>
+<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="w">    </span><span class="nt">call-peaks</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a><span class="w">  </span><span class="nt">normalize</span><span class="p">:</span>
+<a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a><span class="w">    </span><span class="nt">tool</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">scatac_normalize_pseudobulk</span>
+<a id="__codelineno-4-11" name="__codelineno-4-11" href="#__codelineno-4-11"></a><span class="w">    </span><span class="nt">args</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">$</span><span class="p p-Indicator">{</span><span class="nv">run.dir</span><span class="p p-Indicator">}</span><span class="nv">/tracks</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">$</span><span class="p p-Indicator">{</span><span class="nv">run.dir</span><span class="p p-Indicator">}</span><span class="nv">/tracks_normalized</span><span class="p p-Indicator">]</span>
+<a id="__codelineno-4-12" name="__codelineno-4-12" href="#__codelineno-4-12"></a><span class="w">    </span><span class="l l-Scalar l-Scalar-Plain">...</span>
+</code></pre></div>
+<ul>
+<li><strong>The insertion.</strong> A forward read cuts at <code>reference_start + 4</code>, a reverse read at
+  <code>reference_end - 5</code> (<code>--shift-forward</code>, <code>--shift-reverse</code>): both the centre of the 9-bp
+  duplication Tn5 leaves, so the two strands of one cut land on the same base. Each read of
+  a proper pair contributes one insertion, so a fragment contributes two.</li>
+<li><strong>Which reads.</strong> A proper pair, none of the flags unmapped, mate unmapped, secondary, QC
+  fail, duplicate or supplementary (3852), and mapping quality at least <code>--mapq</code> (30). An
+  insertion in a <code>--blacklist</code> region or off the end of its chromosome is dropped and
+  counted in the QC.</li>
+<li><strong>Groups.</strong> <code>--bam NAME=FILE</code> once per BAM, or several after one flag; the BAMs of one
+  name are summed, so replicates and sequencing runs pool into one track. The names become
+  the tasks of the model.</li>
+<li><strong>Which chromosomes.</strong> <code>--chrom-sizes</code>, or the header of the first BAM, named down by
+  <code>--species</code> (the standard chromosomes of human or mouse) or <code>--chroms</code>. One of the three
+  is required: every chromosome named is read, and a genome file full of alternative and
+  unplaced contigs is a lot of them.</li>
+<li><strong>Reruns.</strong> A group whose track, peaks and summary row are all there is skipped; a group
+  whose run did not finish is written again. The summary and the QC are added to, not
+  replaced, so an interrupted panel can be finished in a second invocation.</li>
+<li><strong>Peaks.</strong> <code>--call-peaks</code> runs MACS3 on the insertion sites of each group
+  (<code>--nomodel --shift -75 --extsize 150 --keep-dup all</code>); <code>--peaks NAME=FILE</code> takes the
+  peaks that came with the data. Either way they are merged into
+  <code>bulk_merge.narrowPeak.bed.gz</code>, the consensus set the samplers read.</li>
+<li><strong>Raw counts.</strong> The values are insertion counts, not CPM: the next step
+  (<code>scatac_normalize_pseudobulk.py</code>) reads the library size of each group from
+  <code>group_summary.tsv</code> and writes the <code>data_config.yaml</code> training reads.</li>
+<li><strong>QC.</strong> <code>insertion_qc.json</code> holds, per BAM, the reads kept, what was dropped and the
+  fraction of fragments shorter than 100 bp (the nucleosome-free fraction).</li>
+</ul>
+<p>Bulk ATAC and scATAC preprocessing write the selected peak paths, sizes and
+modification times to <code>bulk_merge.inputs.json</code>. An unchanged selection reuses
+the indexed <code>bulk_merge.narrowPeak.bed.gz</code> without changing its timestamp.
+Changing the selected peak files rebuilds the consensus. The scATAC merge
+excludes the all-cell call and files left by previously selected groups.</p>
+<h2 id="scatac-pseudobulk-normalisation">scATAC pseudobulk normalisation<a class="headerlink" href="#scatac-pseudobulk-normalisation" title="Permanent link">&para;</a></h2>
+<p>For multi-task training on scATAC-seq cell-type pseudobulks, raw
+per-cell-type BigWigs often have different library sizes and different
+baseline peak-height scales. <code>tools/scatac_normalize_pseudobulk.py</code> is a
+self-contained tool that writes normalized BigWigs with two multiplicative
+passes:</p>
+<ol>
+<li><strong>CPM scaling</strong> converts raw coverage to counts-per-million using each
+   group's library size. Library sizes are read from <code>group_summary.tsv</code> when
+   available, or computed from each BigWig's total signal. Build the BigWigs
+   with <code>tools/scatac_pseudobulk.py --blacklist</code> so blacklisted regions are not
+   part of that total.</li>
+<li><strong>Constitutive-anchor baseline rescaling</strong> fits one additional scalar per
+   group. The scalar is estimated from strong peaks that are low-specificity
+   across groups, then applied to the entire group BigWig.</li>
+</ol>
+<p>The final output value for every record in a group BigWig is:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>normalized_signal[group] = raw_signal[group] * final_scale[group]
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>final_scale[group] = cpm_scale[group] * baseline_weight[group]
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>cpm_scale[group] = 1_000_000 / library_size[group]
+</code></pre></div>
+<h3 id="constitutive-anchor-selection">Constitutive-anchor selection<a class="headerlink" href="#constitutive-anchor-selection" title="Permanent link">&para;</a></h3>
+<p>The method uses a shared consensus peak universe, but by default the final
+anchor set is chosen separately for each group. This matches the CREsted-style
+peak-height normalization strategy; <code>--anchor-set shared</code> (below) averages
+every group over the same anchors instead.</p>
+<p>For each consensus peak, the script scores a fixed-width window centered on the
+narrowPeak summit when available, otherwise on the peak center. The default
+window is 1000 bp (<code>--target-region-width</code>) and the default statistic is the
+BigWig <code>sum</code> over that window (<code>--signal-stat</code>).</p>
+<h3 id="training-peaks-only">Training peaks only<a class="headerlink" href="#training-peaks-only" title="Permanent link">&para;</a></h3>
+<p>The anchor weights are fitted on the peaks of the training folds only
+(<code>--fit-peaks train</code>, the default). The weights become part of the training
+targets, so fitting them on validation or test peaks would let held-out signal
+set the scale of the targets. The fold arguments are the ones the <code>train_*</code>
+tools take, with the same defaults:</p>
+<table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--fold-type</code></td>
+<td><code>chrom_partition</code></td>
+<td><code>chrom_partition</code> or <code>bed_partition</code></td>
+</tr>
+<tr>
+<td><code>--num-folds</code></td>
+<td>5</td>
+<td>Number of folds</td>
+</tr>
+<tr>
+<td><code>--fold-bed</code></td>
+<td>none</td>
+<td>Fold BED for <code>bed_partition</code> (for example <code>cerberus.fold_bed_path("human")</code>)</td>
+</tr>
+<tr>
+<td><code>--test-fold</code> / <code>--val-fold</code></td>
+<td>0 / next after test</td>
+<td>Held-out folds. Validation wraps to 0.</td>
+</tr>
+<tr>
+<td><code>--species</code></td>
+<td><code>human</code></td>
+<td>Sets the standard chromosomes the folds are built on</td>
+</tr>
+</tbody>
+</table>
+<p>Pass the split the model will be trained with. Folds are built with
+<code>cerberus.genome.create_genome_folds</code> on the species' standard chromosomes
+(<code>cerberus.standard_chrom_sizes</code> of the BigWig header), and each peak is routed
+by its original summit or, when missing, the midpoint of the original peak.
+Normalization and training share <code>cerberus.peak_center</code> and <code>owning_fold</code>.
+The same training mask selects peaks for anchors and the Gini threshold.
+Using the full peak (<code>--target-region-width 0</code>) or moving the scoring
+window at a chromosome end changes only the measured signal. For example,
+a summit at 110 in [100, 200) stays on the left of a split at 130 even
+if the scoring window spans [0, 1000). With three folds, <code>--test-fold 1</code>
+defaults to validation fold 2. An explicit 0 is preserved. Test and
+validation must differ when there is more than one fold. Peaks owned by the validation
+or test fold are left out, and so are peaks owned by no fold (other
+chromosomes, gaps between region-level folds). The fitted weight is then
+applied to the whole BigWig, held-out chromosomes included.
+<code>normalization_metadata.json</code> records <code>n_peaks</code>, <code>n_fit_peaks</code> and the fold
+arguments. <code>--fit-peaks all</code> fits on every peak given, for example when
+<code>--peaks</code> already holds training peaks only.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="c1"># Region-level folds: AlphaGenome FOLD_1 on the Borzoi regions</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>python<span class="w"> </span>tools/scatac_normalize_pseudobulk.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">    </span>path/to/pseudobulk_dir<span class="w"> </span>path/to/output_dir<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">    </span>--fold-type<span class="w"> </span>bed_partition<span class="w"> </span>--fold-bed<span class="w"> </span>sequences_human.bed.gz<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="w">    </span>--num-folds<span class="w"> </span><span class="m">8</span><span class="w"> </span>--val-fold<span class="w"> </span><span class="m">3</span><span class="w"> </span>--test-fold<span class="w"> </span><span class="m">4</span>
+</code></pre></div>
+<p>The scored peak-by-group matrix is first converted to CPM units:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>cpm_matrix[peak, group] = raw_peak_signal[peak, group] * cpm_scale[group]
+</code></pre></div>
+<p>The script then computes one Gini value per peak across groups. Low Gini means
+the peak is broadly accessible rather than specific to one group. The low-Gini
+cutoff is:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>gini_threshold = mean(peak_gini) - gini_std_threshold * std(peak_gini)
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>                                  ^^^^^^^^^^^^^^^^^^^^^
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>                                  --gini-std-threshold
+</code></pre></div>
+<p>For each group independently:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>candidates[group] = peaks where cpm_matrix[:, group] &gt; peak_threshold
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>                                                       ^^^^^^^^^^^^^^
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>                                                       --peak-threshold
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a>top_peaks[group]  = top_k_percent strongest candidates in that group
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a>                    ^^^^^^^^^^^^^
+<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a>                    --top-k-percent
+<a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a>anchors[group]    = top_peaks[group] intersect low_gini_peaks
+<a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a>constitutive_mean[group] = mean(cpm_matrix[anchors[group], group])
+</code></pre></div>
+<p>If a group has fewer than <code>min_anchor_peaks</code> (<code>--min-anchor-peaks</code>) anchors,
+the tool can fall back to the lowest-Gini peaks among that group's top peaks
+unless <code>--no-anchor-fallback</code> is set.</p>
+<h3 id="baseline-weights">Baseline weights<a class="headerlink" href="#baseline-weights" title="Permanent link">&para;</a></h3>
+<p>After each group has a <code>constitutive_mean</code>, the tool chooses a reference anchor
+level. The default is <code>--reference-strategy max</code>:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>reference = max(constitutive_mean[group] for group in groups)
+<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>baseline_weight[group] = reference / constitutive_mean[group]
+</code></pre></div>
+<p>This means each group's strong, low-specificity anchor set is brought to the
+same average height as the highest such group. The script does not modify
+individual peaks separately; <code>baseline_weight[group]</code> is a single scalar applied
+to the full BigWig for that group.</p>
+<h3 id="interpretation">Interpretation<a class="headerlink" href="#interpretation" title="Permanent link">&para;</a></h3>
+<p>This is not a fixed housekeeping-peak normalization where every group is
+measured on the exact same regions. Instead:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>anchors[A] = top strong low-Gini peaks for group A
+<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>anchors[B] = top strong low-Gini peaks for group B
+</code></pre></div>
+<p>These anchor sets usually overlap, because low-Gini peaks are shared by design,
+but they are not required to be identical. The reason for this choice is that a
+single fixed anchor set can be weak or noisy in some groups. Per-group top peaks
+ensure every group estimates its baseline from high-confidence accessible
+regions, while the low-Gini filter removes strongly group-specific peaks.</p>
+<p>The tradeoff is important. This normalization is appropriate when global
+differences in peak height are treated mainly as technical depth or baseline
+scale effects. It is not appropriate if the biological signal of interest is a
+true global increase or decrease in accessibility across an entire cell type,
+because the normalization deliberately removes that kind of global scale
+difference.</p>
+<h3 id="shared-anchors-anchor-set-shared">Shared anchors (<code>--anchor-set shared</code>)<a class="headerlink" href="#shared-anchors-anchor-set-shared" title="Permanent link">&para;</a></h3>
+<p>Per-group selection has a cost. Ranking each group's top peaks on that group's
+own signal favours peaks where the group happens to be relatively high, which
+raises its <code>constitutive_mean</code> and pulls its weight toward 1. The groups most
+unlike the reference are affected most. <code>--anchor-set shared</code> removes this by
+measuring every group on the same peaks:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>shared_anchors = intersection of anchors[group] over all groups
+<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>constitutive_mean[group] = mean(cpm_matrix[shared_anchors, group])
+</code></pre></div>
+<p>The per-group anchors are built exactly as above (top peaks, low-Gini filter,
+fallback), so the shared set is the peaks that are strong and broadly
+accessible in every group. It is still selected (top peaks in every group), so
+it is not biased toward any one group, but it is not a random sample of
+constitutive peaks either. The run fails if fewer than <code>--min-anchor-peaks</code>
+peaks are shared; there is no fallback for the shared set, so raise
+<code>--top-k-percent</code> or use the default <code>per-group</code> rule. Every group's rows in
+<code>constitutive_anchor_peaks.tsv</code> then list the same peaks, and
+<code>normalization_metadata.json</code> records <code>anchor_set</code> and <code>n_shared_anchor_peaks</code>
+(the size of the intersection, reported for both rules).</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>python<span class="w"> </span>tools/scatac_normalize_pseudobulk.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="w">    </span>path/to/pseudobulk_dir<span class="w"> </span>path/to/output_dir<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a><span class="w">    </span>--anchor-set<span class="w"> </span>shared<span class="w"> </span>--top-k-percent<span class="w"> </span><span class="m">0</span>.03
+</code></pre></div>
+<p>This mirrors CREsted's <code>crested.pp.normalize_peaks</code> approach, which computes
+normalization weights from the top values per cell type after low-Gini filtering
+and rescales each cell type by a single weight. See the CREsted
+<a href="https://crested.readthedocs.io/en/latest/api/_autosummary/crested.pp.normalize_peaks.html"><code>normalize_peaks</code> documentation</a>
+and
+<a href="https://github.com/aertslab/CREsted/blob/main/src/crested/pp/_normalization.py"><code>_normalization.py</code></a>.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>python<span class="w"> </span>tools/scatac_normalize_pseudobulk.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="w">    </span>path/to/pseudobulk_dir<span class="w"> </span>path/to/output_dir<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="w">    </span>--input-scale<span class="w"> </span>raw<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a><span class="w">    </span>--reference-strategy<span class="w"> </span>max<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="w">    </span>--top-k-percent<span class="w"> </span><span class="m">0</span>.01<span class="w"> </span>--gini-std-threshold<span class="w"> </span><span class="m">1</span>.0
+</code></pre></div>
+<h3 id="count-scale-at-training-time-target_scale">Count scale at training time (<code>target_scale</code>)<a class="headerlink" href="#count-scale-at-training-time-target_scale" title="Permanent link">&para;</a></h3>
+<p>The output BigWigs are on the CPM scale: <code>raw × 1e6 / library_size × baseline_weight</code>.
+Count losses and <code>log1p</code>-style pseudocounts expect count-like values, so the
+tracks are multiplied back by one constant shared by all groups:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>target_scale = mean(library_size[group] for group in groups) / 1e6
+</code></pre></div>
+<p>The tool does not write a second set of BigWigs for this. It records
+<code>target_scale</code> in <code>normalization_metadata.json</code> and logs it. Training takes the
+value as <code>data_config.target_scale</code> (<code>--target-scale</code> in the <code>train_*</code> tools),
+where the <code>Scale</code> transform multiplies the targets as they are loaded.
+One constant for all groups keeps their relative normalisation. <code>target_scale</code>
+is <code>null</code> when <code>--input-scale cpm</code> is used and the library sizes are unknown.</p>
+<h3 id="handing-the-result-to-training-data_configyaml">Handing the result to training (<code>data_config.yaml</code>)<a class="headerlink" href="#handing-the-result-to-training-data_configyaml" title="Permanent link">&para;</a></h3>
+<p>The tool writes <code>data_config.yaml</code> into its output directory. It is a
+configuration file for <code>tools/run_experiment.py</code>
+(<a href="../experiment_components/">architecture plan</a>) with the normalized tracks,
+their scale when known and the normalization record. The tool generates
+the fit ID. Keep it with the fragment.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="c1"># Written by tools/scatac_normalize_pseudobulk.py: ...</span>
+<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a><span class="nt">data_config</span><span class="p">:</span>
+<a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a><span class="w">  </span><span class="nt">targets</span><span class="p">:</span>
+<a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a><span class="w">    </span><span class="nt">B_cell</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/data/pseudobulk_normalized/B_cell.bw</span>
+<a id="__codelineno-16-5" name="__codelineno-16-5" href="#__codelineno-16-5"></a><span class="w">    </span><span class="nt">Monocyte</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/data/pseudobulk_normalized/Monocyte.bw</span>
+<a id="__codelineno-16-6" name="__codelineno-16-6" href="#__codelineno-16-6"></a><span class="w">  </span><span class="nt">target_scale</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">516.733</span>
+<a id="__codelineno-16-7" name="__codelineno-16-7" href="#__codelineno-16-7"></a><span class="w">  </span><span class="nt">target_fit</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/data/pseudobulk_normalized/normalization_metadata.json</span>
+<a id="__codelineno-16-8" name="__codelineno-16-8" href="#__codelineno-16-8"></a><span class="w">  </span><span class="nt">target_fit_id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">3776e6ac56a14f47871c922649c0eff2</span>
+</code></pre></div>
+<p>Pass the generated file after the <a href="../usage/#shared-training-files">shared files</a>.
+Use the same split and exclusions as normalization. Supply the sampling BED
+separately because this hand-off provides only tracks and their scale.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="nv">cfg</span><span class="o">=</span>examples/configs
+<a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a>python<span class="w"> </span>tools/run_experiment.py<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$cfg</span><span class="s2">&quot;</span>/<span class="o">{</span>data,sampler,model,train,run<span class="o">}</span>.yaml<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a><span class="w">    </span><span class="s2">&quot;</span><span class="nv">$cfg</span><span class="s2">/inputs/hg38.yaml&quot;</span><span class="w"> </span>/data/pseudobulk_normalized/data_config.yaml<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-17-4" name="__codelineno-17-4" href="#__codelineno-17-4"></a><span class="w">    </span>--set<span class="w"> </span>sampler_config.sampler_args.intervals_path<span class="o">=</span>/data/pseudobulk/bulk_merge.narrowPeak.bed.gz<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a><span class="w">    </span>--set<span class="w"> </span>run.dir<span class="o">=</span>runs/x
+</code></pre></div>
+<p>Or name it in <code>run.handoff</code>, and the same invocation that makes the tracks
+trains on them:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="nt">run</span><span class="p">:</span>
+<a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a><span class="w">  </span><span class="nt">handoff</span><span class="p">:</span>
+<a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a><span class="w">    </span><span class="nt">preprocess</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">/data/pseudobulk_normalized/data_config.yaml</span><span class="p p-Indicator">]</span>
+</code></pre></div>
+<ul>
+<li>The tasks are the groups, and a model gets them as its <code>output_channels</code>.</li>
+<li>Configuration files merge key by key. A later file with A and B leaves
+  C in an earlier A/B/C mapping. Training and held-out scoring check each
+  final task and BigWig path against the completed fit, so this mixture is
+  rejected even if the new file supplied the current fit ID. Start from a
+  protocol without old targets or replace the entire mapping with
+  <code>--set 'data_config.targets={...}'</code>. A subset of the current tracks and
+  an explicit <code>target_scale</code> override are allowed. A stage hand-off still
+  requires matching task sets when the protocol specifies them.</li>
+<li>With <code>--input-scale cpm</code> the protocol supplies <code>data_config.target_scale</code>.</li>
+<li>For both fit modes, <code>data_config.target_fit</code> links to the completion
+  record. Training and scoring check <code>data_config.target_fit_id</code> against <code>fit_id</code> in
+  that record before using the tracks. Only <code>--fit-peaks train</code> binds the fit
+  to a split. Changing its test or validation folds requires
+  fitting fresh tracks in another directory. Use one run per split, since a
+  single train-fitted set cannot be shared by <code>run.multi</code>. The metadata
+  records <code>cerberus.partition_fingerprint(chrom_sizes, fold_type, fold_args)</code>.
+  It covers the chromosome set and lengths, tie order for chromosome
+  partitions, fold count, partition type and the file bytes for BED
+  partitions. Training checks it even when preprocessing is skipped.
+  A changed or recompressed BED, or a legacy training fit without this
+  fingerprint, requires a fresh fit. Training fits on BED partitions also
+  require <code>fold_assignment: peak_center</code> to rule out earlier window-based fits.</li>
+<li>Repeating a fit reuses the normalized BigWigs when the selected tracks,
+  consensus peaks, scoring settings and training split match. Files are
+  identified by resolved path, size and modification time. A partition BED
+  counts only for a training fit with <code>bed_partition</code>. With <code>--fit-peaks all</code>,
+  fold settings have no effect.</li>
+<li>For raw counts the library-size table and its columns matter only when the
+  tool reads that table. With <code>--input-scale cpm</code> or <code>--library-size-source
+  bigwig-sum</code>, changes to <code>group_summary.tsv</code> do not invalidate the fit.</li>
+<li>A cache hit writes a fresh <code>data_config.yaml</code> for the runner and can copy
+  peak files or write <code>targets.json</code> without refitting. Changed fit inputs,
+  missing tracks or summary, and metadata without the current input revisions
+  require a new output directory or explicit <code>--overwrite</code>.</li>
+<li>A cache hit keeps the same fit ID. Each successful <code>--overwrite</code> creates a
+  new one, even when group names and file paths stay the same. Discard old
+  YAML copies, including saved training configurations. Use the new
+  <code>data_config.yaml</code> or rerun <code>prepare_multitask</code> with the current
+  <code>targets.json</code>. Use separate directories to keep two fits available.
+  Explicit <code>--set data_config.target_scale=...</code> or <code>--target-scale</code> overrides
+  remain valid for the current fit.</li>
+<li>Before replacing tracks, the tool removes the previous completion record
+  and <code>data_config.yaml</code>. Even a copied configuration that references this
+  record will fail training checks during an interrupted overwrite.
+  It publishes <code>normalization_metadata.json</code> only after the tracks, diagnostics
+  and requested hand-off files have been written. After an interruption,
+  run again with <code>--overwrite</code> or use a fresh directory. A cache hit checks
+  the anchor summary and the recorded size of a requested specific-peak
+  file. A completed selection of zero peaks can have an empty file.</li>
+</ul>
+<h3 id="group-specific-peaks-specific-gini-std">Group-specific peaks (<code>--specific-gini-std</code>)<a class="headerlink" href="#group-specific-peaks-specific-gini-std" title="Permanent link">&para;</a></h3>
+<p>Multi-stage recipes fine-tune on the peaks that differ between groups.
+<code>--specific-gini-std K</code> writes them as <code>specific_peaks.bed</code>
+with chromosome, start, end and Gini in the first four columns. Plain BED
+inputs keep this four-column layout. For a narrowPeak input, columns 5–9
+are <code>0 . -1 -1 -1</code> and column 10 keeps the original relative summit. An
+offset of <code>-1</code> selects the midpoint. For example, a peak spanning [100, 200)
+with offset 10 stays centered on 110 when training or scoring the subset.
+Read columns 1–4 if you only need Gini. Regenerate old four-column subsets
+from their original summit-bearing inputs with <code>--overwrite</code>.</p>
+<p>The rule is CREsted's
+<code>filter_regions_on_specificity</code>: the Gini of each peak across groups is computed
+on the normalized peak heights (after the baseline weights), and a peak is
+specific when its Gini exceeds <code>mean(gini) + K * std(gini)</code>; CREsted uses
+<code>K = 1</code>. The mean and SD are taken over the fit peaks (the training folds by
+default) and the cutoff is applied to every peak given, so the validation and
+test peaks do not move the cutoff. <code>normalization_metadata.json</code> records
+<code>specific_gini_threshold</code> and <code>n_specific_peaks</code>.</p>
+<p>Outputs per group:</p>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>Contents</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>&lt;group&gt;.bw</code></td>
+<td>Normalised BigWig (CPM × baseline weight)</td>
+</tr>
+<tr>
+<td><code>specific_peaks.bed</code></td>
+<td>With <code>--specific-gini-std</code>: peaks with a high Gini across groups</td>
+</tr>
+<tr>
+<td><code>&lt;group&gt;.narrowPeak.bed.gz</code></td>
+<td>Copied from input (if present)</td>
+</tr>
+<tr>
+<td><code>normalization_summary.tsv</code></td>
+<td>Per-group: library size, CPM scale, anchor count, baseline weight, final scale</td>
+</tr>
+<tr>
+<td><code>constitutive_anchor_peaks.tsv</code></td>
+<td>Diagnostic: chosen anchor peak indices and Gini values</td>
+</tr>
+<tr>
+<td><code>normalization_metadata.json</code></td>
+<td>Fit ID, effective fit and scoring settings, input revisions, split and summary counts</td>
+</tr>
+<tr>
+<td><code>data_config.yaml</code></td>
+<td>Target paths, known scale and a completion record for <code>tools/run_experiment.py</code></td>
+</tr>
+<tr>
+<td><code>targets.json</code></td>
+<td>Per-group <code>bigwig</code>, optional <code>peaks</code> and a <code>data_config</code> link to the fitted YAML</td>
+</tr>
+</tbody>
+</table>
+<p>Use <code>data_config.yaml</code> directly with the runner when the sampling regions
+are already configured. If you also want to prepare regions, pass the
+generated <code>targets.json</code> to <code>prepare_multitask</code>. The multi-task ChromBPNet,
+parallel differential ChromBPNet and Dalmatian scripts read the same JSON.
+All four paths check the tracks against the linked YAML and use its
+<code>target_scale</code> when known, <code>target_fit</code> and <code>target_fit_id</code> for both fit modes.
+An explicit <code>--target-scale</code> on these trainers overrides only the scale.
+A single train-fitted set is still restricted to the recorded split.
+With <code>--fit-peaks all</code> there is no split restriction.</p>
+<p>A linked <code>targets.json</code> reads the current YAML and checks that the listed
+tracks still match. The YAML written by <code>prepare_multitask</code> keeps that
+specific fit ID. A configuration without an ID cannot use a record that has
+one. If both files predate fit IDs, earlier overwrites cannot be detected.
+Regenerate such fits once to bind future hand-offs.</p>
+<p>Keep the linked files available. For an older unlinked <code>targets.json</code>, keep
+the original name and the adjacent normalization records and YAML. If the
+generated YAML has no <code>target_fit</code>, only a recorded <code>all</code> fit can be used.
+Regenerate older training fits with <code>--overwrite</code>. A detached legacy list of
+paths or a hand-written YAML without provenance looks like raw input. Restore
+the generated hand-off before using it as normalized data.</p>
+<h3 id="multi-task-bigwigs-and-peak-sets">Multi-task BigWigs and peak sets<a class="headerlink" href="#multi-task-bigwigs-and-peak-sets" title="Permanent link">&para;</a></h3>
+<p>For raw tracks no normalization files are required.
+Use <code>tools/prepare_multitask.py</code> to turn a targets JSON file into the input
+fragment for the experiment runner. A task can name a BigWig directly or give
+both a BigWig and a BED. Relative paths use the working directory.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a><span class="p">{</span><span class="nt">&quot;A B&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">&quot;bigwig&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;a.bw&quot;</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;peaks&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;a.bed&quot;</span><span class="p">},</span><span class="w"> </span><span class="nt">&quot;A0&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">&quot;bigwig&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;b.bw&quot;</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;peaks&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;b.bed.gz&quot;</span><span class="p">}}</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a>python<span class="w"> </span>tools/prepare_multitask.py<span class="w"> </span>--targets-json<span class="w"> </span>targets.json<span class="w"> </span>--output<span class="w"> </span>runs/demo/inputs/tracks.yaml
+</code></pre></div>
+<p>The fragment sets <code>data_config.targets</code> and <code>sampler_config.sampler_args.intervals_path</code>.
+Spaces become underscores before names are checked and sorted. The example
+produces channels <code>A0</code> and <code>A_B</code>. All multi-task trainers use the same
+consensus rule as bulk ATAC and scATAC preprocessing in <code>tools/_tracks_cli.py</code>.</p>
+<ul>
+<li><strong>Per-task peaks.</strong> The union includes regions unique to one task. Duplicate,
+  overlapping and touching intervals on one chromosome become one sampling
+  region. Each input can be plain or gzipped. BED regions without summit
+  information use their midpoint.</li>
+<li><strong>Summits.</strong> <code>cerberus.iter_peak_rows</code> applies the same rules to merging,
+  normalization, sampling and held-out BED selection. A filename containing
+  <code>narrowPeak</code> declares the format (<code>cerberus.is_narrowpeak</code>, case insensitive).
+  For a plain or gzipped BED, an unstranded MACS row is also recognized when
+  it has exactly ten columns, <code>.</code> for strand, integer score and offset, numeric
+  columns 7–9 and columns 7–8 that cannot represent a BED thick interval
+  inside the peak. Use a narrowPeak filename for ambiguous or stranded MACS
+  records. Ordinary BED and BED12 use the midpoint. For a recognized summit,
+  <code>-1</code> means unknown and uses the midpoint when sampled. Other offsets must
+  lie inside the peak. The example <code>chr1 850 1150 name 0 . 0 0 0 5</code> centers
+  on 855 even when supplied directly as <code>.bed.gz</code>.</li>
+<li><strong>Consensus.</strong> The merger takes the median of known absolute summit
+  positions, ignoring <code>-1</code> and
+  plain BED intervals, then writes the offset from the merged start. For
+  example, summits at 1020 and 1040 in a union spanning 900–1900 give offset</li>
+<li>A 100 bp training window spans [980, 1080).</li>
+<li><strong>Reuse.</strong> The YAML points to <code>merged_peaks.&lt;hash&gt;.bed</code> or
+  <code>merged_peaks.&lt;hash&gt;.narrowPeak.bed</code> beside it. The latter name tells
+  <code>IntervalSampler</code> to read column 10. A region with no known summit in a
+  mixed set gets <code>-1</code>. Updated regions get a new file, so earlier runs keep
+  their inputs.</li>
+<li><strong>Shared peaks.</strong> Pass <code>--peaks shared.bed</code> or the existing scATAC
+  <code>bulk_merge.narrowPeak.bed.gz</code> to use that file directly. This skips the
+  merge, including when per-task files are also listed. To reproduce a historical sampling
+  distribution with repeated regions, pass the original BED explicitly.</li>
+</ul>
+<p>For a single invocation, load the <a href="../usage/#shared-training-files">shared files</a>
+and the reference with <code>preprocess_tracks.yaml</code>. The preprocessing step supplies
+the targets and the sampling intervals. Omit any dataset YAML in this case.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a><span class="nv">cfg</span><span class="o">=</span>examples/configs
+<a id="__codelineno-21-2" name="__codelineno-21-2" href="#__codelineno-21-2"></a>python<span class="w"> </span>tools/run_experiment.py<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$cfg</span><span class="s2">&quot;</span>/<span class="o">{</span>data,sampler,model,train,run<span class="o">}</span>.yaml<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-21-3" name="__codelineno-21-3" href="#__codelineno-21-3"></a><span class="w">    </span><span class="s2">&quot;</span><span class="nv">$cfg</span><span class="s2">/inputs/hg38.yaml&quot;</span><span class="w"> </span><span class="s2">&quot;</span><span class="nv">$cfg</span><span class="s2">/preprocess_tracks.yaml&quot;</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-21-4" name="__codelineno-21-4" href="#__codelineno-21-4"></a><span class="w">    </span>--set<span class="w"> </span>preprocess.tracks.targets-json<span class="o">=</span>/data/targets.json<span class="w"> </span>--set<span class="w"> </span>run.dir<span class="o">=</span>runs/from_json
+</code></pre></div>
+
+
+
+
+
+
+
+  
+    
+  
+  
+    
+  
+
+
+  <aside class="md-source-file">
+    
+      
+  <span class="md-source-file__fact">
+    <span class="md-icon" title="Last update">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
+    </span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 29, 2026 10:35:57 UTC">December 29, 2026</span>
+  </span>
+
+    
+    
+      
+  <span class="md-source-file__fact">
+    <span class="md-icon" title="Created">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M14.47 15.08 11 13V7h1.5v5.25l3.08 1.83c-.41.28-.79.62-1.11 1m-1.39 4.84c-.36.05-.71.08-1.08.08-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8c0 .37-.03.72-.08 1.08.69.1 1.33.32 1.92.64.1-.56.16-1.13.16-1.72 0-5.5-4.5-10-10-10S2 6.5 2 12s4.47 10 10 10c.59 0 1.16-.06 1.72-.16-.32-.59-.54-1.23-.64-1.92M18 15v3h-3v2h3v3h2v-3h3v-2h-3v-3z"/></svg>
+    </span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="March 19, 2026 14:45:49 UTC">March 19, 2026</span>
+  </span>
+
+    
+    
+    
+  </aside>
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../experiment_components/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Architecture Plan">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Architecture Plan
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../configuration/" class="md-footer__link md-footer__link--next" aria-label="Next: Configuration">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Configuration
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; Marcin Cieslik, University of Michigan
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.tabs.sticky", "navigation.sections", "navigation.top", "navigation.footer", "search.suggest", "search.highlight", "content.code.copy", "toc.integrate"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.d7400e89.min.js"></script>
+      
+        <script src="https://polyfill.io/v3/polyfill.min.js?features=es6"></script>
+      
+        <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+      
+    
+  </body>
+</html>

@@ -1,0 +1,3208 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="A PyTorch-based framework for genomic sequence-to-function model training.">
+      
+      
+      
+        <link rel="canonical" href="https://mctp.github.io/cerberus/joanne-feature1/usage/">
+      
+      
+        <link rel="prev" href="..">
+      
+      
+        <link rel="next" href="../workflow_map.html">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+    
+    
+      
+        <title>Quick Start - Cerberus (joanne-feature1)</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.ec1eaa64.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="teal" data-md-color-accent="cyan">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#usage" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Cerberus (joanne-feature1)" class="md-header__button md-logo" aria-label="Cerberus (joanne-feature1)" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Cerberus (joanne-feature1)
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Quick Start
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="teal" data-md-color-accent="cyan"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="teal" data-md-color-accent="cyan"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/mctp/cerberus/tree/joanne-feature1" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    mctp/cerberus
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="./" class="md-tabs__link">
+          
+  
+  
+  Getting Started
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../configuration/" class="md-tabs__link">
+          
+  
+  
+  User Guide
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../developing/" class="md-tabs__link">
+          
+  
+  
+  Contributing
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../models/" class="md-tabs__link">
+          
+  
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+  
+
+<nav class="md-nav md-nav--primary md-nav--lifted md-nav--integrated" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Cerberus (joanne-feature1)" class="md-nav__button md-logo" aria-label="Cerberus (joanne-feature1)" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Cerberus (joanne-feature1)
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/mctp/cerberus/tree/joanne-feature1" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    mctp/cerberus
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting Started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quick Start
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quick Start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#shared-training-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Shared training files
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#single-task-training" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Single-task training
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#multitask-training" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Multitask training
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#calibrate-a-pretrained-bias-branch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Calibrate a pretrained bias branch
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#1-setup-configuration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Setup Configuration
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-instantiate-datamodule" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Instantiate DataModule
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-train-with-pytorch-lightning" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Train with PyTorch Lightning
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="3. Train with PyTorch Lightning">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#output-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Output Files
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#logging" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Logging
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#multitask-correlation-scopes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Multitask correlation scopes
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#manual-usage-pytorch-dataset" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Manual Usage (PyTorch Dataset)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reproducibility-and-seeding" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reproducibility and Seeding
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#examples" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Examples
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-model-specific-training-scripts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The model-specific training scripts
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The model-specific training scripts">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#selecting-and-resuming-folds" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Selecting and resuming folds
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#choosing-the-fold-partition" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Choosing the fold partition
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#two-phase-multitask-differential-training" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Two-phase multitask-differential training
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#scatac-seq-pseudobulk-tools" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        scATAC-seq Pseudobulk Tools
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#visualization-tools" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Visualization Tools
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Visualization Tools">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#training-curves" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Training Curves
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#biasnet-ism" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        BiasNet ISM
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#biasnet-pairwise-ism" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        BiasNet Pairwise ISM
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#model-architecture-inspector" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Model Architecture Inspector
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#model-interpretation-tf-modisco" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Model Interpretation (TF-MoDISco)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Model Interpretation (TF-MoDISco)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#scalar-attribution-targets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Scalar attribution targets
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#interpretation-metrics-and-estimators" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Interpretation metrics and estimators
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#model-interpretation-tpcav" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Model Interpretation (TPCAV)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#next-steps" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Next Steps
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../workflow_map.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Workflow Map
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../experiment_components/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture Plan
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../preprocessing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Preprocessing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    User Guide
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    User Guide
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../training_settings/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Training Settings by Model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../samplers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Samplers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../components/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Core Components
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../prediction/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Prediction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../variants/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Variant Effect Prediction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../interpret/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Interpretation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../multi_gpu/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Multi-GPU
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Contributing
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../developing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Developing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Maintaining Docs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Models
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../deeppbmc/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DeepPBMC
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../complexity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Complexity Metrics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model_comparison_k5_vs_k9/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Model Comparison (K5 vs K9)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="usage">Usage<a class="headerlink" href="#usage" title="Permanent link">&para;</a></h1>
+<h2 id="shared-training-files">Shared training files<a class="headerlink" href="#shared-training-files" title="Permanent link">&para;</a></h2>
+<p>Use the same files in <a href="https://github.com/mctp/cerberus/tree/joanne-feature1/examples/configs"><code>examples/configs/</code></a>
+for single-task and multitask training. Run the commands below in Bash from the
+repository root. The shorthand <code>"$cfg"/{data,sampler,model,train,run}.yaml</code>
+expands to the five files in this table.</p>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>What to set</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>data.yaml</code></td>
+<td>Genome and folds, input and output lengths, bin size, scaling and augmentation</td>
+</tr>
+<tr>
+<td><code>sampler.yaml</code></td>
+<td>Sampling method, padding and background ratio</td>
+</tr>
+<tr>
+<td><code>model.yaml</code></td>
+<td>Backbone, task structure, bias, objective and metrics</td>
+</tr>
+<tr>
+<td><code>train.yaml</code></td>
+<td>Optimizer, learning rate, schedule and checkpoint selection</td>
+</tr>
+<tr>
+<td><code>run.yaml</code></td>
+<td>Output directory, seed, fold rotation, devices, precision and workers</td>
+</tr>
+</tbody>
+</table>
+<p>Choose <strong>one reference and one dataset</strong> under <code>inputs/</code>. Edit their paths or
+pass your own files. The reference supplies an indexed FASTA and optional exclusion
+tracks. The dataset supplies <code>data_config.targets</code> and the peaks used by the
+sampler. The configuration files merge by key, so passing two datasets can
+combine their targets. To replace existing targets in one step, use
+<code>--set 'data_config.targets={signal: /data/signal.bw}'</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Input file</th>
+<th>Contents</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>inputs/hg38.yaml</code></td>
+<td>Reference FASTA, blacklist and gaps. Remove unused exclusions.</td>
+</tr>
+<tr>
+<td><code>inputs/atac_multitask.yaml</code></td>
+<td>Three example targets and one shared BED</td>
+</tr>
+<tr>
+<td><code>inputs/atac_k562.yaml</code></td>
+<td>K562 ATAC signal and peaks</td>
+</tr>
+<tr>
+<td><code>inputs/chip_ar_mdapca2b.yaml</code></td>
+<td>MDA-PCA-2b AR signal and peaks</td>
+</tr>
+<tr>
+<td><code>inputs/chip_prox1_tc32.yaml</code></td>
+<td>TC32 PROX1 signal and peaks</td>
+</tr>
+<tr>
+<td><code>inputs/scatac_kidney.yaml</code></td>
+<td>Kidney pseudobulk signal and peaks</td>
+</tr>
+</tbody>
+</table>
+<p>The runner reads existing files. Relative paths start at the working directory.
+For a JSON mapping of task names to tracks and peak sets, use <a href="../preprocessing/#multi-task-bigwigs-and-peak-sets"><code>preprocess_tracks.yaml</code></a>
+in place of the dataset file.</p>
+<p>To populate the example paths for the human reference and one dataset, use
+the corresponding download helpers. The reference download is large. Skip it
+when you already have the files.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">cerberus.download</span><span class="w"> </span><span class="kn">import</span> <span class="n">download_dataset</span><span class="p">,</span> <span class="n">download_human_reference</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="n">download_human_reference</span><span class="p">(</span><span class="s2">&quot;tests/data/genome&quot;</span><span class="p">,</span> <span class="n">name</span><span class="o">=</span><span class="s2">&quot;hg38&quot;</span><span class="p">)</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="n">download_dataset</span><span class="p">(</span><span class="s2">&quot;tests/data&quot;</span><span class="p">,</span> <span class="n">name</span><span class="o">=</span><span class="s2">&quot;k562_chrombpnet&quot;</span><span class="p">)</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="c1"># For inputs/chip_ar_mdapca2b.yaml, use this dataset instead.</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="c1"># download_dataset(&quot;tests/data/dataset&quot;, name=&quot;mdapca2b_ar&quot;)</span>
+</code></pre></div>
+<h2 id="single-task-training">Single-task training<a class="headerlink" href="#single-task-training" title="Permanent link">&para;</a></h2>
+<p>Choose one target and set <code>model_config.task_structure=single</code>. This example
+uses Pomeranian and the shared training defaults.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="nv">cfg</span><span class="o">=</span>examples/configs
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>python<span class="w"> </span>tools/run_experiment.py<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$cfg</span><span class="s2">&quot;</span>/<span class="o">{</span>data,sampler,model,train,run<span class="o">}</span>.yaml<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">    </span><span class="s2">&quot;</span><span class="nv">$cfg</span><span class="s2">/inputs/hg38.yaml&quot;</span><span class="w"> </span><span class="s2">&quot;</span><span class="nv">$cfg</span><span class="s2">/inputs/atac_k562.yaml&quot;</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">    </span>--set<span class="w"> </span>model_config.task_structure<span class="o">=</span>single<span class="w"> </span>--set<span class="w"> </span>run.dir<span class="o">=</span>runs/pomeranian_single
+</code></pre></div>
+<p>To use local paths directly, replace both <code>inputs/</code> files with the corresponding
+overrides. For example, supply your own FASTA with its adjacent <code>.fai</code> index.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="nv">cfg</span><span class="o">=</span>examples/configs
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>python<span class="w"> </span>tools/run_experiment.py<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$cfg</span><span class="s2">&quot;</span>/<span class="o">{</span>data,sampler,model,train,run<span class="o">}</span>.yaml<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">    </span>--set<span class="w"> </span>genome_config.fasta_path<span class="o">=</span>/data/hg38.fa<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">    </span>--set<span class="w"> </span>data_config.targets.signal<span class="o">=</span>/data/signal.bw<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="w">    </span>--set<span class="w"> </span>sampler_config.sampler_args.intervals_path<span class="o">=</span>/data/peaks.bed<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="w">    </span>--set<span class="w"> </span>model_config.task_structure<span class="o">=</span>single<span class="w"> </span>--set<span class="w"> </span>run.dir<span class="o">=</span>runs/local_single<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="w">    </span>--dry-run
+</code></pre></div>
+<h2 id="multitask-training">Multitask training<a class="headerlink" href="#multitask-training" title="Permanent link">&para;</a></h2>
+<p>Choose two or more named targets and use <code>task_structure: multitask</code>, the
+default in <code>model.yaml</code>. This example adds a cross-task objective.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nv">cfg</span><span class="o">=</span>examples/configs
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>python<span class="w"> </span>tools/run_experiment.py<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$cfg</span><span class="s2">&quot;</span>/<span class="o">{</span>data,sampler,model,train,run<span class="o">}</span>.yaml<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">    </span><span class="s2">&quot;</span><span class="nv">$cfg</span><span class="s2">/inputs/hg38.yaml&quot;</span><span class="w"> </span><span class="s2">&quot;</span><span class="nv">$cfg</span><span class="s2">/inputs/atac_multitask.yaml&quot;</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">    </span>--set<span class="w"> </span>model_config.objective<span class="o">=</span>composed<span class="w"> </span>--set<span class="w"> </span>run.dir<span class="o">=</span>runs/pomeranian_composed
+</code></pre></div>
+<p>Append <code>--dry-run</code> to check a command without training. The preview includes the
+resolved model, loss and metrics when the training inputs are available.
+Use a fresh <code>run.dir</code> for each experiment. <code>run.multi=true</code> rotates through all
+folds for either task structure. Each fold gets its own <code>fold_&lt;i&gt;</code> directory.</p>
+<p>The example <code>examples/configs/train.yaml</code> holds optimizer and training settings.
+The <strong>saved</strong> <code>&lt;run.dir&gt;/train.yaml</code> contains the whole merged experiment and
+can be replayed. For example, use the previous multitask run to fit a BPNet with FiLM.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>python<span class="w"> </span>tools/run_experiment.py<span class="w"> </span>runs/pomeranian_composed/train.yaml<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="w">    </span>--set<span class="w"> </span>model_config.backbone<span class="o">=</span>bpnet<span class="w"> </span>--set<span class="w"> </span>model_config.task_structure<span class="o">=</span>film<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="w">    </span>--set<span class="w"> </span>run.stages<span class="o">=</span>train<span class="w"> </span>--set<span class="w"> </span>run.dir<span class="o">=</span>runs/bpnet_film
+</code></pre></div>
+<p>Choose a <a href="../configuration/#model-configuration">compatible model and objective</a>.
+To reproduce an older run, see <a href="../training_settings/">training settings by model</a>
+for windows, sampling, optimizer defaults, variants and command examples.
+Changing the backbone leaves those settings in your control.</p>
+<p>Add evaluation and interpretation steps once the required inputs exist.
+For example, <code>evaluate_metrics.yaml</code> includes a comparison that requires a
+baseline at <code>runs/pomeranian_nokl</code>. Set the baseline path to an existing run
+or omit that step for standalone scores. Check <a href="../experiment_components/#output-contracts">output contracts</a>
+before selecting a readout.</p>
+<h2 id="calibrate-a-pretrained-bias-branch">Calibrate a pretrained bias branch<a class="headerlink" href="#calibrate-a-pretrained-bias-branch" title="Permanent link">&para;</a></h2>
+<p>First train a small BPNet on one background track. Use a bulk signal and
+matching regions for your dataset. Single quotes keep Bash from expanding the
+reference to <code>bias_args</code>. The runner resolves it after applying overrides.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="nv">cfg</span><span class="o">=</span>examples/configs
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>python<span class="w"> </span>tools/run_experiment.py<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$cfg</span><span class="s2">&quot;</span>/<span class="o">{</span>data,sampler,model,train,run<span class="o">}</span>.yaml<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="w">    </span><span class="s2">&quot;</span><span class="nv">$cfg</span><span class="s2">/inputs/hg38.yaml&quot;</span><span class="w"> </span><span class="s2">&quot;</span><span class="nv">$cfg</span><span class="s2">/inputs/atac_multitask.yaml&quot;</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="w">    </span>--set<span class="w"> </span><span class="s1">&#39;data_config.targets={bulk: /path/to/bulk.bw}&#39;</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="w">    </span>--set<span class="w"> </span>model_config.backbone<span class="o">=</span>bpnet<span class="w"> </span>--set<span class="w"> </span>model_config.task_structure<span class="o">=</span>single<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="w">    </span>--set<span class="w"> </span><span class="s1">&#39;model_config.backbone_args.bpnet=${model_config.bias_args}&#39;</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="w">    </span>--set<span class="w"> </span>sampler_config.sampler_type<span class="o">=</span>negative_peak<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="w">    </span>--set<span class="w"> </span>sampler_config.sampler_args.background_ratio<span class="o">=</span><span class="m">1</span>.0<span class="w"> </span>--set<span class="w"> </span>run.dir<span class="o">=</span>runs/bias
+</code></pre></div>
+<p>Then set <code>bias_weights</code> to the resulting checkpoint.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="nv">cfg</span><span class="o">=</span>examples/configs
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>python<span class="w"> </span>tools/run_experiment.py<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$cfg</span><span class="s2">&quot;</span>/<span class="o">{</span>data,sampler,model,train,run<span class="o">}</span>.yaml<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">    </span><span class="s2">&quot;</span><span class="nv">$cfg</span><span class="s2">/inputs/hg38.yaml&quot;</span><span class="w"> </span><span class="s2">&quot;</span><span class="nv">$cfg</span><span class="s2">/inputs/atac_multitask.yaml&quot;</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">    </span>--set<span class="w"> </span>model_config.bias<span class="o">=</span>frozen<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="w">    </span>--set<span class="w"> </span>model_config.bias_weights<span class="o">=</span>runs/bias/fold_0/model.pt<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="w">    </span>--set<span class="w"> </span>model_config.bias_logcount_offset<span class="o">=</span>adaptive<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="w">    </span>--set<span class="w"> </span>run.dir<span class="o">=</span>runs/pomeranian_calibrated
+</code></pre></div>
+<p>For BPNet or Cherimoya, set <code>model_config.backbone</code> to <code>bpnet</code> or <code>cherimoya</code>.
+Use input and output lengths supported by both branches. Omit the offset to skip
+calibration, or use <code>--set model_config.bias_logcount_offset=-0.35</code> for a fixed shift.
+See <a href="../models/#bias_logcount_offset-calibration">how the scalar is fitted</a>.</p>
+<p><strong>Match the pretrained split.</strong> <code>run.multi</code> refits the shift for each fold but
+uses the same <code>bias_weights</code> path for all folds. If the bias model was trained
+on this dataset, run each fold separately with the matching test and validation
+split and its own <code>fold_k/model.pt</code>. A single external checkpoint is appropriate
+when its training data are independent of the held-out regions.</p>
+<h2 id="1-setup-configuration">1. Setup Configuration<a class="headerlink" href="#1-setup-configuration" title="Permanent link">&para;</a></h2>
+<p>Define your genome, data, and sampling strategy. This example assumes you have run <code>cerberus.download.download_human_reference("tests/data")</code> and <code>cerberus.download.download_dataset("tests/data", "mdapca2b_ar")</code>.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">cerberus.genome</span><span class="w"> </span><span class="kn">import</span> <span class="n">create_genome_config</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="c1"># Paths (based on download_human_reference and download_dataset defaults)</span>
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="n">data_dir</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="s2">&quot;tests/data&quot;</span><span class="p">)</span>
+<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="n">fasta_path</span> <span class="o">=</span> <span class="n">data_dir</span> <span class="o">/</span> <span class="s2">&quot;hg38/hg38.fa&quot;</span>
+<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="n">peaks_path</span> <span class="o">=</span> <span class="n">data_dir</span> <span class="o">/</span> <span class="s2">&quot;mdapca2b_ar/mdapca2b-ar.narrowPeak.gz&quot;</span>
+<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="n">signal_path</span> <span class="o">=</span> <span class="n">data_dir</span> <span class="o">/</span> <span class="s2">&quot;mdapca2b_ar/mdapca2b-ar.bigwig&quot;</span>
+<a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a><span class="n">blacklist_path</span> <span class="o">=</span> <span class="n">data_dir</span> <span class="o">/</span> <span class="s2">&quot;hg38/blacklist.bed&quot;</span>
+<a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a>
+<a id="__codelineno-7-11" name="__codelineno-7-11" href="#__codelineno-7-11"></a><span class="c1"># 1. Genome Configuration</span>
+<a id="__codelineno-7-12" name="__codelineno-7-12" href="#__codelineno-7-12"></a><span class="n">genome_config</span> <span class="o">=</span> <span class="n">create_genome_config</span><span class="p">(</span>
+<a id="__codelineno-7-13" name="__codelineno-7-13" href="#__codelineno-7-13"></a>    <span class="n">name</span><span class="o">=</span><span class="s2">&quot;hg38&quot;</span><span class="p">,</span>
+<a id="__codelineno-7-14" name="__codelineno-7-14" href="#__codelineno-7-14"></a>    <span class="n">fasta_path</span><span class="o">=</span><span class="n">fasta_path</span><span class="p">,</span>
+<a id="__codelineno-7-15" name="__codelineno-7-15" href="#__codelineno-7-15"></a>    <span class="n">species</span><span class="o">=</span><span class="s2">&quot;human&quot;</span><span class="p">,</span>
+<a id="__codelineno-7-16" name="__codelineno-7-16" href="#__codelineno-7-16"></a>    <span class="c1"># Exclude blacklist regions</span>
+<a id="__codelineno-7-17" name="__codelineno-7-17" href="#__codelineno-7-17"></a>    <span class="n">exclude_intervals</span><span class="o">=</span><span class="p">{</span><span class="s2">&quot;blacklist&quot;</span><span class="p">:</span> <span class="n">blacklist_path</span><span class="p">},</span>
+<a id="__codelineno-7-18" name="__codelineno-7-18" href="#__codelineno-7-18"></a>    <span class="n">fold_type</span><span class="o">=</span><span class="s2">&quot;chrom_partition&quot;</span><span class="p">,</span>
+<a id="__codelineno-7-19" name="__codelineno-7-19" href="#__codelineno-7-19"></a>    <span class="n">fold_args</span><span class="o">=</span><span class="p">{</span><span class="s2">&quot;k&quot;</span><span class="p">:</span> <span class="mi">5</span><span class="p">,</span> <span class="s2">&quot;test_fold&quot;</span><span class="p">:</span> <span class="mi">0</span><span class="p">,</span> <span class="s2">&quot;val_fold&quot;</span><span class="p">:</span> <span class="mi">1</span><span class="p">}</span>
+<a id="__codelineno-7-20" name="__codelineno-7-20" href="#__codelineno-7-20"></a><span class="p">)</span>
+<a id="__codelineno-7-21" name="__codelineno-7-21" href="#__codelineno-7-21"></a>
+<a id="__codelineno-7-22" name="__codelineno-7-22" href="#__codelineno-7-22"></a><span class="c1"># 2. Data Configuration</span>
+<a id="__codelineno-7-23" name="__codelineno-7-23" href="#__codelineno-7-23"></a><span class="kn">from</span><span class="w"> </span><span class="nn">cerberus</span><span class="w"> </span><span class="kn">import</span> <span class="n">DataConfig</span><span class="p">,</span> <span class="n">SamplerConfig</span><span class="p">,</span> <span class="n">TrainConfig</span><span class="p">,</span> <span class="n">ModelConfig</span>
+<a id="__codelineno-7-24" name="__codelineno-7-24" href="#__codelineno-7-24"></a>
+<a id="__codelineno-7-25" name="__codelineno-7-25" href="#__codelineno-7-25"></a><span class="n">data_config</span> <span class="o">=</span> <span class="n">DataConfig</span><span class="p">(</span>
+<a id="__codelineno-7-26" name="__codelineno-7-26" href="#__codelineno-7-26"></a>    <span class="n">inputs</span><span class="o">=</span><span class="p">{},</span>  <span class="c1"># Only sequence input. Can add {&quot;Track&quot;: &quot;path.bw&quot; or &quot;path.bed&quot;}</span>
+<a id="__codelineno-7-27" name="__codelineno-7-27" href="#__codelineno-7-27"></a>    <span class="n">targets</span><span class="o">=</span><span class="p">{</span><span class="s2">&quot;AR&quot;</span><span class="p">:</span> <span class="n">signal_path</span><span class="p">},</span>  <span class="c1"># BigWig signal</span>
+<a id="__codelineno-7-28" name="__codelineno-7-28" href="#__codelineno-7-28"></a>    <span class="n">input_len</span><span class="o">=</span><span class="mi">2114</span><span class="p">,</span>
+<a id="__codelineno-7-29" name="__codelineno-7-29" href="#__codelineno-7-29"></a>    <span class="n">output_len</span><span class="o">=</span><span class="mi">1000</span><span class="p">,</span>
+<a id="__codelineno-7-30" name="__codelineno-7-30" href="#__codelineno-7-30"></a>    <span class="n">output_bin_size</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span>
+<a id="__codelineno-7-31" name="__codelineno-7-31" href="#__codelineno-7-31"></a>    <span class="n">encoding</span><span class="o">=</span><span class="s2">&quot;ACGT&quot;</span><span class="p">,</span>
+<a id="__codelineno-7-32" name="__codelineno-7-32" href="#__codelineno-7-32"></a>    <span class="n">max_jitter</span><span class="o">=</span><span class="mi">128</span><span class="p">,</span>
+<a id="__codelineno-7-33" name="__codelineno-7-33" href="#__codelineno-7-33"></a>    <span class="n">log_transform</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-7-34" name="__codelineno-7-34" href="#__codelineno-7-34"></a>    <span class="n">reverse_complement</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-7-35" name="__codelineno-7-35" href="#__codelineno-7-35"></a>    <span class="n">reverse_complement_mode</span><span class="o">=</span><span class="s2">&quot;random&quot;</span><span class="p">,</span>  <span class="c1"># use &quot;paired&quot; for explicit forward + RC examples</span>
+<a id="__codelineno-7-36" name="__codelineno-7-36" href="#__codelineno-7-36"></a>    <span class="n">use_sequence</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-7-37" name="__codelineno-7-37" href="#__codelineno-7-37"></a>    <span class="n">target_scale</span><span class="o">=</span><span class="mf">1.0</span><span class="p">,</span>  <span class="c1"># Multiplicative scale applied to targets before log transform</span>
+<a id="__codelineno-7-38" name="__codelineno-7-38" href="#__codelineno-7-38"></a><span class="p">)</span>
+<a id="__codelineno-7-39" name="__codelineno-7-39" href="#__codelineno-7-39"></a>
+<a id="__codelineno-7-40" name="__codelineno-7-40" href="#__codelineno-7-40"></a><span class="c1"># 3. Sampler Configuration (Peaks + Negatives)</span>
+<a id="__codelineno-7-41" name="__codelineno-7-41" href="#__codelineno-7-41"></a><span class="n">sampler_config</span> <span class="o">=</span> <span class="n">SamplerConfig</span><span class="p">(</span>
+<a id="__codelineno-7-42" name="__codelineno-7-42" href="#__codelineno-7-42"></a>    <span class="n">sampler_type</span><span class="o">=</span><span class="s2">&quot;peak&quot;</span><span class="p">,</span>
+<a id="__codelineno-7-43" name="__codelineno-7-43" href="#__codelineno-7-43"></a>    <span class="n">padded_size</span><span class="o">=</span><span class="mi">2114</span><span class="p">,</span>
+<a id="__codelineno-7-44" name="__codelineno-7-44" href="#__codelineno-7-44"></a>    <span class="n">sampler_args</span><span class="o">=</span><span class="p">{</span>
+<a id="__codelineno-7-45" name="__codelineno-7-45" href="#__codelineno-7-45"></a>        <span class="s2">&quot;intervals_path&quot;</span><span class="p">:</span> <span class="n">peaks_path</span><span class="p">,</span>
+<a id="__codelineno-7-46" name="__codelineno-7-46" href="#__codelineno-7-46"></a>        <span class="s2">&quot;background_ratio&quot;</span><span class="p">:</span> <span class="mf">1.0</span><span class="p">,</span>  <span class="c1"># 1:1 ratio of peaks to complexity-matched background</span>
+<a id="__codelineno-7-47" name="__codelineno-7-47" href="#__codelineno-7-47"></a>    <span class="p">},</span>
+<a id="__codelineno-7-48" name="__codelineno-7-48" href="#__codelineno-7-48"></a><span class="p">)</span>
+</code></pre></div>
+<h2 id="2-instantiate-datamodule">2. Instantiate DataModule<a class="headerlink" href="#2-instantiate-datamodule" title="Permanent link">&para;</a></h2>
+<p>Create the <code>CerberusDataModule</code>. This handles multiprocessing and data splitting.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">cerberus</span><span class="w"> </span><span class="kn">import</span> <span class="n">CerberusDataModule</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="n">data_module</span> <span class="o">=</span> <span class="n">CerberusDataModule</span><span class="p">(</span>
+<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a>    <span class="n">genome_config</span><span class="o">=</span><span class="n">genome_config</span><span class="p">,</span>
+<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a>    <span class="n">data_config</span><span class="o">=</span><span class="n">data_config</span><span class="p">,</span>
+<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a>    <span class="n">sampler_config</span><span class="o">=</span><span class="n">sampler_config</span><span class="p">,</span>
+<a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a>    <span class="n">pin_memory</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>            <span class="c1"># Auto-disabled on MPS</span>
+<a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a>    <span class="n">persistent_workers</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>    <span class="c1"># Faster worker initialization</span>
+<a id="__codelineno-8-9" name="__codelineno-8-9" href="#__codelineno-8-9"></a>    <span class="n">multiprocessing_context</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="c1"># e.g. &#39;spawn&#39; for MPS stability</span>
+<a id="__codelineno-8-10" name="__codelineno-8-10" href="#__codelineno-8-10"></a>    <span class="n">seed</span><span class="o">=</span><span class="mi">42</span>                     <span class="c1"># Optional seed for deterministic sampler initialization</span>
+<a id="__codelineno-8-11" name="__codelineno-8-11" href="#__codelineno-8-11"></a><span class="p">)</span>
+<a id="__codelineno-8-12" name="__codelineno-8-12" href="#__codelineno-8-12"></a>
+<a id="__codelineno-8-13" name="__codelineno-8-13" href="#__codelineno-8-13"></a><span class="c1"># Setup datasets (split into train/val/test)</span>
+<a id="__codelineno-8-14" name="__codelineno-8-14" href="#__codelineno-8-14"></a><span class="c1"># You can set the batch size and num_workers here</span>
+<a id="__codelineno-8-15" name="__codelineno-8-15" href="#__codelineno-8-15"></a><span class="n">data_module</span><span class="o">.</span><span class="n">setup</span><span class="p">(</span><span class="n">batch_size</span><span class="o">=</span><span class="mi">256</span><span class="p">,</span> <span class="n">num_workers</span><span class="o">=</span><span class="mi">8</span><span class="p">)</span>
+</code></pre></div>
+<h2 id="3-train-with-pytorch-lightning">3. Train with PyTorch Lightning<a class="headerlink" href="#3-train-with-pytorch-lightning" title="Permanent link">&para;</a></h2>
+<p>You can use the <code>cerberus.train</code> module to instantiate the model and start training easily.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">torch.nn</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">nn</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">cerberus</span><span class="w"> </span><span class="kn">import</span> <span class="n">train_single</span><span class="p">,</span> <span class="n">train_multi</span>
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">cerberus.loss</span><span class="w"> </span><span class="kn">import</span> <span class="n">MSEMultinomialLoss</span>
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">torchmetrics</span><span class="w"> </span><span class="kn">import</span> <span class="n">MetricCollection</span><span class="p">,</span> <span class="n">PearsonCorrCoef</span><span class="p">,</span> <span class="n">MeanSquaredError</span>
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a>
+<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a><span class="c1"># 4. Train Configuration</span>
+<a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a><span class="n">train_config</span> <span class="o">=</span> <span class="n">TrainConfig</span><span class="p">(</span>
+<a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a>    <span class="n">batch_size</span><span class="o">=</span><span class="mi">256</span><span class="p">,</span>
+<a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a>    <span class="n">max_epochs</span><span class="o">=</span><span class="mi">100</span><span class="p">,</span>
+<a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a>    <span class="n">learning_rate</span><span class="o">=</span><span class="mf">1e-3</span><span class="p">,</span>
+<a id="__codelineno-9-11" name="__codelineno-9-11" href="#__codelineno-9-11"></a>    <span class="n">weight_decay</span><span class="o">=</span><span class="mf">1e-4</span><span class="p">,</span>
+<a id="__codelineno-9-12" name="__codelineno-9-12" href="#__codelineno-9-12"></a>    <span class="n">patience</span><span class="o">=</span><span class="mi">10</span><span class="p">,</span>
+<a id="__codelineno-9-13" name="__codelineno-9-13" href="#__codelineno-9-13"></a>    <span class="n">optimizer</span><span class="o">=</span><span class="s2">&quot;adamw&quot;</span><span class="p">,</span>
+<a id="__codelineno-9-14" name="__codelineno-9-14" href="#__codelineno-9-14"></a>    <span class="n">scheduler_type</span><span class="o">=</span><span class="s2">&quot;cosine&quot;</span><span class="p">,</span>
+<a id="__codelineno-9-15" name="__codelineno-9-15" href="#__codelineno-9-15"></a>    <span class="n">scheduler_args</span><span class="o">=</span><span class="p">{</span><span class="s2">&quot;warmup_epochs&quot;</span><span class="p">:</span> <span class="mi">5</span><span class="p">},</span>
+<a id="__codelineno-9-16" name="__codelineno-9-16" href="#__codelineno-9-16"></a>    <span class="n">filter_bias_and_bn</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-9-17" name="__codelineno-9-17" href="#__codelineno-9-17"></a>    <span class="n">reload_dataloaders_every_n_epochs</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span>
+<a id="__codelineno-9-18" name="__codelineno-9-18" href="#__codelineno-9-18"></a>    <span class="n">adam_eps</span><span class="o">=</span><span class="mf">1e-8</span><span class="p">,</span>           <span class="c1"># Use 1e-7 for BPNet-style models (matches TF/Keras default)</span>
+<a id="__codelineno-9-19" name="__codelineno-9-19" href="#__codelineno-9-19"></a>    <span class="n">gradient_clip_val</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>  <span class="c1"># Set to e.g. 1.0 to clip gradients; None = disabled</span>
+<a id="__codelineno-9-20" name="__codelineno-9-20" href="#__codelineno-9-20"></a><span class="p">)</span>
+<a id="__codelineno-9-21" name="__codelineno-9-21" href="#__codelineno-9-21"></a>
+<a id="__codelineno-9-22" name="__codelineno-9-22" href="#__codelineno-9-22"></a><span class="c1"># 5. Model Configuration</span>
+<a id="__codelineno-9-23" name="__codelineno-9-23" href="#__codelineno-9-23"></a><span class="c1"># Uses standard models from cerberus.models or your own importable class path.</span>
+<a id="__codelineno-9-24" name="__codelineno-9-24" href="#__codelineno-9-24"></a><span class="c1"># &quot;model_cls&quot;, &quot;loss_cls&quot;, and &quot;metrics_cls&quot; must be fully-qualified class strings.</span>
+<a id="__codelineno-9-25" name="__codelineno-9-25" href="#__codelineno-9-25"></a><span class="c1"># input_len, output_len, output_bin_size are automatically passed from DataConfig.</span>
+<a id="__codelineno-9-26" name="__codelineno-9-26" href="#__codelineno-9-26"></a>
+<a id="__codelineno-9-27" name="__codelineno-9-27" href="#__codelineno-9-27"></a><span class="n">model_config</span> <span class="o">=</span> <span class="n">ModelConfig</span><span class="p">(</span>
+<a id="__codelineno-9-28" name="__codelineno-9-28" href="#__codelineno-9-28"></a>    <span class="n">name</span><span class="o">=</span><span class="s2">&quot;my_bpnet&quot;</span><span class="p">,</span>
+<a id="__codelineno-9-29" name="__codelineno-9-29" href="#__codelineno-9-29"></a>    <span class="n">model_cls</span><span class="o">=</span><span class="s2">&quot;cerberus.models.bpnet.BPNet&quot;</span><span class="p">,</span>
+<a id="__codelineno-9-30" name="__codelineno-9-30" href="#__codelineno-9-30"></a>    <span class="n">loss_cls</span><span class="o">=</span><span class="s2">&quot;cerberus.models.bpnet.BPNetLoss&quot;</span><span class="p">,</span>
+<a id="__codelineno-9-31" name="__codelineno-9-31" href="#__codelineno-9-31"></a>    <span class="c1"># Set alpha=&quot;adaptive&quot; to compute the counts loss weight from the training set</span>
+<a id="__codelineno-9-32" name="__codelineno-9-32" href="#__codelineno-9-32"></a>    <span class="c1"># automatically (alpha = median_total_counts / 10). This balances the profile</span>
+<a id="__codelineno-9-33" name="__codelineno-9-33" href="#__codelineno-9-33"></a>    <span class="c1"># and counts loss terms at the correct scale for the dataset depth.</span>
+<a id="__codelineno-9-34" name="__codelineno-9-34" href="#__codelineno-9-34"></a>    <span class="n">loss_args</span><span class="o">=</span><span class="p">{</span><span class="s2">&quot;alpha&quot;</span><span class="p">:</span> <span class="s2">&quot;adaptive&quot;</span><span class="p">},</span>
+<a id="__codelineno-9-35" name="__codelineno-9-35" href="#__codelineno-9-35"></a>    <span class="n">metrics_cls</span><span class="o">=</span><span class="s2">&quot;cerberus.models.bpnet.BPNetMetricCollection&quot;</span><span class="p">,</span>
+<a id="__codelineno-9-36" name="__codelineno-9-36" href="#__codelineno-9-36"></a>    <span class="n">metrics_args</span><span class="o">=</span><span class="p">{},</span>
+<a id="__codelineno-9-37" name="__codelineno-9-37" href="#__codelineno-9-37"></a>    <span class="n">model_args</span><span class="o">=</span><span class="p">{</span>
+<a id="__codelineno-9-38" name="__codelineno-9-38" href="#__codelineno-9-38"></a>        <span class="s2">&quot;n_dilated_layers&quot;</span><span class="p">:</span> <span class="mi">8</span><span class="p">,</span>
+<a id="__codelineno-9-39" name="__codelineno-9-39" href="#__codelineno-9-39"></a>        <span class="s2">&quot;output_channels&quot;</span><span class="p">:</span> <span class="p">[</span><span class="s2">&quot;AR&quot;</span><span class="p">],</span>
+<a id="__codelineno-9-40" name="__codelineno-9-40" href="#__codelineno-9-40"></a>    <span class="p">},</span>
+<a id="__codelineno-9-41" name="__codelineno-9-41" href="#__codelineno-9-41"></a>    <span class="n">count_pseudocount</span><span class="o">=</span><span class="mf">1.0</span><span class="p">,</span>  <span class="c1"># Additive offset before log-transforming count targets (scaled units)</span>
+<a id="__codelineno-9-42" name="__codelineno-9-42" href="#__codelineno-9-42"></a><span class="p">)</span>
+<a id="__codelineno-9-43" name="__codelineno-9-43" href="#__codelineno-9-43"></a>
+<a id="__codelineno-9-44" name="__codelineno-9-44" href="#__codelineno-9-44"></a><span class="c1"># Option A: Train a Single Model (Single Split)</span>
+<a id="__codelineno-9-45" name="__codelineno-9-45" href="#__codelineno-9-45"></a><span class="c1"># Uses the high-level API to handle instantiation and output structure (creates fold_0)</span>
+<a id="__codelineno-9-46" name="__codelineno-9-46" href="#__codelineno-9-46"></a><span class="c1"># (test_fold and val_fold are read from fold_args, or can be overridden here)</span>
+<a id="__codelineno-9-47" name="__codelineno-9-47" href="#__codelineno-9-47"></a><span class="n">trainer</span> <span class="o">=</span> <span class="n">train_single</span><span class="p">(</span>
+<a id="__codelineno-9-48" name="__codelineno-9-48" href="#__codelineno-9-48"></a>    <span class="n">genome_config</span><span class="o">=</span><span class="n">genome_config</span><span class="p">,</span>
+<a id="__codelineno-9-49" name="__codelineno-9-49" href="#__codelineno-9-49"></a>    <span class="n">data_config</span><span class="o">=</span><span class="n">data_config</span><span class="p">,</span>
+<a id="__codelineno-9-50" name="__codelineno-9-50" href="#__codelineno-9-50"></a>    <span class="n">sampler_config</span><span class="o">=</span><span class="n">sampler_config</span><span class="p">,</span>
+<a id="__codelineno-9-51" name="__codelineno-9-51" href="#__codelineno-9-51"></a>    <span class="n">model_config</span><span class="o">=</span><span class="n">model_config</span><span class="p">,</span>
+<a id="__codelineno-9-52" name="__codelineno-9-52" href="#__codelineno-9-52"></a>    <span class="n">train_config</span><span class="o">=</span><span class="n">train_config</span><span class="p">,</span>
+<a id="__codelineno-9-53" name="__codelineno-9-53" href="#__codelineno-9-53"></a>    <span class="n">num_workers</span><span class="o">=</span><span class="mi">8</span><span class="p">,</span>
+<a id="__codelineno-9-54" name="__codelineno-9-54" href="#__codelineno-9-54"></a>    <span class="n">in_memory</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
+<a id="__codelineno-9-55" name="__codelineno-9-55" href="#__codelineno-9-55"></a>    <span class="n">precision</span><span class="o">=</span><span class="s2">&quot;16-mixed&quot;</span><span class="p">,</span>      <span class="c1"># Enable Mixed Precision</span>
+<a id="__codelineno-9-56" name="__codelineno-9-56" href="#__codelineno-9-56"></a>    <span class="n">matmul_precision</span><span class="o">=</span><span class="s2">&quot;high&quot;</span><span class="p">,</span>   <span class="c1"># TensorFloat-32 on Ampere+</span>
+<a id="__codelineno-9-57" name="__codelineno-9-57" href="#__codelineno-9-57"></a>    <span class="n">root_dir</span><span class="o">=</span><span class="s2">&quot;logs/single_run&quot;</span><span class="p">,</span>
+<a id="__codelineno-9-58" name="__codelineno-9-58" href="#__codelineno-9-58"></a>    <span class="n">run_test</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>             <span class="c1"># Evaluate on test fold after training (uses best ckpt)</span>
+<a id="__codelineno-9-59" name="__codelineno-9-59" href="#__codelineno-9-59"></a>    <span class="n">accelerator</span><span class="o">=</span><span class="s2">&quot;gpu&quot;</span><span class="p">,</span>
+<a id="__codelineno-9-60" name="__codelineno-9-60" href="#__codelineno-9-60"></a>    <span class="n">devices</span><span class="o">=</span><span class="mi">1</span>
+<a id="__codelineno-9-61" name="__codelineno-9-61" href="#__codelineno-9-61"></a><span class="p">)</span>
+<a id="__codelineno-9-62" name="__codelineno-9-62" href="#__codelineno-9-62"></a>
+<a id="__codelineno-9-63" name="__codelineno-9-63" href="#__codelineno-9-63"></a><span class="c1"># Option B: Cross-Validation Training (Multi-Fold)</span>
+<a id="__codelineno-9-64" name="__codelineno-9-64" href="#__codelineno-9-64"></a><span class="c1"># Trains k models (where k is defined in genome_config), each with a different test fold.</span>
+<a id="__codelineno-9-65" name="__codelineno-9-65" href="#__codelineno-9-65"></a><span class="n">trainers</span> <span class="o">=</span> <span class="n">train_multi</span><span class="p">(</span>
+<a id="__codelineno-9-66" name="__codelineno-9-66" href="#__codelineno-9-66"></a>    <span class="n">genome_config</span><span class="o">=</span><span class="n">genome_config</span><span class="p">,</span>
+<a id="__codelineno-9-67" name="__codelineno-9-67" href="#__codelineno-9-67"></a>    <span class="n">data_config</span><span class="o">=</span><span class="n">data_config</span><span class="p">,</span>
+<a id="__codelineno-9-68" name="__codelineno-9-68" href="#__codelineno-9-68"></a>    <span class="n">sampler_config</span><span class="o">=</span><span class="n">sampler_config</span><span class="p">,</span>
+<a id="__codelineno-9-69" name="__codelineno-9-69" href="#__codelineno-9-69"></a>    <span class="n">model_config</span><span class="o">=</span><span class="n">model_config</span><span class="p">,</span>
+<a id="__codelineno-9-70" name="__codelineno-9-70" href="#__codelineno-9-70"></a>    <span class="n">train_config</span><span class="o">=</span><span class="n">train_config</span><span class="p">,</span>
+<a id="__codelineno-9-71" name="__codelineno-9-71" href="#__codelineno-9-71"></a>    <span class="n">num_workers</span><span class="o">=</span><span class="mi">8</span><span class="p">,</span>
+<a id="__codelineno-9-72" name="__codelineno-9-72" href="#__codelineno-9-72"></a>    <span class="n">precision</span><span class="o">=</span><span class="s2">&quot;16-mixed&quot;</span><span class="p">,</span>
+<a id="__codelineno-9-73" name="__codelineno-9-73" href="#__codelineno-9-73"></a>    <span class="n">matmul_precision</span><span class="o">=</span><span class="s2">&quot;high&quot;</span><span class="p">,</span>
+<a id="__codelineno-9-74" name="__codelineno-9-74" href="#__codelineno-9-74"></a>    <span class="n">root_dir</span><span class="o">=</span><span class="s2">&quot;logs/cross_val&quot;</span><span class="p">,</span> <span class="c1"># Models saved in logs/cross_val/fold_0, fold_1, etc.</span>
+<a id="__codelineno-9-75" name="__codelineno-9-75" href="#__codelineno-9-75"></a>    <span class="n">run_test</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>             <span class="c1"># Evaluate on test fold after each fold&#39;s training</span>
+<a id="__codelineno-9-76" name="__codelineno-9-76" href="#__codelineno-9-76"></a>    <span class="n">accelerator</span><span class="o">=</span><span class="s2">&quot;gpu&quot;</span><span class="p">,</span>
+<a id="__codelineno-9-77" name="__codelineno-9-77" href="#__codelineno-9-77"></a>    <span class="n">devices</span><span class="o">=</span><span class="mi">1</span>
+<a id="__codelineno-9-78" name="__codelineno-9-78" href="#__codelineno-9-78"></a><span class="p">)</span>
+</code></pre></div>
+<h3 id="output-files">Output Files<a class="headerlink" href="#output-files" title="Permanent link">&para;</a></h3>
+<p>After training, each fold directory (<code>fold_0/</code>, <code>fold_1/</code>, …) contains:</p>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>model.pt</code></td>
+<td>Best checkpoint weights as a plain <code>state_dict</code> — load without PyTorch Lightning</td>
+</tr>
+<tr>
+<td><code>last.ckpt</code></td>
+<td>Last epoch checkpoint (useful for inspecting final weights)</td>
+</tr>
+<tr>
+<td><code>checkpoint-epoch=XX-val_loss=Y.ckpt</code></td>
+<td>Best checkpoint (lowest <code>val_loss</code>)</td>
+</tr>
+<tr>
+<td><code>plots/val_count_scatter_epoch_NNN.png</code></td>
+<td>Per-epoch scatter of predicted vs. true log-counts</td>
+</tr>
+<tr>
+<td><code>lightning_logs/version_0/hparams.yaml</code></td>
+<td>All configs (model, data, genome, sampler, train) as YAML</td>
+</tr>
+<tr>
+<td><code>lightning_logs/version_0/metrics.csv</code></td>
+<td>Per-step and per-epoch scalar metrics</td>
+</tr>
+</tbody>
+</table>
+<p>To load <code>model.pt</code> for inference without Lightning:
+<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
+<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">cerberus.models.bpnet</span><span class="w"> </span><span class="kn">import</span> <span class="n">BPNet</span>
+<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>
+<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="n">model</span> <span class="o">=</span> <span class="n">BPNet</span><span class="p">(</span><span class="o">...</span><span class="p">)</span>
+<a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a><span class="n">model</span><span class="o">.</span><span class="n">load_state_dict</span><span class="p">(</span><span class="n">torch</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">&quot;logs/single_run/fold_0/model.pt&quot;</span><span class="p">,</span> <span class="n">map_location</span><span class="o">=</span><span class="s2">&quot;cpu&quot;</span><span class="p">))</span>
+<a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a><span class="n">model</span><span class="o">.</span><span class="n">eval</span><span class="p">()</span>
+</code></pre></div></p>
+<h3 id="logging">Logging<a class="headerlink" href="#logging" title="Permanent link">&para;</a></h3>
+<p>Cerberus automatically logs all configurations (<code>genome_config</code>, <code>data_config</code>, <code>sampler_config</code>, <code>model_config</code>, <code>train_config</code>) to <code>lightning_logs/version_{#}/hparams.yaml</code> via Lightning's <code>save_hyperparameters</code>. This is the authoritative config file used by <code>ModelEnsemble</code> for inference.</p>
+<h3 id="multitask-correlation-scopes">Multitask correlation scopes<a class="headerlink" href="#multitask-correlation-scopes" title="Permanent link">&para;</a></h3>
+<p>For scalar multitask predictions arranged as <code>(regions, tasks)</code>, Cerberus
+provides separate metrics for within-task and pooled evaluation:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
+<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">cerberus</span><span class="w"> </span><span class="kn">import</span> <span class="n">FlattenedPearsonCorrCoef</span><span class="p">,</span> <span class="n">PerTaskPearsonCorrCoef</span>
+<a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a>
+<a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a><span class="n">predictions</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">rand</span><span class="p">(</span><span class="mi">100</span><span class="p">,</span> <span class="mi">7</span><span class="p">)</span>
+<a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="n">targets</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">rand</span><span class="p">(</span><span class="mi">100</span><span class="p">,</span> <span class="mi">7</span><span class="p">)</span>
+<a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a>
+<a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a><span class="n">per_task_metric</span> <span class="o">=</span> <span class="n">PerTaskPearsonCorrCoef</span><span class="p">(</span>
+<a id="__codelineno-11-8" name="__codelineno-11-8" href="#__codelineno-11-8"></a>    <span class="n">num_tasks</span><span class="o">=</span><span class="mi">7</span><span class="p">,</span>
+<a id="__codelineno-11-9" name="__codelineno-11-9" href="#__codelineno-11-9"></a>    <span class="n">log1p_multiplier</span><span class="o">=</span><span class="mf">1000.0</span><span class="p">,</span>
+<a id="__codelineno-11-10" name="__codelineno-11-10" href="#__codelineno-11-10"></a><span class="p">)</span>
+<a id="__codelineno-11-11" name="__codelineno-11-11" href="#__codelineno-11-11"></a><span class="n">flattened_metric</span> <span class="o">=</span> <span class="n">FlattenedPearsonCorrCoef</span><span class="p">(</span><span class="n">log1p_multiplier</span><span class="o">=</span><span class="mf">1000.0</span><span class="p">)</span>
+<a id="__codelineno-11-12" name="__codelineno-11-12" href="#__codelineno-11-12"></a>
+<a id="__codelineno-11-13" name="__codelineno-11-13" href="#__codelineno-11-13"></a><span class="n">per_task_metric</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">predictions</span><span class="p">,</span> <span class="n">targets</span><span class="p">)</span>
+<a id="__codelineno-11-14" name="__codelineno-11-14" href="#__codelineno-11-14"></a><span class="n">flattened_metric</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">predictions</span><span class="p">,</span> <span class="n">targets</span><span class="p">)</span>
+<a id="__codelineno-11-15" name="__codelineno-11-15" href="#__codelineno-11-15"></a>
+<a id="__codelineno-11-16" name="__codelineno-11-16" href="#__codelineno-11-16"></a><span class="n">per_task_r</span> <span class="o">=</span> <span class="n">per_task_metric</span><span class="o">.</span><span class="n">compute</span><span class="p">()</span>       <span class="c1"># shape: (7,)</span>
+<a id="__codelineno-11-17" name="__codelineno-11-17" href="#__codelineno-11-17"></a><span class="n">mean_per_task_r</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">nanmean</span><span class="p">(</span><span class="n">per_task_r</span><span class="p">)</span>  <span class="c1"># one equally weighted summary</span>
+<a id="__codelineno-11-18" name="__codelineno-11-18" href="#__codelineno-11-18"></a><span class="n">flattened_r</span> <span class="o">=</span> <span class="n">flattened_metric</span><span class="o">.</span><span class="n">compute</span><span class="p">()</span>     <span class="c1"># one correlation over 100 * 7 pairs</span>
+</code></pre></div>
+<p><code>PerTaskPearsonCorrCoef</code> measures region ranking independently within each
+task. <code>FlattenedPearsonCorrCoef</code> also reflects between-task scale differences,
+so it can be much higher than the mean per-task correlation; report both when
+comparing multitask models. <code>FlattenedConcordanceCorrCoef</code> provides the same
+pooled scope for concordance correlation. All three metrics stream across
+batches, synchronize their states under distributed evaluation, and return
+<code>NaN</code> for a constant task or an undefined pooled correlation.</p>
+<p>The per-task result is a vector whose entries retain input-column order. When
+logging it through Lightning, expand it into task-named scalar entries rather
+than passing the vector directly to <code>log_dict</code>.</p>
+<h2 id="manual-usage-pytorch-dataset">Manual Usage (PyTorch Dataset)<a class="headerlink" href="#manual-usage-pytorch-dataset" title="Permanent link">&para;</a></h2>
+<p>If you aren't using Lightning, you can use <code>CerberusDataset</code> directly.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">cerberus</span><span class="w"> </span><span class="kn">import</span> <span class="n">CerberusDataset</span>
+<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">torch.utils.data</span><span class="w"> </span><span class="kn">import</span> <span class="n">DataLoader</span>
+<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a>
+<a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a><span class="n">dataset</span> <span class="o">=</span> <span class="n">CerberusDataset</span><span class="p">(</span>
+<a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a>    <span class="n">genome_config</span><span class="o">=</span><span class="n">genome_config</span><span class="p">,</span>
+<a id="__codelineno-12-6" name="__codelineno-12-6" href="#__codelineno-12-6"></a>    <span class="n">data_config</span><span class="o">=</span><span class="n">data_config</span><span class="p">,</span>
+<a id="__codelineno-12-7" name="__codelineno-12-7" href="#__codelineno-12-7"></a>    <span class="n">sampler_config</span><span class="o">=</span><span class="n">sampler_config</span><span class="p">,</span>
+<a id="__codelineno-12-8" name="__codelineno-12-8" href="#__codelineno-12-8"></a>    <span class="n">seed</span><span class="o">=</span><span class="mi">42</span>  <span class="c1"># Optional seed for deterministic interval selection</span>
+<a id="__codelineno-12-9" name="__codelineno-12-9" href="#__codelineno-12-9"></a><span class="p">)</span>
+<a id="__codelineno-12-10" name="__codelineno-12-10" href="#__codelineno-12-10"></a>
+<a id="__codelineno-12-11" name="__codelineno-12-11" href="#__codelineno-12-11"></a><span class="c1"># Access a single item</span>
+<a id="__codelineno-12-12" name="__codelineno-12-12" href="#__codelineno-12-12"></a><span class="n">item</span> <span class="o">=</span> <span class="n">dataset</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+<a id="__codelineno-12-13" name="__codelineno-12-13" href="#__codelineno-12-13"></a><span class="nb">print</span><span class="p">(</span><span class="n">item</span><span class="p">[</span><span class="s1">&#39;inputs&#39;</span><span class="p">]</span><span class="o">.</span><span class="n">shape</span><span class="p">)</span>   <span class="c1"># (4, 2114) -&gt; Sequence (one-hot)</span>
+<a id="__codelineno-12-14" name="__codelineno-12-14" href="#__codelineno-12-14"></a><span class="nb">print</span><span class="p">(</span><span class="n">item</span><span class="p">[</span><span class="s1">&#39;targets&#39;</span><span class="p">]</span><span class="o">.</span><span class="n">shape</span><span class="p">)</span>  <span class="c1"># (1, 1000) -&gt; Signal</span>
+<a id="__codelineno-12-15" name="__codelineno-12-15" href="#__codelineno-12-15"></a><span class="nb">print</span><span class="p">(</span><span class="n">item</span><span class="p">[</span><span class="s1">&#39;intervals&#39;</span><span class="p">])</span>      <span class="c1"># &quot;chr1:1000-3114(+)&quot; -&gt; genomic interval string</span>
+<a id="__codelineno-12-16" name="__codelineno-12-16" href="#__codelineno-12-16"></a><span class="nb">print</span><span class="p">(</span><span class="n">item</span><span class="p">[</span><span class="s1">&#39;interval_source&#39;</span><span class="p">])</span> <span class="c1"># e.g. &quot;IntervalSampler&quot; (peak) or &quot;ComplexityMatchedSampler&quot; (background)</span>
+<a id="__codelineno-12-17" name="__codelineno-12-17" href="#__codelineno-12-17"></a>
+<a id="__codelineno-12-18" name="__codelineno-12-18" href="#__codelineno-12-18"></a><span class="c1"># Create DataLoader</span>
+<a id="__codelineno-12-19" name="__codelineno-12-19" href="#__codelineno-12-19"></a><span class="n">loader</span> <span class="o">=</span> <span class="n">DataLoader</span><span class="p">(</span><span class="n">dataset</span><span class="p">,</span> <span class="n">batch_size</span><span class="o">=</span><span class="mi">32</span><span class="p">,</span> <span class="n">shuffle</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+</code></pre></div>
+<h2 id="reproducibility-and-seeding">Reproducibility and Seeding<a class="headerlink" href="#reproducibility-and-seeding" title="Permanent link">&para;</a></h2>
+<p>Ensuring reproducibility in training runs involves two levels of randomness control:</p>
+<ol>
+<li>
+<p><strong>Global Randomness (Model &amp; Shuffling)</strong>:
+    Use <code>pl.seed_everything(seed)</code> at the start of your script. This sets the seed for:</p>
+<ul>
+<li>Model weight initialization (<code>torch</code>).</li>
+<li>Data shuffling order in DataLoaders (<code>random</code>, <code>numpy</code>).</li>
+<li>Transformations in workers (<code>CerberusDataModule</code> handles worker seeding).</li>
+</ul>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">pytorch_lightning</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pl</span>
+<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="n">pl</span><span class="o">.</span><span class="n">seed_everything</span><span class="p">(</span><span class="mi">42</span><span class="p">)</span>
+</code></pre></div>
+</li>
+<li>
+<p><strong>Dataset Composition (Samplers)</strong>:
+    Some samplers, specifically <code>RandomSampler</code> and <code>ComplexityMatchedSampler</code>, perform random selection logic (e.g., choosing 10,000 random intervals from the whole genome). To ensure that the <strong>same set of intervals</strong> is selected across different runs, you must provide a seed to the <code>CerberusDataModule</code> or <code>CerberusDataset</code> at run-time.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="c1"># Ensure the sampler picks the same random intervals every time</span>
+<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="n">data_module</span> <span class="o">=</span> <span class="n">CerberusDataModule</span><span class="p">(</span><span class="o">...</span><span class="p">,</span> <span class="n">seed</span><span class="o">=</span><span class="mi">42</span><span class="p">)</span>
+</code></pre></div>
+<p>This seed is passed down to <code>create_sampler</code>, which initializes the samplers deterministically. For complex samplers like <code>MultiSampler</code>, the seed is propagated to all sub-samplers (e.g., seed, seed+1, seed+2) to ensure the entire sampling tree is deterministic.</p>
+</li>
+</ol>
+<h2 id="examples">Examples<a class="headerlink" href="#examples" title="Permanent link">&para;</a></h2>
+<p>The <code>examples/</code> directory contains ready-to-run shell scripts covering all model × dataset combinations. Each script defines dataset-specific variables at the top and forwards any extra arguments to the underlying tool.</p>
+<table>
+<thead>
+<tr>
+<th>Script</th>
+<th>Model</th>
+<th>Dataset</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>examples/chip_ar_mdapca2b_bpnet.sh</code></td>
+<td>BPNet</td>
+<td>MDA-PCA-2b AR (auto-downloaded)</td>
+</tr>
+<tr>
+<td><code>examples/chip_ar_mdapca2b_pomeranian.sh</code></td>
+<td>Pomeranian</td>
+<td>MDA-PCA-2b AR (auto-downloaded)</td>
+</tr>
+<tr>
+<td><code>examples/chip_ar_mdapca2b_gopher.sh</code></td>
+<td>Gopher</td>
+<td>MDA-PCA-2b AR (auto-downloaded)</td>
+</tr>
+<tr>
+<td><code>examples/chip_prox1_tc32_bpnet.sh</code></td>
+<td>BPNet</td>
+<td>TC32 PROX1 (local paths)</td>
+</tr>
+<tr>
+<td><code>examples/chip_prox1_tc32_pomeranian.sh</code></td>
+<td>Pomeranian</td>
+<td>TC32 PROX1 (local paths)</td>
+</tr>
+<tr>
+<td><code>examples/chip_prox1_tc32_gopher.sh</code></td>
+<td>Gopher</td>
+<td>TC32 PROX1 (local paths)</td>
+</tr>
+<tr>
+<td><code>examples/scatac_kidney_pseudobulk.sh</code></td>
+<td>—</td>
+<td>Kidney scATAC-seq pseudobulk BigWigs + peaks</td>
+</tr>
+<tr>
+<td><code>examples/scatac_kidney_dalmatian.sh</code></td>
+<td>Dalmatian</td>
+<td>Kidney scATAC-seq pseudobulk (bulk, all cell types)</td>
+</tr>
+</tbody>
+</table>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="c1"># Run single-fold training (default)</span>
+<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>bash<span class="w"> </span>examples/chip_ar_mdapca2b_bpnet.sh
+<a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a>
+<a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a><span class="c1"># Run multi-fold cross-validation</span>
+<a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a>bash<span class="w"> </span>examples/chip_ar_mdapca2b_pomeranian.sh<span class="w"> </span>--multi
+<a id="__codelineno-15-6" name="__codelineno-15-6" href="#__codelineno-15-6"></a>
+<a id="__codelineno-15-7" name="__codelineno-15-7" href="#__codelineno-15-7"></a><span class="c1"># Use PomeranianK5 variant</span>
+<a id="__codelineno-15-8" name="__codelineno-15-8" href="#__codelineno-15-8"></a>bash<span class="w"> </span>examples/chip_ar_mdapca2b_pomeranian.sh<span class="w"> </span>--k5
+</code></pre></div>
+<p>The <code>notebooks/</code> directory contains lower-level walkthroughs:</p>
+<ul>
+<li><code>notebooks/cerberus_basics.py</code>: A step-by-step walkthrough of the library components (Configuration, Samplers, Datasets, Transforms).</li>
+<li><code>notebooks/baseline_cnn_train.py</code>: A complete training example using the <code>GlobalProfileCNN</code> model to predict BigWig tracks from DNA sequence.</li>
+</ul>
+<h2 id="the-model-specific-training-scripts">The model-specific training scripts<a class="headerlink" href="#the-model-specific-training-scripts" title="Permanent link">&para;</a></h2>
+<p>The entry at the top of this page runs an experiment from one configuration, and it is the
+path to use. The model-specific scripts in <code>tools/</code> came first: one per model, each with its
+own flags, and they still work for quick training on custom data. All accept any BigWig
+signal and BED/narrowPeak file and share the same CLI structure. What a configuration gives
+that they do not: the record of what was asked (<code>&lt;stage&gt;.yaml</code>), the component comparison
+(<code>cerberus.components</code>, <code>tools/compare_runs.py</code>), the preprocess, evaluate and interpret
+stages around training, and the checks the entry runs before anything starts.</p>
+<h3 id="selecting-and-resuming-folds">Selecting and resuming folds<a class="headerlink" href="#selecting-and-resuming-folds" title="Permanent link">&para;</a></h3>
+<p><code>cerberus.fold_pairs(k)</code> returns the test and validation indices used by
+<code>run.multi</code>. With three folds these are <code>(0, 1)</code>, <code>(1, 2)</code> and <code>(2, 0)</code>.
+ChromBPNet computes its optional bias offset on the negative training
+regions of each split. Each differential trainer reads the matching
+Phase 1 checkpoint for that split. A single <code>--phase1-model</code> cannot be
+shared across a multi-fold run.</p>
+<p>Differential BPNet checks the weights it will actually use. With
+<code>--skip-phase1</code> it checks Phase 1 before fitting Phase 2. With
+<code>--skip-phase2 --interpret</code> it checks Phase 2 before interpretation.
+Every requested test fold, validation fold and partition must match before
+the first fold runs. Multi-fold reuse requires metadata for every model.
+A standalone single-fold model without metadata requires both condition
+names and the original architecture settings. Its split cannot be verified.
+The tool warns about this before using the weights.
+Older hparams can identify partition settings but cannot prove the
+original contents of a BED that was subsequently replaced.</p>
+<p>Use <code>--set run.train.resume=true</code> to continue from the newest <code>last.ckpt</code>
+of each interrupted fold. A fresh fold can start from scratch. A completed
+fold with its checkpoint is skipped when its recorded epoch budget covers
+the current request. Each new <code>model.pt</code> has a sibling <code>model.json</code>
+recording the completed Lightning version and genome partition. If a run
+finished at 10 epochs, was extended to 50 and stopped at 20, the old
+export does not mark the new version as complete. A completed early stop
+at the requested budget remains complete. For older runs without a
+version record the exporter timestamp is checked against <code>last.ckpt</code>.
+A directory containing only <code>model.pt</code> cannot resume.
+Restore the Lightning checkpoint or choose another <code>run.dir</code>. The run
+lists a fold in <code>ensemble_metadata.yaml</code> after its weights are exported.</p>
+<p>With the default checkpoint policy, each completed epoch updates
+<code>last.ckpt</code>, including epochs with a worse validation score. Resume starts
+at the next epoch. Keep the fold's earlier checkpoint directories with the
+run. A new log version can still point to the best checkpoint of an earlier
+version. Both <code>run_test</code> and <code>model.pt</code> use the best score across the
+continuation, according to <code>checkpoint_monitor</code> and <code>checkpoint_mode</code>.
+For example, if the minimum loss was at epoch 0 and training stopped after
+epoch 2, resume starts at epoch 3 and keeps epoch 0 until the loss improves.
+If the final checkpoint was saved just before an interruption, a retry
+can publish the weights without running another epoch. The completion
+record keeps the version that wrote the checkpoint, so another resume
+skips the completed fold. A user-supplied Lightning <code>ModelCheckpoint</code>
+controls its own save policy. If it saves only the best checkpoint,
+pass that path explicitly to resume. <code>fast_dev_run</code> skips checkpoint writes.</p>
+<p>Before skipping or continuing a fold, the runner and Python training API call
+<code>cerberus.check_resume_config(path, config, seed, *, accumulate_grad_batches=1)</code>.
+The same checks apply to automatic resume and explicit checkpoints. Keep the
+split, seed, model, optimizer, gradient accumulation, targets and sampler fixed.
+To change these, start a new run with <code>model_config.pretrained</code>.</p>
+<p>Each new Lightning checkpoint stores the partition fingerprint and original
+settings in <code>cerberus_resume</code>, even before the first export. Training inputs,
+including target tracks and sampler BEDs, are checked with
+<code>cerberus.input_revisions(paths)</code> by resolved path, size and modification
+time in nanoseconds. This detects ordinary in-place edits
+but cannot distinguish replacements preserving all three values. The fold
+BED is checked by content. A separate <code>--regions</code> BED can change at evaluation.</p>
+<p>You can increase <code>train_config.max_epochs</code>. For a timm cosine schedule whose
+<code>scheduler_args.num_epochs</code> follows that budget, the first resumed update
+uses the learning rate at the restored epoch or step on the <strong>new</strong> curve.
+Completed epochs are left intact. With an unchanged budget the saved
+scheduler state is restored. Keep other scheduler arguments fixed.</p>
+<p>For older checkpoints, a matching <code>model.json</code> can establish the partition
+for its Lightning version. Chromosome partitions can also be reconstructed
+from saved chromosome sizes and fold settings. Resume refuses an old BED
+partition without evidence of the original file. Older checkpoints cannot
+independently establish missing input revisions, seed or unresolved model settings.</p>
+<p>Use <code>cerberus.load_fold_config(Path("runs/demo/fold_0"))</code> to read the
+configuration of the exported weights during an extension. The runner
+reads each stage's new hand-offs with <code>cerberus.read_experiment_files</code>,
+merges them into the in-memory record and reapplies CLI overrides.
+An earlier hand-off can be moved after it was consumed without changing
+later stages. The runner still checks the task names, run settings and seed.</p>
+<h3 id="choosing-the-fold-partition">Choosing the fold partition<a class="headerlink" href="#choosing-the-fold-partition" title="Permanent link">&para;</a></h3>
+<p>Every <code>tools/train_*.py</code> script that builds its folds from the command line
+takes the same fold-partition flags, with the same names and defaults as
+<code>tools/scatac_normalize_pseudobulk.py</code>: the single-task tools (<code>train_bpnet.py</code>,
+<code>train_asap.py</code>, <code>train_gopher.py</code>, <code>train_biasnet.py</code>, <code>train_dalmatian.py</code>,
+<code>train_pomeranian.py</code>, <code>train_chrombpnet.py</code>, <code>train_chrombpnet_bias.py</code>) and the
+multi-task ones (<code>train_chrombpnet_multitask.py</code>, <code>train_dalmatian_multitask.py</code>,
+<code>train_multitask_differential_bpnet.py</code>,
+<code>train_chrombpnet_multitask_differential_parallel.py</code>). These tools share
+<code>tools/_fold_cli.py</code>. <code>train_chrombpnet_multitask_differential.py</code> reads its
+folds from the Phase 1 run it fine-tunes.</p>
+<table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--fold-type</code></td>
+<td><code>chrom_partition</code></td>
+<td><code>chrom_partition</code> (whole chromosomes) or <code>bed_partition</code> (region-level)</td>
+</tr>
+<tr>
+<td><code>--num-folds</code></td>
+<td>5</td>
+<td>Number of folds</td>
+</tr>
+<tr>
+<td><code>--fold-bed</code></td>
+<td>none</td>
+<td>4-column fold BED for <code>bed_partition</code> (e.g. <code>cerberus.fold_bed_path("human")</code>)</td>
+</tr>
+<tr>
+<td><code>--test-fold</code> / <code>--val-fold</code></td>
+<td>0 / next after test</td>
+<td>Held-out folds. Validation wraps to 0.</td>
+</tr>
+</tbody>
+</table>
+<p>Training and training-only normalization use <code>cerberus.resolve_folds</code>. With three folds, <code>--test-fold 1</code>
+selects validation fold 2. Passing <code>--val-fold 0</code> explicitly selects fold 0.
+With more than one fold, equal test and validation indices are rejected
+before training or interpretation. Multi-fold mode rotates all pairs.
+Phase 2 plots read only the log version that published the fold's weights.
+Shared post-training files are written by global rank zero.</p>
+<p>Region-level folds (AlphaGenome FOLD_1, Borzoi) need <code>bed_partition</code>:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a>python<span class="w"> </span>tools/train_chrombpnet_multitask.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a><span class="w">    </span>--targets-json<span class="w"> </span>targets.json<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a><span class="w">    </span>--pretrained-bias<span class="w"> </span>models/chrombpnet_bias/single-fold/fold_0/model.pt<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a><span class="w">    </span>--fold-type<span class="w"> </span>bed_partition<span class="w"> </span>--fold-bed<span class="w"> </span>sequences_human.bed.gz<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-16-5" name="__codelineno-16-5" href="#__codelineno-16-5"></a><span class="w">    </span>--num-folds<span class="w"> </span><span class="m">8</span><span class="w"> </span>--val-fold<span class="w"> </span><span class="m">3</span><span class="w"> </span>--test-fold<span class="w"> </span><span class="m">4</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-16-6" name="__codelineno-16-6" href="#__codelineno-16-6"></a><span class="w">    </span>--output-dir<span class="w"> </span>models/chrombpnet_multitask
+</code></pre></div>
+<p>Pass the same fold arguments to the normalizer and the trainer. After a
+normalization overwrite, use the new <a href="../preprocessing/">training fragment</a>
+or rerun <code>prepare_multitask</code>. A saved training configuration keeps the
+original fit ID. Changing the target scale does not change that ID.</p>
+<p>A single-fold run trains with <code>--test-fold</code> and <code>--val-fold</code> held out. With
+<code>--multi</code> the tool trains one model per fold (<code>--num-folds</code> of them), each with
+its own test and validation fold, so the two flags do not choose the folds that
+are trained.</p>
+<ul>
+<li>
+<p><code>tools/train_bpnet.py</code>: Train a BPNet model.
+    <div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="c1"># Standard BPNet (2114bp -&gt; 1000bp, canonical chrombpnet-pytorch settings)</span>
+<a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a>python<span class="w"> </span>tools/train_bpnet.py<span class="w"> </span>--bigwig<span class="w"> </span>signal.bw<span class="w"> </span>--peaks<span class="w"> </span>regions.bed<span class="w"> </span>--output-dir<span class="w"> </span>models/my_bpnet
+<a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a>
+<a id="__codelineno-17-4" name="__codelineno-17-4" href="#__codelineno-17-4"></a><span class="c1"># BPNet1024 variant (2112bp -&gt; 1024bp, comparable I/O to Pomeranian)</span>
+<a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a>python<span class="w"> </span>tools/train_bpnet.py<span class="w"> </span>--bigwig<span class="w"> </span>signal.bw<span class="w"> </span>--peaks<span class="w"> </span>regions.bed<span class="w"> </span>--output-dir<span class="w"> </span>models/my_bpnet<span class="w"> </span>--1024
+<a id="__codelineno-17-6" name="__codelineno-17-6" href="#__codelineno-17-6"></a>
+<a id="__codelineno-17-7" name="__codelineno-17-7" href="#__codelineno-17-7"></a><span class="c1"># Standalone ChromBPNet accessibility-sized BPNet</span>
+<a id="__codelineno-17-8" name="__codelineno-17-8" href="#__codelineno-17-8"></a>python<span class="w"> </span>tools/train_bpnet.py<span class="w"> </span>--bigwig<span class="w"> </span>signal.bw<span class="w"> </span>--peaks<span class="w"> </span>regions.bed<span class="w"> </span>--output-dir<span class="w"> </span>models/my_bpnet<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-17-9" name="__codelineno-17-9" href="#__codelineno-17-9"></a><span class="w">    </span>--filters<span class="w"> </span><span class="m">512</span><span class="w"> </span>--n-layers<span class="w"> </span><span class="m">8</span><span class="w"> </span>--conv-kernel-size<span class="w"> </span><span class="m">21</span><span class="w"> </span>--dil-kernel-size<span class="w"> </span><span class="m">3</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-17-10" name="__codelineno-17-10" href="#__codelineno-17-10"></a><span class="w">    </span>--profile-kernel-size<span class="w"> </span><span class="m">75</span><span class="w"> </span>--residual-architecture<span class="w"> </span>residual_post-activation_conv
+<a id="__codelineno-17-11" name="__codelineno-17-11" href="#__codelineno-17-11"></a>
+<a id="__codelineno-17-12" name="__codelineno-17-12" href="#__codelineno-17-12"></a><span class="c1"># Multi-fold cross-validation</span>
+<a id="__codelineno-17-13" name="__codelineno-17-13" href="#__codelineno-17-13"></a>python<span class="w"> </span>tools/train_bpnet.py<span class="w"> </span>--bigwig<span class="w"> </span>signal.bw<span class="w"> </span>--peaks<span class="w"> </span>regions.bed<span class="w"> </span>--output-dir<span class="w"> </span>models/my_bpnet<span class="w"> </span>--multi
+</code></pre></div></p>
+</li>
+<li>
+<p><code>tools/train_pomeranian.py</code>: Train a Pomeranian model (2112bp → 1024bp).
+    <div class="highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="c1"># Default Pomeranian (Kernel=9)</span>
+<a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a>python<span class="w"> </span>tools/train_pomeranian.py<span class="w"> </span>--bigwig<span class="w"> </span>signal.bw<span class="w"> </span>--peaks<span class="w"> </span>regions.bed<span class="w"> </span>--output-dir<span class="w"> </span>models/my_pomeranian
+<a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a>
+<a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a><span class="c1"># PomeranianK5 variant (Kernel=5)</span>
+<a id="__codelineno-18-5" name="__codelineno-18-5" href="#__codelineno-18-5"></a>python<span class="w"> </span>tools/train_pomeranian.py<span class="w"> </span>--bigwig<span class="w"> </span>signal.bw<span class="w"> </span>--peaks<span class="w"> </span>regions.bed<span class="w"> </span>--output-dir<span class="w"> </span>models/my_pomeranian<span class="w"> </span>--k5
+<a id="__codelineno-18-6" name="__codelineno-18-6" href="#__codelineno-18-6"></a>
+<a id="__codelineno-18-7" name="__codelineno-18-7" href="#__codelineno-18-7"></a><span class="c1"># Customized training</span>
+<a id="__codelineno-18-8" name="__codelineno-18-8" href="#__codelineno-18-8"></a>python<span class="w"> </span>tools/train_pomeranian.py<span class="w"> </span>--bigwig<span class="w"> </span>signal.bw<span class="w"> </span>--peaks<span class="w"> </span>regions.bed<span class="w"> </span>--output-dir<span class="w"> </span>models/my_pomeranian<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-18-9" name="__codelineno-18-9" href="#__codelineno-18-9"></a><span class="w">    </span>--learning-rate<span class="w"> </span><span class="m">0</span>.001<span class="w"> </span>--patience<span class="w"> </span><span class="m">15</span><span class="w"> </span>--background-ratio<span class="w"> </span><span class="m">2</span>.0
+</code></pre></div></p>
+</li>
+<li>
+<p><code>tools/train_gopher.py</code>: Train a Gopher (GlobalProfileCNN) model (2048bp → 1024bp at 4bp resolution).
+    <div class="highlight"><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a><span class="c1"># Standard Gopher</span>
+<a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a>python<span class="w"> </span>tools/train_gopher.py<span class="w"> </span>--bigwig<span class="w"> </span>signal.bw<span class="w"> </span>--peaks<span class="w"> </span>regions.bed<span class="w"> </span>--output-dir<span class="w"> </span>models/my_gopher
+<a id="__codelineno-19-3" name="__codelineno-19-3" href="#__codelineno-19-3"></a>
+<a id="__codelineno-19-4" name="__codelineno-19-4" href="#__codelineno-19-4"></a><span class="c1"># Custom bottleneck size</span>
+<a id="__codelineno-19-5" name="__codelineno-19-5" href="#__codelineno-19-5"></a>python<span class="w"> </span>tools/train_gopher.py<span class="w"> </span>--bigwig<span class="w"> </span>signal.bw<span class="w"> </span>--peaks<span class="w"> </span>regions.bed<span class="w"> </span>--output-dir<span class="w"> </span>models/my_gopher<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-19-6" name="__codelineno-19-6" href="#__codelineno-19-6"></a><span class="w">    </span>--bottleneck-channels<span class="w"> </span><span class="m">16</span>
+<a id="__codelineno-19-7" name="__codelineno-19-7" href="#__codelineno-19-7"></a>
+<a id="__codelineno-19-8" name="__codelineno-19-8" href="#__codelineno-19-8"></a><span class="c1"># Multi-fold cross-validation</span>
+<a id="__codelineno-19-9" name="__codelineno-19-9" href="#__codelineno-19-9"></a>python<span class="w"> </span>tools/train_gopher.py<span class="w"> </span>--bigwig<span class="w"> </span>signal.bw<span class="w"> </span>--peaks<span class="w"> </span>regions.bed<span class="w"> </span>--output-dir<span class="w"> </span>models/my_gopher<span class="w"> </span>--multi
+</code></pre></div></p>
+</li>
+<li>
+<p><code>tools/train_dalmatian.py</code>: Train a Dalmatian model (2112bp → 1024bp, bias-factorized).
+    <div class="highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a><span class="c1"># Default Dalmatian (MSE base loss)</span>
+<a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a>python<span class="w"> </span>tools/train_dalmatian.py<span class="w"> </span>--bigwig<span class="w"> </span>signal.bw<span class="w"> </span>--peaks<span class="w"> </span>regions.bed<span class="w"> </span>--output-dir<span class="w"> </span>models/my_dalmatian
+<a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a>
+<a id="__codelineno-20-4" name="__codelineno-20-4" href="#__codelineno-20-4"></a><span class="c1"># Poisson base loss</span>
+<a id="__codelineno-20-5" name="__codelineno-20-5" href="#__codelineno-20-5"></a>python<span class="w"> </span>tools/train_dalmatian.py<span class="w"> </span>--bigwig<span class="w"> </span>signal.bw<span class="w"> </span>--peaks<span class="w"> </span>regions.bed<span class="w"> </span>--output-dir<span class="w"> </span>models/my_dalmatian<span class="w"> </span>--base-loss<span class="w"> </span>poisson
+<a id="__codelineno-20-6" name="__codelineno-20-6" href="#__codelineno-20-6"></a>
+<a id="__codelineno-20-7" name="__codelineno-20-7" href="#__codelineno-20-7"></a><span class="c1"># Customized training</span>
+<a id="__codelineno-20-8" name="__codelineno-20-8" href="#__codelineno-20-8"></a>python<span class="w"> </span>tools/train_dalmatian.py<span class="w"> </span>--bigwig<span class="w"> </span>signal.bw<span class="w"> </span>--peaks<span class="w"> </span>regions.bed<span class="w"> </span>--output-dir<span class="w"> </span>models/my_dalmatian<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-20-9" name="__codelineno-20-9" href="#__codelineno-20-9"></a><span class="w">    </span>--signal-filters<span class="w"> </span><span class="m">128</span><span class="w"> </span>--bias-weight<span class="w"> </span><span class="m">2</span>.0
+</code></pre></div></p>
+</li>
+<li>
+<p><code>tools/train_asap.py</code>: Train an ASAP (ConvNeXtDCNN) model (2048bp → 512 bins at 4bp resolution).
+    <div class="highlight"><pre><span></span><code><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a>python<span class="w"> </span>tools/train_asap.py<span class="w"> </span>--bigwig<span class="w"> </span>signal.bw<span class="w"> </span>--peaks<span class="w"> </span>regions.bed<span class="w"> </span>--output-dir<span class="w"> </span>models/my_asap
+<a id="__codelineno-21-2" name="__codelineno-21-2" href="#__codelineno-21-2"></a>
+<a id="__codelineno-21-3" name="__codelineno-21-3" href="#__codelineno-21-3"></a>python<span class="w"> </span>tools/train_asap.py<span class="w"> </span>--bigwig<span class="w"> </span>signal.bw<span class="w"> </span>--peaks<span class="w"> </span>regions.bed<span class="w"> </span>--output-dir<span class="w"> </span>models/my_asap<span class="w"> </span>--multi
+</code></pre></div></p>
+</li>
+<li>
+<p><code>tools/train_biasnet.py</code>: Train a standalone BiasNet (lightweight Conv1d + ReLU stack, fully DeepLIFT/DeepSHAP compatible) on non-peak regions for Tn5 enzymatic bias modelling.
+    <div class="highlight"><pre><span></span><code><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a>python<span class="w"> </span>tools/train_biasnet.py<span class="w"> </span>--bigwig<span class="w"> </span>signal.bw<span class="w"> </span>--peaks<span class="w"> </span>regions.bed<span class="w"> </span>--output-dir<span class="w"> </span>models/my_bias_model
+</code></pre></div></p>
+</li>
+<li>
+<p><code>tools/train_dalmatian_multitask.py</code>: Train a multi-task Dalmatian on multiple BigWig targets via a <code>targets.json</code> mapping channel names to <code>{bigwig, peaks}</code> pairs (e.g. cell-type pseudobulk tracks). <code>--shared-bias</code> gives BiasNet a single sequence-bias channel shared across all targets.
+    <div class="highlight"><pre><span></span><code><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a>python<span class="w"> </span>tools/train_dalmatian_multitask.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-23-2" name="__codelineno-23-2" href="#__codelineno-23-2"></a><span class="w">    </span>--targets-json<span class="w"> </span>targets.json<span class="w"> </span>--peaks<span class="w"> </span>merged_peaks.bed<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-23-3" name="__codelineno-23-3" href="#__codelineno-23-3"></a><span class="w">    </span>--output-dir<span class="w"> </span>models/multitask<span class="w"> </span>--shared-bias<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-23-4" name="__codelineno-23-4" href="#__codelineno-23-4"></a><span class="w">    </span>--pretrained-bias<span class="w"> </span>bias_model.pt<span class="w"> </span>--freeze-bias
+</code></pre></div></p>
+</li>
+<li>
+<p><code>tools/train_chrombpnet_bias.py</code>: ChromBPNet stage 1 — train the small BPNet bias branch on non-peak background regions. See <a href="../models/#chrombpnet">ChromBPNet</a> for the architecture and reference-equivalent settings.
+    <div class="highlight"><pre><span></span><code><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a>python<span class="w"> </span>tools/train_chrombpnet_bias.py<span class="w"> </span>--bigwig<span class="w"> </span>signal.bw<span class="w"> </span>--peaks<span class="w"> </span>regions.bed<span class="w"> </span>--output-dir<span class="w"> </span>models/chrombpnet_bias
+</code></pre></div></p>
+</li>
+<li>
+<p><code>tools/train_chrombpnet.py</code> loads and freezes the stage-1 bias checkpoint. <code>--adjust-bias-logcounts</code> uses the same training-fold estimator as <code>bias_logcount_offset: adaptive</code>. <code>--adjust-bias-max-batches</code> limits the pass. Training exports an accessibility-only <code>chrombpnet_wo_bias.pt</code> next to each <code>model.pt</code>.
+    <div class="highlight"><pre><span></span><code><a id="__codelineno-25-1" name="__codelineno-25-1" href="#__codelineno-25-1"></a>python<span class="w"> </span>tools/train_chrombpnet.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-25-2" name="__codelineno-25-2" href="#__codelineno-25-2"></a><span class="w">    </span>--bigwig<span class="w"> </span>signal.bw<span class="w"> </span>--peaks<span class="w"> </span>regions.bed<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-25-3" name="__codelineno-25-3" href="#__codelineno-25-3"></a><span class="w">    </span>--pretrained-bias<span class="w"> </span>models/chrombpnet_bias/single-fold/fold_0/model.pt<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-25-4" name="__codelineno-25-4" href="#__codelineno-25-4"></a><span class="w">    </span>--adjust-bias-logcounts<span class="w"> </span>--output-dir<span class="w"> </span>models/chrombpnet
+</code></pre></div></p>
+</li>
+<li>
+<p><code>tools/train_chrombpnet_multitask.py</code>: Multi-task ChromBPNet stage 2 — loads a single-channel ChromBPNet bias checkpoint and broadcasts it across N task-specific accessibility heads via <a href="../models/#multitaskchrombpnet">MultitaskChromBPNet</a>. Per-task BigWig and peak paths come from <code>targets.json</code>. The <a href="../preprocessing/#multi-task-bigwigs-and-peak-sets">multi-task input step</a> merges peaks once for sampling. Pass <code>--peaks</code> to reuse a shared BED.
+    <div class="highlight"><pre><span></span><code><a id="__codelineno-26-1" name="__codelineno-26-1" href="#__codelineno-26-1"></a>python<span class="w"> </span>tools/train_chrombpnet_multitask.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-26-2" name="__codelineno-26-2" href="#__codelineno-26-2"></a><span class="w">    </span>--targets-json<span class="w"> </span>targets.json<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-26-3" name="__codelineno-26-3" href="#__codelineno-26-3"></a><span class="w">    </span>--pretrained-bias<span class="w"> </span>models/chrombpnet_bias/single-fold/fold_0/model.pt<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-26-4" name="__codelineno-26-4" href="#__codelineno-26-4"></a><span class="w">    </span>--output-dir<span class="w"> </span>models/chrombpnet_multitask
+</code></pre></div>
+    Architecture/training-contract ablations are independent flags: use
+    <code>--accessibility-batch-norm --accessibility-stem-activation gelu</code> for the
+    normalization/stem-activation condition,
+    <code>--accessibility-stem-dropout 0.1 --accessibility-dropout 0.1 --accessibility-l2 1e-5</code>
+    for dropout plus convolution-only L2, or
+    <code>--reverse-complement-mode paired</code> for explicit two-strand presentation.
+    Run those conditions separately when attributing an effect.
+    With the default multinomial-MSE objective, add
+    <code>--cosine-weight VALUE</code> to supervise the direction of the per-task linear
+    count vector. A value of zero preserves the original objective exactly;
+    positive values select <code>MultitaskBPNetCosineLoss</code> and log
+    <code>train_cosine_loss</code> / <code>val_cosine_loss</code>.
+    To couple direction supervision to the current weighted count error, use
+    <code>--dynamic-cosine-scale VALUE</code>. With the default
+    <code>--count-anchor-weight 1</code>, this trains
+    <code>profile + alpha*count_MSE + VALUE*alpha*count_MSE*(1-cosine)</code>.
+    Set <code>--count-anchor-weight 0</code> for the DeepPBMC-style product
+    <code>profile + VALUE*alpha*count_MSE*(1-cosine)</code>. These dynamic options select
+    <code>MultitaskBPNetDynamicCosineLoss</code> and log the weighted count loss, dynamic
+    cosine coefficient, and weighted dynamic cosine term separately.
+    The cosine term reads linear counts back through <code>exp(log_counts)</code>,
+    whose exponent is capped at <code>MAX_COUNT_LOG_EXPONENT = 30</code> so that a
+    count head overshooting early in training cannot overflow float32 into
+    NaN. Pass <code>--gradient-clip-val VALUE</code> to additionally cap the gradient
+    norm; omitting it leaves gradients unclipped, which is the default
+    contract.
+    For Method 1, pass <code>--one-vs-rest-differential</code> together with a relative
+    <code>--differential-weight</code> (and optionally
+    <code>--differential-huber-delta</code>). This preserves the absolute objective,
+    computes OVR contrasts within the loss, and leaves the model output and
+    <code>model.pt</code> schema unchanged. OVR evaluation and attribution do not require
+    this training option.
+    To train a soft condition-classification target instead, pass
+    <code>--softmax-kl-weight VALUE</code> and optionally
+    <code>--softmax-temperature TEMPERATURE</code>. This keeps the same absolute
+    profile/count objective and applies KL divergence between softmax-normalized
+    observed and predicted log-counts across tasks. Temperature one learns the
+    pseudocount-adjusted condition proportions directly. The KL weight is
+    relative to <code>alpha</code>, and this objective is mutually exclusive with cosine
+    and one-versus-rest auxiliary losses.
+    To remove profile supervision and use CREsted's exact peak-regression
+    objective on the model's mean-count predictions, pass
+    <code>--loss crested-cosine-mse --crested-max-weight VALUE</code>. The default <code>100</code>
+    matches CREsted-style specificity fine-tuning; use <code>1</code> for base training.</p>
+</li>
+<li>
+<p><code>tools/train_chrombpnet_multitask_differential.py</code>: Phase-2 differential fine-tuning for an existing multi-task ChromBPNet. Reloads the phase-1 accessibility branch as trainable, keeps the bias frozen, and supervises the <code>delta_count_pseudocount</code>-shrunk predicted log fold-change between <code>cond_b</code> and <code>cond_a</code> against the inline-derived per-peak target log fold-change, using <code>DifferentialCountLoss</code>. Pseudocount is derived from training data by default (data-driven noise floor); override with <code>--phase2-pseudocount-override</code>.
+    <div class="highlight"><pre><span></span><code><a id="__codelineno-27-1" name="__codelineno-27-1" href="#__codelineno-27-1"></a>python<span class="w"> </span>tools/train_chrombpnet_multitask_differential.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-27-2" name="__codelineno-27-2" href="#__codelineno-27-2"></a><span class="w">    </span>--phase1-checkpoint-dir<span class="w"> </span>models/chrombpnet_multitask/single-fold<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-27-3" name="__codelineno-27-3" href="#__codelineno-27-3"></a><span class="w">    </span>--cond-a-idx<span class="w"> </span><span class="m">0</span><span class="w"> </span>--cond-b-idx<span class="w"> </span><span class="m">1</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-27-4" name="__codelineno-27-4" href="#__codelineno-27-4"></a><span class="w">    </span>--output-dir<span class="w"> </span>models/chrombpnet_multitask_diff
+</code></pre></div></p>
+</li>
+<li>
+<p><code>tools/train_chrombpnet_multitask_differential_parallel.py</code>: From-scratch multi-task ChromBPNet training that keeps the absolute per-channel profile/count objective and adds a parallel differential log-count term (via <code>MultitaskBPNetJointDifferentialLoss</code> / <code>JointBPNetMetricCollection</code>). The counterpart to the phase-2-only <code>train_chrombpnet_multitask_differential.py</code>.</p>
+</li>
+<li>
+<p><code>tools/train_multitask_differential_bpnet.py</code>: Two-phase shared-trunk training for two-condition differential accessibility. See the <a href="#two-phase-multitask-differential-training">Two-phase multitask-differential training</a> section below for the workflow.
+    <div class="highlight"><pre><span></span><code><a id="__codelineno-28-1" name="__codelineno-28-1" href="#__codelineno-28-1"></a>python<span class="w"> </span>tools/train_multitask_differential_bpnet.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-28-2" name="__codelineno-28-2" href="#__codelineno-28-2"></a><span class="w">    </span>--bigwig-a<span class="w"> </span>LNCAP.rpm.bw<span class="w"> </span>--peaks-a<span class="w"> </span>LNCAP-macs2.bed.gz<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-28-3" name="__codelineno-28-3" href="#__codelineno-28-3"></a><span class="w">    </span>--bigwig-b<span class="w"> </span>22Rv1.rpm.bw<span class="w"> </span>--peaks-b<span class="w"> </span>22Rv1-macs2.bed.gz<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-28-4" name="__codelineno-28-4" href="#__codelineno-28-4"></a><span class="w">    </span>--name-a<span class="w"> </span>LNCAP<span class="w"> </span>--name-b<span class="w"> </span>22Rv1<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-28-5" name="__codelineno-28-5" href="#__codelineno-28-5"></a><span class="w">    </span>--output-dir<span class="w"> </span>models/foxa1_differential<span class="w"> </span>--stable<span class="w"> </span>--interpret
+</code></pre></div></p>
+</li>
+</ul>
+<p>All tools support <code>--multi</code> (cross-validation), <code>--seed</code> (sampler seed), <code>--precision</code> (<code>bf16</code>/<code>mps</code>/<code>full</code>), <code>--accelerator</code>, <code>--devices</code>, and <code>--fasta</code>/<code>--blacklist</code>/<code>--gaps</code> for custom genome references. Key default differences reflect each model's canonical training recipe:</p>
+<table>
+<thead>
+<tr>
+<th>Flag</th>
+<th><code>train_bpnet.py</code></th>
+<th><code>train_pomeranian.py</code></th>
+<th><code>train_dalmatian.py</code></th>
+<th><code>train_gopher.py</code></th>
+<th><code>train_asap.py</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--optimizer</code></td>
+<td><code>adam</code></td>
+<td><code>adamw</code></td>
+<td><code>adamw</code></td>
+<td><code>adamw</code></td>
+<td><code>adamw</code></td>
+</tr>
+<tr>
+<td><code>--learning-rate</code></td>
+<td><code>1e-3</code></td>
+<td><code>5e-4</code></td>
+<td><code>1e-3</code></td>
+<td><code>1e-3</code></td>
+<td><code>1e-3</code></td>
+</tr>
+<tr>
+<td><code>--weight-decay</code></td>
+<td><code>0.0</code></td>
+<td><code>0.01</code></td>
+<td><code>1e-4</code></td>
+<td><code>0.01</code></td>
+<td><code>0.01</code></td>
+</tr>
+<tr>
+<td><code>--scheduler-type</code></td>
+<td><code>default</code> (constant)</td>
+<td><code>cosine</code></td>
+<td><code>default</code> (constant)</td>
+<td><code>cosine</code></td>
+<td><code>cosine</code></td>
+</tr>
+<tr>
+<td><code>--precision</code></td>
+<td><code>full</code></td>
+<td><code>bf16</code></td>
+<td><code>bf16</code></td>
+<td><code>bf16</code></td>
+<td><code>bf16</code></td>
+</tr>
+<tr>
+<td><code>--input-len</code></td>
+<td><code>2114</code></td>
+<td><code>2112</code></td>
+<td><code>2112</code></td>
+<td><code>2048</code></td>
+<td><code>2048</code></td>
+</tr>
+<tr>
+<td><code>--output-len</code></td>
+<td><code>1000</code></td>
+<td><code>1024</code></td>
+<td><code>1024</code></td>
+<td><code>1024</code></td>
+<td><code>2048</code></td>
+</tr>
+<tr>
+<td><code>--output-bin-size</code></td>
+<td><code>1</code></td>
+<td><code>1</code></td>
+<td><code>1</code></td>
+<td><code>4</code></td>
+<td><code>4</code></td>
+</tr>
+<tr>
+<td>Loss</td>
+<td><code>adaptive</code> (BPNetLoss)</td>
+<td><code>adaptive</code> (BPNetLoss)</td>
+<td><code>mse</code> (DalmatianLoss)</td>
+<td>— (ProfilePoissonNLLLoss)</td>
+<td>— (ProfilePoissonNLLLoss)</td>
+</tr>
+</tbody>
+</table>
+<h2 id="two-phase-multitask-differential-training">Two-phase multitask-differential training<a class="headerlink" href="#two-phase-multitask-differential-training" title="Permanent link">&para;</a></h2>
+<p><code>tools/train_multitask_differential_bpnet.py</code> trains a <a href="../models/#multitaskbpnet">MultitaskBPNet</a> on two conditions in two phases, following the recipe from bpAI-TAC (Chandra et al. 2025) and Naqvi et al. 2025:</p>
+<ul>
+<li><strong>Phase 1 — multi-task absolute model.</strong> Jointly trains a shared BPNet trunk on condition A and condition B with <code>MultitaskBPNetLoss</code> (per-condition profile + count heads). The trunk learns sequence features that matter for <em>both</em> conditions, not the confound of separately-trained solo models.</li>
+<li><strong>Phase 2 — differential fine-tuning.</strong> Reloads the Phase 1 checkpoint via <code>ModelConfig.pretrained=[PretrainedConfig(...)]</code> and fine-tunes with <code>DifferentialCountLoss</code>, which supervises the <code>delta_count_pseudocount</code>-shrunk predicted fold-change against the per-peak natural-log fold-change derived inline from the two-channel targets tensor. No offline precompute, no external log-fold-change table.</li>
+<li><strong>Optional interpretation.</strong> With <code>--interpret</code>, runs DeepLIFTSHAP on the fine-tuned model through <code>AttributionTarget(reduction="delta_log_counts", channels=(a_idx, b_idx))</code> and pipes the result into TF-MoDISco.</li>
+</ul>
+<p>Both phases run on the standard <code>train_single</code> / <code>train_multi</code> pipeline. The companion library primitives are <a href="../models/#multitaskbpnet">MultitaskBPNet</a>, <a href="../models/#loss-multitaskbpnetloss">MultitaskBPNetLoss</a>, and <a href="../models/#differentialcountloss">DifferentialCountLoss</a>.</p>
+<p>Both phases and interpretation read the same regions. Give <code>--peaks-a</code> and
+<code>--peaks-b</code> to build a <a href="../preprocessing/#multi-task-bigwigs-and-peak-sets">consensus with summit positions</a>,
+or <code>--peaks shared.bed</code> to reuse an existing set unchanged.</p>
+<p>Signal tracks are sorted by name. For <code>--name-a LNCAP --name-b 22Rv1</code>
+the channel order is <code>[22Rv1, LNCAP]</code>. Loss, metrics and attribution all
+use channel 0 minus channel 1. In multi-fold mode, interpretation reads
+the test peaks of each model and writes <code>interpretation/fold_&lt;i&gt;/</code>.</p>
+<p>The original DeepLIFT-SHAP reference (<code>--dls-reference blocks</code>) permutes
+non-overlapping two-base blocks. Use <code>--dls-reference dinucleotide</code> to
+preserve the counts of all adjacent pairs with the shared reference generator.</p>
+<p>Phase 2 logs differential metrics via <code>DifferentialBPNetMetricCollection</code>: <code>mse_delta_log_counts</code>, <code>rmse_delta_log_counts</code>, and <code>pearson_delta_log_counts</code>. These score predictions in the same space <code>DifferentialCountLoss</code> optimises (the per-peak log fold-change), not the absolute log-counts. The val-end scatter is emitted as <code>val_delta_log_counts_scatter_epoch_NNN.png</code> accordingly.</p>
+<p>Both differential trainers use the same B minus A channel indices for loss
+and metrics. By default each fold estimates its own pseudocount from the
+training split. <code>--phase2-pseudocount-quantile</code> (default <code>0.10</code>) and
+<code>--phase2-pseudocount-samples</code> (default <code>2000</code>) control that estimate.
+<code>--phase2-pseudocount-override</code> sets a fixed value in scaled units.
+An explicit <code>0</code> skips estimation too.</p>
+<p>For <code>--skip-phase2 --interpret</code>, the saved Phase 2 model determines its
+architecture, window sizes and default contrast. If A was <code>LNCAP</code> and B
+was <code>22Rv1</code>, omitting the names still reads <code>22Rv1 − LNCAP</code>, even though
+the saved channels are sorted. Supply both saved labels in reverse order
+to reverse the contrast. Unknown labels and inconsistent directions across
+folds stop the run before interpretation. Reusing Phase 1 alone infers
+omitted names from the original BigWig paths. If the paths changed, give
+both names explicitly and keep each track paired with its label.
+A known Phase 1 file cannot be assigned to the other head. To reverse
+the Phase 2 training contrast, swap both names and their input tracks.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-29-1" name="__codelineno-29-1" href="#__codelineno-29-1"></a><span class="c1"># Single-fold two-condition training + interpretation in one call.</span>
+<a id="__codelineno-29-2" name="__codelineno-29-2" href="#__codelineno-29-2"></a>python<span class="w"> </span>tools/train_multitask_differential_bpnet.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-29-3" name="__codelineno-29-3" href="#__codelineno-29-3"></a><span class="w">    </span>--bigwig-a<span class="w"> </span>LNCAP.rpm.bw<span class="w"> </span>--peaks-a<span class="w"> </span>LNCAP-macs2.bed.gz<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-29-4" name="__codelineno-29-4" href="#__codelineno-29-4"></a><span class="w">    </span>--bigwig-b<span class="w"> </span>22Rv1.rpm.bw<span class="w"> </span>--peaks-b<span class="w"> </span>22Rv1-macs2.bed.gz<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-29-5" name="__codelineno-29-5" href="#__codelineno-29-5"></a><span class="w">    </span>--name-a<span class="w"> </span>LNCAP<span class="w"> </span>--name-b<span class="w"> </span>22Rv1<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-29-6" name="__codelineno-29-6" href="#__codelineno-29-6"></a><span class="w">    </span>--output-dir<span class="w"> </span>models/foxa1_differential<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-29-7" name="__codelineno-29-7" href="#__codelineno-29-7"></a><span class="w">    </span>--stable<span class="w"> </span>--interpret
+</code></pre></div>
+<p>Output layout:
+<div class="highlight"><pre><span></span><code><a id="__codelineno-30-1" name="__codelineno-30-1" href="#__codelineno-30-1"></a>models/foxa1_differential/
+<a id="__codelineno-30-2" name="__codelineno-30-2" href="#__codelineno-30-2"></a>├── merged_peaks.&lt;hash&gt;.narrowPeak.bed  # or .bed for plain BED inputs, omitted with --peaks
+<a id="__codelineno-30-3" name="__codelineno-30-3" href="#__codelineno-30-3"></a>├── phase1/single-fold/         # standard train_single output
+<a id="__codelineno-30-4" name="__codelineno-30-4" href="#__codelineno-30-4"></a>│   └── fold_.../model.pt       # Phase 1 weights
+<a id="__codelineno-30-5" name="__codelineno-30-5" href="#__codelineno-30-5"></a>├── phase2/single-fold/         # standard train_single output
+<a id="__codelineno-30-6" name="__codelineno-30-6" href="#__codelineno-30-6"></a>│   └── fold_.../model.pt       # Phase 2 fine-tuned weights
+<a id="__codelineno-30-7" name="__codelineno-30-7" href="#__codelineno-30-7"></a>└── interpretation/             # only with --interpret
+<a id="__codelineno-30-8" name="__codelineno-30-8" href="#__codelineno-30-8"></a>    ├── ohe.npz, attr.npz
+<a id="__codelineno-30-9" name="__codelineno-30-9" href="#__codelineno-30-9"></a>    ├── modisco_results.h5
+<a id="__codelineno-30-10" name="__codelineno-30-10" href="#__codelineno-30-10"></a>    └── report/
+</code></pre></div></p>
+<p>Key flags (see <code>--help</code> for the full list):</p>
+<table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--peaks</code></td>
+<td>Shared BED or narrowPeak, takes precedence over both per-condition files</td>
+</tr>
+<tr>
+<td><code>--bigwig-a</code> / <code>--peaks-a</code> / <code>--name-a</code></td>
+<td>Condition A inputs and label</td>
+</tr>
+<tr>
+<td><code>--bigwig-b</code> / <code>--peaks-b</code> / <code>--name-b</code></td>
+<td>Condition B inputs and label</td>
+</tr>
+<tr>
+<td><code>--stable</code></td>
+<td>Phase 1 stable-mode overrides (AdamW + cosine + weight-norm + GELU)</td>
+</tr>
+<tr>
+<td><code>--multi</code></td>
+<td>Use each Phase 1 fold for its matching Phase 2 fit and interpretation</td>
+</tr>
+<tr>
+<td><code>--skip-phase1 --phase1-dir &lt;path&gt;</code></td>
+<td>Reuse an existing Phase 1 output</td>
+</tr>
+<tr>
+<td><code>--skip-phase2</code></td>
+<td>Train Phase 1 only. With <code>--interpret</code>, read the existing Phase 2 model without retraining either phase.</td>
+</tr>
+<tr>
+<td><code>--count-pseudocount</code> / <code>--pseudocount-reads</code></td>
+<td>Phase 1 pseudocount for <code>MultitaskBPNetLoss</code> (<code>log(count + pc)</code>-style offset, scaled units). Phase 2 derives its own noise-floor pseudocount from training data — see <code>--phase2-pseudocount-quantile</code> / <code>--phase2-pseudocount-override</code></td>
+</tr>
+<tr>
+<td><code>--phase2-pseudocount-override</code></td>
+<td>Bypass the data-derived Phase 2 noise-floor and pass an explicit scaled pseudocount to <code>DifferentialCountLoss</code></td>
+</tr>
+<tr>
+<td><code>--interpret</code></td>
+<td>Run DeepLIFTSHAP + TF-MoDISco on the Phase 2 model</td>
+</tr>
+</tbody>
+</table>
+<p>The Phase 2 loss derives the per-peak log fold-change inline from the <code>(B, N, L)</code> targets tensor, so no <code>--diff-pseudocount</code> or external log-fold-change file is required — for external-labels support see <code>docs/internal/differential_workflow_redesign.md</code> §13.</p>
+<h2 id="scatac-seq-pseudobulk-tools">scATAC-seq Pseudobulk Tools<a class="headerlink" href="#scatac-seq-pseudobulk-tools" title="Permanent link">&para;</a></h2>
+<p>The <code>tools/scatac_pseudobulk.py</code> script generates per-cell-type pseudobulk BigWig coverage tracks and calls peaks from scATAC-seq fragment files using SnapATAC2. The output BigWig and narrowPeak files can be used directly as cerberus training targets and peak-based sampler intervals.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-31-1" name="__codelineno-31-1" href="#__codelineno-31-1"></a><span class="c1"># Basic: per-cell-type BigWigs</span>
+<a id="__codelineno-31-2" name="__codelineno-31-2" href="#__codelineno-31-2"></a>python<span class="w"> </span>tools/scatac_pseudobulk.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-31-3" name="__codelineno-31-3" href="#__codelineno-31-3"></a><span class="w">    </span>fragments.tsv.bgz<span class="w"> </span>gene_activity.h5ad<span class="w"> </span>output_dir/<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-31-4" name="__codelineno-31-4" href="#__codelineno-31-4"></a><span class="w">    </span>--genome<span class="w"> </span>hg38<span class="w"> </span>--groupby<span class="w"> </span>cell_type
+<a id="__codelineno-31-5" name="__codelineno-31-5" href="#__codelineno-31-5"></a>
+<a id="__codelineno-31-6" name="__codelineno-31-6" href="#__codelineno-31-6"></a><span class="c1"># Full pipeline: BigWigs + peaks + merged peak set</span>
+<a id="__codelineno-31-7" name="__codelineno-31-7" href="#__codelineno-31-7"></a>python<span class="w"> </span>tools/scatac_pseudobulk.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-31-8" name="__codelineno-31-8" href="#__codelineno-31-8"></a><span class="w">    </span>fragments.tsv.bgz<span class="w"> </span>gene_activity.h5ad<span class="w"> </span>output_dir/<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-31-9" name="__codelineno-31-9" href="#__codelineno-31-9"></a><span class="w">    </span>--genome<span class="w"> </span>hg38<span class="w"> </span>--groupby<span class="w"> </span>cell_type<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-31-10" name="__codelineno-31-10" href="#__codelineno-31-10"></a><span class="w">    </span>--call-peaks<span class="w"> </span>--n-jobs<span class="w"> </span><span class="m">8</span>
+<a id="__codelineno-31-11" name="__codelineno-31-11" href="#__codelineno-31-11"></a>
+<a id="__codelineno-31-12" name="__codelineno-31-12" href="#__codelineno-31-12"></a><span class="c1"># Several samples, cell labels in a table, blacklisted regions left out</span>
+<a id="__codelineno-31-13" name="__codelineno-31-13" href="#__codelineno-31-13"></a>python<span class="w"> </span>tools/scatac_pseudobulk.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-31-14" name="__codelineno-31-14" href="#__codelineno-31-14"></a><span class="w">    </span>sampleA.fragments.tsv.gz<span class="w"> </span>sampleB.fragments.tsv.gz<span class="w"> </span>cells.tsv<span class="w"> </span>output_dir/<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-31-15" name="__codelineno-31-15" href="#__codelineno-31-15"></a><span class="w">    </span>--genome<span class="w"> </span>hg38<span class="w"> </span>--groupby<span class="w"> </span>cell_type<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-31-16" name="__codelineno-31-16" href="#__codelineno-31-16"></a><span class="w">    </span>--blacklist<span class="w"> </span>hg38-blacklist.bed<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-31-17" name="__codelineno-31-17" href="#__codelineno-31-17"></a><span class="w">    </span>--barcode-format<span class="w"> </span><span class="s2">&quot;{barcode}___sampleA&quot;</span><span class="w"> </span><span class="s2">&quot;{barcode}___sampleB&quot;</span>
+</code></pre></div>
+<p><strong>Cell metadata.</strong> The second argument is an AnnData <code>.h5ad</code> (cell IDs in
+<code>obs_names</code>) or a tab-separated table with a header and the cell IDs in the
+first column (<code>.csv</code> for commas, <code>.gz</code> allowed). <code>--groupby</code> names the column
+with the group label.</p>
+<p><strong>Several fragment files.</strong> Give one fragment file per sample or run before the
+metadata argument. The same barcode string can name different cells in
+different files, so <code>--barcode-format</code> says how a barcode in each file appears
+as a cell ID in the metadata, with a <code>{barcode}</code> placeholder: one format for
+all files, or one per file in the same order. Each file is imported with only
+the metadata cells that fit its format, and cells are pooled across files by
+group label. The default <code>{barcode}</code> uses the barcode itself as the cell ID.</p>
+<p><strong>Blacklist.</strong> <code>--blacklist</code> takes a BED file of regions to leave out when the
+BigWigs are written and when peaks are called. With <code>insertion</code> counting each
+cut site inside a blacklisted region is dropped and the rest of the fragment is
+kept; with <code>fragment</code> counting SnapATAC2 drops every fragment that overlaps a
+blacklisted region. Doing this at track-building time keeps blacklist
+artifacts out of the BigWig totals that <code>tools/scatac_normalize_pseudobulk.py</code>
+uses as library sizes. Training also skips windows that overlap excluded
+intervals, so this option changes the tracks and their totals, not which
+windows are trained on.</p>
+<p><strong>Tn5 shift.</strong> 10x-style fragment files are already shifted +4/−5. The default
+<code>--shift-right 1</code> moves the right cut site one base so that both cuts of a
+Tn5 insertion fall on the same base (+4/−4); <code>--no-shift</code> keeps the file's
+coordinates.</p>
+<p><strong>Reruns.</strong> Without <code>--overwrite</code>, a rerun skips the stages whose outputs
+already exist and reuses the fragments imported by an earlier run
+(<code>_snap_fragments.h5ad</code> for one fragment file whose barcodes are the cell IDs,
+otherwise <code>_snap_fragments.h5ads</code> and <code>_snap_fragments/</code>). The cells are
+labelled from the metadata given to each run, so a new <code>--groupby</code> column or
+edited labels need no new import. A rerun stops with an error if the reused
+fragments hold cells that the metadata no longer lists. Changes to what is
+imported (fragment files, <code>--barcode-format</code>, shifts, <code>--min-num-fragments</code>)
+need <code>--overwrite</code>.</p>
+<p>Key options:</p>
+<table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--genome</code></td>
+<td>Built-in genome (hg38, hg19, mm10, mm39) or use <code>--chrom-sizes</code> for custom</td>
+</tr>
+<tr>
+<td><code>--groupby</code></td>
+<td>obs column to group cells by (default: <code>cell_type</code>)</td>
+</tr>
+<tr>
+<td><code>--barcode-format</code></td>
+<td>Cell ID of a fragment-file barcode, e.g. <code>{barcode}___sampleA</code>; one for all files or one per file (default: <code>{barcode}</code>)</td>
+</tr>
+<tr>
+<td><code>--blacklist</code></td>
+<td>BED of regions to leave out of the BigWigs and of peak calling (default: none)</td>
+</tr>
+<tr>
+<td><code>--shift-left</code> / <code>--shift-right</code> / <code>--no-shift</code></td>
+<td>Extra Tn5 shift on top of the fragment file's own (default: right +1)</td>
+</tr>
+<tr>
+<td><code>--call-peaks</code></td>
+<td>Call peaks with MACS3 after BigWig generation</td>
+</tr>
+<tr>
+<td><code>--bulk-peaks</code></td>
+<td>Also call bulk (all-cells) peaks with MACS3 (slow, off by default)</td>
+</tr>
+<tr>
+<td><code>--no-merge</code></td>
+<td>Disable merging per-group peaks into <code>bulk_merge.narrowPeak.bed.gz</code></td>
+</tr>
+<tr>
+<td><code>--overwrite</code></td>
+<td>Import the fragments again and re-generate all outputs even if they already exist</td>
+</tr>
+<tr>
+<td><code>--counting-strategy</code></td>
+<td><code>insertion</code> (Tn5 cut sites), <code>fragment</code>, or <code>paired-insertion</code></td>
+</tr>
+<tr>
+<td><code>--normalization</code></td>
+<td><code>raw</code>, <code>CPM</code>, <code>RPKM</code>, or <code>BPM</code></td>
+</tr>
+<tr>
+<td><code>--n-jobs</code></td>
+<td>Total concurrent thread/process budget (default: max(4, cpu_count//2))</td>
+</tr>
+<tr>
+<td><code>--sequential</code></td>
+<td>Disable parallel stage overlap</td>
+</tr>
+</tbody>
+</table>
+<p>Output layout (all files in <code>output_dir/</code>):</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-32-1" name="__codelineno-32-1" href="#__codelineno-32-1"></a>cell_type_A.bw                       # per-group BigWig
+<a id="__codelineno-32-2" name="__codelineno-32-2" href="#__codelineno-32-2"></a>cell_type_A.narrowPeak.bed.gz        # per-group peaks (with --call-peaks)
+<a id="__codelineno-32-3" name="__codelineno-32-3" href="#__codelineno-32-3"></a>cell_type_A.narrowPeak.bed.gz.tbi
+<a id="__codelineno-32-4" name="__codelineno-32-4" href="#__codelineno-32-4"></a>...
+<a id="__codelineno-32-5" name="__codelineno-32-5" href="#__codelineno-32-5"></a>bulk.bw                              # bulk (all-cells) BigWig (always)
+<a id="__codelineno-32-6" name="__codelineno-32-6" href="#__codelineno-32-6"></a>bulk_call.narrowPeak.bed.gz          # with --bulk-peaks --call-peaks
+<a id="__codelineno-32-7" name="__codelineno-32-7" href="#__codelineno-32-7"></a>bulk_merge.narrowPeak.bed.gz         # consensus of the selected groups (with --call-peaks)
+<a id="__codelineno-32-8" name="__codelineno-32-8" href="#__codelineno-32-8"></a>bulk_merge.inputs.json               # peak files and revisions used for that consensus
+</code></pre></div>
+<p>See <code>examples/scatac_kidney_pseudobulk.sh</code> for a complete example using the kidney scATAC-seq dataset.</p>
+<h2 id="visualization-tools">Visualization Tools<a class="headerlink" href="#visualization-tools" title="Permanent link">&para;</a></h2>
+<h3 id="training-curves">Training Curves<a class="headerlink" href="#training-curves" title="Permanent link">&para;</a></h3>
+<p><code>tools/plot_training_results.py</code> parses Lightning CSVLogger <code>metrics.csv</code> files and generates training curve plots.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-33-1" name="__codelineno-33-1" href="#__codelineno-33-1"></a>python<span class="w"> </span>tools/plot_training_results.py<span class="w"> </span>path/to/run_dir
+</code></pre></div>
+<p>Automatically generates plots for all available metrics: loss, profile Pearson, profile MSE, log counts MSE, log counts Pearson, profile loss, count loss, and Dalmatian-specific recon/bias loss. Outputs PNG files (300 dpi) to a <code>plots/</code> subdirectory next to each <code>metrics.csv</code>.</p>
+<h3 id="biasnet-ism">BiasNet ISM<a class="headerlink" href="#biasnet-ism" title="Permanent link">&para;</a></h3>
+<p><code>tools/plot_biasnet_ism.py</code> computes in-silico mutagenesis (ISM) for BiasNet models and generates IC logo + heatmap plots revealing learned sequence motifs.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-34-1" name="__codelineno-34-1" href="#__codelineno-34-1"></a>python<span class="w"> </span>tools/plot_biasnet_ism.py<span class="w"> </span>path/to/biasnet_model<span class="w"> </span>--n-seqs<span class="w"> </span><span class="m">1000</span><span class="w"> </span>--ism-window<span class="w"> </span><span class="m">31</span>
+</code></pre></div>
+<p>Works with both standalone BiasNet and Dalmatian models (extracts the bias subnetwork automatically). Outputs <code>{prefix}_biasnet_ism.png</code> and <code>{prefix}_biasnet_ism.csv</code>.</p>
+<h3 id="biasnet-pairwise-ism">BiasNet Pairwise ISM<a class="headerlink" href="#biasnet-pairwise-ism" title="Permanent link">&para;</a></h3>
+<p><code>tools/plot_biasnet_pairwise_ism.py</code> computes pairwise ISM to measure epistatic interactions between positions.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-35-1" name="__codelineno-35-1" href="#__codelineno-35-1"></a>python<span class="w"> </span>tools/plot_biasnet_pairwise_ism.py<span class="w"> </span>path/to/biasnet_model<span class="w"> </span>--n-seqs<span class="w"> </span><span class="m">200</span><span class="w"> </span>--detail-pair<span class="w"> </span><span class="m">11</span><span class="w"> </span><span class="m">19</span>
+</code></pre></div>
+<p>Outputs a 4-panel plot (IC logo, epistasis heatmap, interaction profile, 4×4 detail) and a long-format CSV. Computationally intensive (~850K forward passes for default settings).</p>
+<h3 id="model-architecture-inspector">Model Architecture Inspector<a class="headerlink" href="#model-architecture-inspector" title="Permanent link">&para;</a></h3>
+<p><code>tools/print_model_dims.py</code> prints layer-by-layer tensor shapes for any Cerberus model by running a dummy forward pass with hooks.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-36-1" name="__codelineno-36-1" href="#__codelineno-36-1"></a>python<span class="w"> </span>tools/print_model_dims.py<span class="w"> </span>Pomeranian
+<a id="__codelineno-36-2" name="__codelineno-36-2" href="#__codelineno-36-2"></a>python<span class="w"> </span>tools/print_model_dims.py<span class="w"> </span>BPNet<span class="w"> </span>--input-len<span class="w"> </span><span class="m">2114</span><span class="w"> </span>--output-len<span class="w"> </span><span class="m">1000</span>
+<a id="__codelineno-36-3" name="__codelineno-36-3" href="#__codelineno-36-3"></a>python<span class="w"> </span>tools/print_model_dims.py<span class="w"> </span>BiasNet
+</code></pre></div>
+<p>Supports case-insensitive model name matching and automatically infers default dimensions from the model class.</p>
+<h2 id="model-interpretation-tf-modisco">Model Interpretation (TF-MoDISco)<a class="headerlink" href="#model-interpretation-tf-modisco" title="Permanent link">&para;</a></h2>
+<p>Use a two-step workflow:</p>
+<ol>
+<li><code>tools/export_tfmodisco_inputs.py</code> to export attribution inputs (<code>ohe.npz</code> + attribution NPZ).</li>
+<li><code>tools/run_tfmodisco.py</code> to run TF-MoDISco motifs/report on any compatible NPZ inputs.</li>
+</ol>
+<p>What the export script does:</p>
+<ol>
+<li>Loads model weights from <code>model.pt</code> (or best <code>.ckpt</code>) and matching <code>hparams.yaml</code>.</li>
+<li>Rebuilds the matching <code>CerberusDataModule</code> and split (<code>train</code> / <code>val</code> / <code>test</code>).</li>
+<li>Exports:</li>
+<li><code>ohe.npz</code> (DNA one-hot sequence; shape <code>(N, 4, L)</code>)</li>
+<li><code>shap.npz</code> (attribution scores; shape <code>(N, 4, L)</code>)</li>
+<li><code>intervals.tsv</code> (one row/example aligned to NPZ order)</li>
+<li><code>attribution_meta.json</code> (method/target/export provenance)</li>
+</ol>
+<p>What the TF-MoDISco runner script does:</p>
+<ol>
+<li>Validates <code>ohe</code> and attribution NPZ inputs (expects key <code>arr_0</code>, shape <code>(N, 4, L)</code>).</li>
+<li>Runs <code>modisco motifs</code>.</li>
+<li>Optionally runs <code>modisco report</code>.</li>
+</ol>
+<p>Prerequisites:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-37-1" name="__codelineno-37-1" href="#__codelineno-37-1"></a>pip<span class="w"> </span>install<span class="w"> </span>modisco-lite
+<a id="__codelineno-37-2" name="__codelineno-37-2" href="#__codelineno-37-2"></a><span class="c1"># Optional (only if export uses --attribution-method integrated_gradients):</span>
+<a id="__codelineno-37-3" name="__codelineno-37-3" href="#__codelineno-37-3"></a>pip<span class="w"> </span>install<span class="w"> </span>captum
+<a id="__codelineno-37-4" name="__codelineno-37-4" href="#__codelineno-37-4"></a>
+<a id="__codelineno-37-5" name="__codelineno-37-5" href="#__codelineno-37-5"></a><span class="c1"># Or install all cerberus extras:</span>
+<a id="__codelineno-37-6" name="__codelineno-37-6" href="#__codelineno-37-6"></a>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span><span class="s2">&quot;.[extras]&quot;</span>
+</code></pre></div>
+<p>Step 1: export attribution NPZ files:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-38-1" name="__codelineno-38-1" href="#__codelineno-38-1"></a>python<span class="w"> </span>tools/export_tfmodisco_inputs.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-38-2" name="__codelineno-38-2" href="#__codelineno-38-2"></a><span class="w">    </span>--run-dir<span class="w"> </span>models/my_pomeranian/single-fold<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-38-3" name="__codelineno-38-3" href="#__codelineno-38-3"></a><span class="w">    </span>--fold<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-38-4" name="__codelineno-38-4" href="#__codelineno-38-4"></a><span class="w">    </span>--split<span class="w"> </span><span class="nb">test</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-38-5" name="__codelineno-38-5" href="#__codelineno-38-5"></a><span class="w">    </span>--n-examples<span class="w"> </span><span class="m">2000</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-38-6" name="__codelineno-38-6" href="#__codelineno-38-6"></a><span class="w">    </span>--seed<span class="w"> </span><span class="m">42</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-38-7" name="__codelineno-38-7" href="#__codelineno-38-7"></a><span class="w">    </span>--output-dir<span class="w"> </span>models/my_pomeranian/single-fold/tfmodisco<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-38-8" name="__codelineno-38-8" href="#__codelineno-38-8"></a><span class="w">    </span>--target-mode<span class="w"> </span>log_counts
+</code></pre></div>
+<p>Export with ISM attribution:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-39-1" name="__codelineno-39-1" href="#__codelineno-39-1"></a>python<span class="w"> </span>tools/export_tfmodisco_inputs.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-39-2" name="__codelineno-39-2" href="#__codelineno-39-2"></a><span class="w">    </span>--run-dir<span class="w"> </span>models/my_pomeranian/single-fold<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-39-3" name="__codelineno-39-3" href="#__codelineno-39-3"></a><span class="w">    </span>--fold<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-39-4" name="__codelineno-39-4" href="#__codelineno-39-4"></a><span class="w">    </span>--output-dir<span class="w"> </span>models/my_pomeranian/single-fold/tfmodisco<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-39-5" name="__codelineno-39-5" href="#__codelineno-39-5"></a><span class="w">    </span>--attribution-method<span class="w"> </span>ism<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-39-6" name="__codelineno-39-6" href="#__codelineno-39-6"></a><span class="w">    </span>--ism-start<span class="w"> </span><span class="m">800</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-39-7" name="__codelineno-39-7" href="#__codelineno-39-7"></a><span class="w">    </span>--ism-end<span class="w"> </span><span class="m">1200</span>
+</code></pre></div>
+<p>Export with Taylor-approximated ISM (first-order, one forward + one backward
+pass per batch — typically ~100× faster than exact ISM at peak widths, and
+bit-identical on linear models; see Sasse et al. 2024 <em>iScience</em>):</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-40-1" name="__codelineno-40-1" href="#__codelineno-40-1"></a>python<span class="w"> </span>tools/export_tfmodisco_inputs.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-40-2" name="__codelineno-40-2" href="#__codelineno-40-2"></a><span class="w">    </span>--run-dir<span class="w"> </span>models/my_pomeranian/single-fold<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-40-3" name="__codelineno-40-3" href="#__codelineno-40-3"></a><span class="w">    </span>--fold<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-40-4" name="__codelineno-40-4" href="#__codelineno-40-4"></a><span class="w">    </span>--output-dir<span class="w"> </span>models/my_pomeranian/single-fold/tfmodisco<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-40-5" name="__codelineno-40-5" href="#__codelineno-40-5"></a><span class="w">    </span>--attribution-method<span class="w"> </span>taylor_ism<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-40-6" name="__codelineno-40-6" href="#__codelineno-40-6"></a><span class="w">    </span>--ism-start<span class="w"> </span><span class="m">800</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-40-7" name="__codelineno-40-7" href="#__codelineno-40-7"></a><span class="w">    </span>--ism-end<span class="w"> </span><span class="m">1200</span>
+</code></pre></div>
+<p>The <code>--ism-start</code> / <code>--ism-end</code> window applies to both <code>ism</code> and <code>taylor_ism</code>;
+positions outside the window are zero in the output. The exported
+<code>ohe.npz</code> / <code>shap.npz</code> shapes are identical across methods, so downstream
+<code>run_tfmodisco.py</code> needs no flag changes.</p>
+<p>Step 2: run TF-MoDISco motifs on exported NPZ files:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-41-1" name="__codelineno-41-1" href="#__codelineno-41-1"></a>python<span class="w"> </span>tools/run_tfmodisco.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-41-2" name="__codelineno-41-2" href="#__codelineno-41-2"></a><span class="w">    </span>--ohe-path<span class="w"> </span>models/my_pomeranian/single-fold/tfmodisco/ohe.npz<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-41-3" name="__codelineno-41-3" href="#__codelineno-41-3"></a><span class="w">    </span>--attr-path<span class="w"> </span>models/my_pomeranian/single-fold/tfmodisco/shap.npz<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-41-4" name="__codelineno-41-4" href="#__codelineno-41-4"></a><span class="w">    </span>--modisco-output<span class="w"> </span>models/my_pomeranian/single-fold/tfmodisco/modisco_results.h5
+</code></pre></div>
+<p>Optional: export attributions to IGV/UCSC BigWig (chrombpnet-style projected SHAP):</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-42-1" name="__codelineno-42-1" href="#__codelineno-42-1"></a>python<span class="w"> </span>tools/export_attribution_bigwig.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-42-2" name="__codelineno-42-2" href="#__codelineno-42-2"></a><span class="w">    </span>--ohe-path<span class="w"> </span>models/my_pomeranian/single-fold/tfmodisco/ohe.npz<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-42-3" name="__codelineno-42-3" href="#__codelineno-42-3"></a><span class="w">    </span>--attr-path<span class="w"> </span>models/my_pomeranian/single-fold/tfmodisco/shap.npz<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-42-4" name="__codelineno-42-4" href="#__codelineno-42-4"></a><span class="w">    </span>--intervals-tsv<span class="w"> </span>models/my_pomeranian/single-fold/tfmodisco/intervals.tsv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-42-5" name="__codelineno-42-5" href="#__codelineno-42-5"></a><span class="w">    </span>--chrom-sizes<span class="w"> </span>data/genome/chrom.sizes<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-42-6" name="__codelineno-42-6" href="#__codelineno-42-6"></a><span class="w">    </span>--output-bw<span class="w"> </span>models/my_pomeranian/single-fold/tfmodisco/shap.bw
+</code></pre></div>
+<p>Notes for BigWig export:
+- Coordinates come from exported <code>intervals.tsv</code> (realized examples), not the raw peaks BED.
+- Overlap resolution is fixed nearest-center midpoint splitting (chrombpnet-style).
+- The written track is <code>projected = (ohe * attr).sum(axis=1)</code> (one scalar per genomic base).</p>
+<p>Generate HTML report after motifs:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-43-1" name="__codelineno-43-1" href="#__codelineno-43-1"></a>python<span class="w"> </span>tools/run_tfmodisco.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-43-2" name="__codelineno-43-2" href="#__codelineno-43-2"></a><span class="w">    </span>--ohe-path<span class="w"> </span>models/my_pomeranian/single-fold/tfmodisco/ohe.npz<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-43-3" name="__codelineno-43-3" href="#__codelineno-43-3"></a><span class="w">    </span>--attr-path<span class="w"> </span>models/my_pomeranian/single-fold/tfmodisco/shap.npz<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-43-4" name="__codelineno-43-4" href="#__codelineno-43-4"></a><span class="w">    </span>--modisco-output<span class="w"> </span>models/my_pomeranian/single-fold/tfmodisco/modisco_results.h5<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-43-5" name="__codelineno-43-5" href="#__codelineno-43-5"></a><span class="w">    </span>--run-report<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-43-6" name="__codelineno-43-6" href="#__codelineno-43-6"></a><span class="w">    </span>--meme-db<span class="w"> </span>motifs.meme
+</code></pre></div>
+<p>TF-MoDISco recommended motif database for human data:</p>
+<ul>
+<li>Each pattern produced by TF-MoDISco is compared against a motif database using TOMTOM.</li>
+<li>A good default for human analyses is <code>MotifCompendium-Database-Human.meme.txt</code> from MotifCompendium.</li>
+<li>Source recommendation: https://github.com/kundajelab/tfmodisco?tab=readme-ov-file#generating-reports</li>
+</ul>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-44-1" name="__codelineno-44-1" href="#__codelineno-44-1"></a>mkdir<span class="w"> </span>-p<span class="w"> </span>data/motifs
+<a id="__codelineno-44-2" name="__codelineno-44-2" href="#__codelineno-44-2"></a>curl<span class="w"> </span>-L<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-44-3" name="__codelineno-44-3" href="#__codelineno-44-3"></a><span class="w">  </span>-o<span class="w"> </span>data/motifs/MotifCompendium-Database-Human.meme.txt<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-44-4" name="__codelineno-44-4" href="#__codelineno-44-4"></a><span class="w">  </span>https://raw.githubusercontent.com/kundajelab/MotifCompendium/refs/heads/main/pipeline/data/MotifCompendium-Database-Human.meme.txt
+<a id="__codelineno-44-5" name="__codelineno-44-5" href="#__codelineno-44-5"></a>
+<a id="__codelineno-44-6" name="__codelineno-44-6" href="#__codelineno-44-6"></a>python<span class="w"> </span>tools/export_tfmodisco_inputs.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-44-7" name="__codelineno-44-7" href="#__codelineno-44-7"></a><span class="w">    </span>--run-dir<span class="w"> </span>models/my_pomeranian/single-fold<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-44-8" name="__codelineno-44-8" href="#__codelineno-44-8"></a><span class="w">    </span>--fold<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-44-9" name="__codelineno-44-9" href="#__codelineno-44-9"></a><span class="w">    </span>--output-dir<span class="w"> </span>models/my_pomeranian/single-fold/tfmodisco<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-44-10" name="__codelineno-44-10" href="#__codelineno-44-10"></a><span class="w">    </span>--target-mode<span class="w"> </span>log_counts
+<a id="__codelineno-44-11" name="__codelineno-44-11" href="#__codelineno-44-11"></a>
+<a id="__codelineno-44-12" name="__codelineno-44-12" href="#__codelineno-44-12"></a>python<span class="w"> </span>tools/run_tfmodisco.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-44-13" name="__codelineno-44-13" href="#__codelineno-44-13"></a><span class="w">    </span>--ohe-path<span class="w"> </span>models/my_pomeranian/single-fold/tfmodisco/ohe.npz<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-44-14" name="__codelineno-44-14" href="#__codelineno-44-14"></a><span class="w">    </span>--attr-path<span class="w"> </span>models/my_pomeranian/single-fold/tfmodisco/shap.npz<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-44-15" name="__codelineno-44-15" href="#__codelineno-44-15"></a><span class="w">    </span>--modisco-output<span class="w"> </span>models/my_pomeranian/single-fold/tfmodisco/modisco_results.h5<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-44-16" name="__codelineno-44-16" href="#__codelineno-44-16"></a><span class="w">    </span>--run-report<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-44-17" name="__codelineno-44-17" href="#__codelineno-44-17"></a><span class="w">    </span>--meme-db<span class="w"> </span>data/motifs/MotifCompendium-Database-Human.meme.txt
+</code></pre></div>
+<p>Common interpretation target modes (<code>--target-mode</code>):</p>
+<table>
+<thead>
+<tr>
+<th>Mode</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>log_counts</code></td>
+<td>Attribution to predicted log total counts (default)</td>
+</tr>
+<tr>
+<td><code>profile_bin</code></td>
+<td>Attribution to one profile-logit bin (<code>--bin-index</code>)</td>
+</tr>
+<tr>
+<td><code>profile_window_sum</code></td>
+<td>Attribution to summed profile logits in <code>[start:end)</code> (<code>--window-start</code>, <code>--window-end</code>)</td>
+</tr>
+<tr>
+<td><code>pred_count_bin</code></td>
+<td>Attribution to one predicted count bin (softmax(logits) × exp(log_counts))</td>
+</tr>
+<tr>
+<td><code>pred_count_window_sum</code></td>
+<td>Attribution to summed predicted counts in a window</td>
+</tr>
+<tr>
+<td><code>profile_shape</code></td>
+<td>Attribution to the shape of the predicted profile (BPNet / ChromBPNet profile target), independent of total counts</td>
+</tr>
+<tr>
+<td><code>one_vs_rest_log_counts</code></td>
+<td>Attribution to one task's log count minus the mean of all other task log counts</td>
+</tr>
+</tbody>
+</table>
+<p>The same readouts by name, with tasks named instead of counted: <code>--quantity</code>
+(<code>log_counts</code>, <code>profile_window_sum</code>, <code>pred_count_window_sum</code>, <code>profile_shape</code>),
+<code>--basis</code> (<code>absolute</code>, <code>one_vs_rest</code>, <code>pairwise</code>, or the file of a saved
+<code>ContrastBasis</code>) and <code>--basis-row</code> (<code>B_cell</code>, <code>B_cell_vs_rest</code>,
+<code>B_cell_minus_T_cell</code>). See
+<a href="../prediction/#export-attribution-arrays">Export attribution arrays</a>.</p>
+<p><code>tools/export_tfmodisco_inputs.py</code> drives the seven single-channel modes,
+including <code>one_vs_rest_log_counts</code>. The two delta modes — <code>delta_log_counts</code>
+and <code>delta_profile_window_sum</code> — are also accepted directly and are produced
+by <code>tools/train_multitask_differential_bpnet.py --interpret</code> for
+multi-condition models; see <a href="#scalar-attribution-targets">Scalar attribution targets</a>
+below for direct library-level use.</p>
+<h3 id="scalar-attribution-targets">Scalar attribution targets<a class="headerlink" href="#scalar-attribution-targets" title="Permanent link">&para;</a></h3>
+<p>All cerberus attribution paths (Captum IG / DeepLIFTSHAP, exact ISM, Taylor-ISM, TPCAV) require a scalar-output <code>nn.Module</code> to differentiate. <code>cerberus.interpret.AttributionTarget</code> is the wrapper that reduces a cerberus model's multi-channel / multi-bin output to one scalar per batch element. It moved from <code>cerberus.attribution</code>, which still re-exports it.</p>
+<p>One class, nine reductions. <code>channels</code> is an <code>int</code> for the seven single-channel reductions and a <code>(cond_a_idx, cond_b_idx)</code> pair for the two delta reductions; arity is validated at construction time.</p>
+<p>The three log-count reductions (<code>log_counts</code>, <code>one_vs_rest_log_counts</code>, <code>delta_log_counts</code>) also take a model whose scalar head predicts one log count per task and returns <code>LogCountOutput</code>, such as <code>AlphaGenomeFinetune</code>. Such a model has no profile, so the six reductions that read <code>logits</code> raise a <code>ValueError</code>. A model returning a plain <code>PeakRegressionOutput</code> (DeepPBMC, linear signal) is not accepted.</p>
+<table>
+<thead>
+<tr>
+<th>Reduction</th>
+<th><code>channels</code></th>
+<th>Extra fields</th>
+<th>Output</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>log_counts</code></td>
+<td><code>int</code></td>
+<td>—</td>
+<td><code>log_counts[:, channels]</code></td>
+</tr>
+<tr>
+<td><code>profile_bin</code></td>
+<td><code>int</code></td>
+<td><code>bin_index</code> <em>(defaults to center)</em></td>
+<td><code>logits[:, channels, bin_index]</code></td>
+</tr>
+<tr>
+<td><code>profile_window_sum</code></td>
+<td><code>int</code></td>
+<td><code>window_start</code> / <code>window_end</code> <em>(default full)</em></td>
+<td><code>logits[:, channels, start:end].sum(-1)</code></td>
+</tr>
+<tr>
+<td><code>pred_count_bin</code></td>
+<td><code>int</code></td>
+<td><code>bin_index</code></td>
+<td>softmax(logits) × exp(log_counts), one bin</td>
+</tr>
+<tr>
+<td><code>pred_count_window_sum</code></td>
+<td><code>int</code></td>
+<td><code>window_start</code> / <code>window_end</code></td>
+<td>softmax(logits) × exp(log_counts), summed over window</td>
+</tr>
+<tr>
+<td><code>profile_shape</code></td>
+<td><code>int</code></td>
+<td>—</td>
+<td><code>sum_l softmax(z)_l × (z_l − mean(z))</code> over every bin of <code>logits[:, channels]</code>, softmax detached</td>
+</tr>
+<tr>
+<td><code>one_vs_rest_log_counts</code></td>
+<td><code>int</code></td>
+<td>—</td>
+<td><code>log_counts[:, channels]</code> minus the mean over every other channel</td>
+</tr>
+<tr>
+<td><code>delta_log_counts</code></td>
+<td><code>(int, int)</code></td>
+<td>—</td>
+<td><code>log_counts[:, b] − log_counts[:, a]</code></td>
+</tr>
+<tr>
+<td><code>delta_profile_window_sum</code></td>
+<td><code>(int, int)</code></td>
+<td><code>window_start</code> / <code>window_end</code></td>
+<td><code>(logits[:, b] − logits[:, a])[:, start:end].sum(-1)</code></td>
+</tr>
+</tbody>
+</table>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-45-1" name="__codelineno-45-1" href="#__codelineno-45-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">cerberus.interpret</span><span class="w"> </span><span class="kn">import</span> <span class="n">AttributionTarget</span>
+<a id="__codelineno-45-2" name="__codelineno-45-2" href="#__codelineno-45-2"></a>
+<a id="__codelineno-45-3" name="__codelineno-45-3" href="#__codelineno-45-3"></a><span class="c1"># Single-channel: total log-counts of channel 0 (the default BPNet target).</span>
+<a id="__codelineno-45-4" name="__codelineno-45-4" href="#__codelineno-45-4"></a><span class="n">target</span> <span class="o">=</span> <span class="n">AttributionTarget</span><span class="p">(</span><span class="n">model</span><span class="o">=</span><span class="n">model</span><span class="p">,</span> <span class="n">reduction</span><span class="o">=</span><span class="s2">&quot;log_counts&quot;</span><span class="p">,</span> <span class="n">channels</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+<a id="__codelineno-45-5" name="__codelineno-45-5" href="#__codelineno-45-5"></a>
+<a id="__codelineno-45-6" name="__codelineno-45-6" href="#__codelineno-45-6"></a><span class="c1"># Method 1: channel 0 versus the mean of every other log-count head.</span>
+<a id="__codelineno-45-7" name="__codelineno-45-7" href="#__codelineno-45-7"></a><span class="n">ovr_target</span> <span class="o">=</span> <span class="n">AttributionTarget</span><span class="p">(</span>
+<a id="__codelineno-45-8" name="__codelineno-45-8" href="#__codelineno-45-8"></a>    <span class="n">model</span><span class="o">=</span><span class="n">multitask_model</span><span class="p">,</span>
+<a id="__codelineno-45-9" name="__codelineno-45-9" href="#__codelineno-45-9"></a>    <span class="n">reduction</span><span class="o">=</span><span class="s2">&quot;one_vs_rest_log_counts&quot;</span><span class="p">,</span>
+<a id="__codelineno-45-10" name="__codelineno-45-10" href="#__codelineno-45-10"></a>    <span class="n">channels</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span>
+<a id="__codelineno-45-11" name="__codelineno-45-11" href="#__codelineno-45-11"></a><span class="p">)</span>
+<a id="__codelineno-45-12" name="__codelineno-45-12" href="#__codelineno-45-12"></a>
+<a id="__codelineno-45-13" name="__codelineno-45-13" href="#__codelineno-45-13"></a><span class="c1"># Delta: log_counts_B − log_counts_A of a MultitaskBPNet.</span>
+<a id="__codelineno-45-14" name="__codelineno-45-14" href="#__codelineno-45-14"></a><span class="n">delta_target</span> <span class="o">=</span> <span class="n">AttributionTarget</span><span class="p">(</span>
+<a id="__codelineno-45-15" name="__codelineno-45-15" href="#__codelineno-45-15"></a>    <span class="n">model</span><span class="o">=</span><span class="n">multitask_model</span><span class="p">,</span>
+<a id="__codelineno-45-16" name="__codelineno-45-16" href="#__codelineno-45-16"></a>    <span class="n">reduction</span><span class="o">=</span><span class="s2">&quot;delta_log_counts&quot;</span><span class="p">,</span>
+<a id="__codelineno-45-17" name="__codelineno-45-17" href="#__codelineno-45-17"></a>    <span class="n">channels</span><span class="o">=</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">),</span>          <span class="c1"># (cond_a_idx, cond_b_idx)</span>
+<a id="__codelineno-45-18" name="__codelineno-45-18" href="#__codelineno-45-18"></a><span class="p">)</span>
+</code></pre></div>
+<p>The delta reductions are required for <strong>nonlinear</strong> attribution (DeepLIFT / DeepLIFTSHAP) on a difference target, where <code>attr(f_B) − attr(f_A) ≠ attr(f_B − f_A)</code>. For linear methods (ISM, TISM, plain gradients) the two coincide, so the delta wrapper is a convenience rather than a correctness requirement.</p>
+<p>Notes:</p>
+<ol>
+<li>Use the same <code>--seed</code> as training for comparable sampler behavior (<code>tools/train_*.py</code> defaults to <code>42</code>).</li>
+<li>For <code>peak</code> samplers, the script defaults to positive intervals only (<code>IntervalSampler</code> source).</li>
+<li>Attribution method is configurable via <code>--attribution-method</code>:</li>
+<li><code>integrated_gradients</code> (default, requires <code>captum</code>)</li>
+<li><code>ism</code> (forward-pass mutation deltas; can be expensive over full input length)</li>
+<li><code>tools/run_tfmodisco.py</code> can consume any compatible attribution NPZ, not just outputs from <code>tools/export_tfmodisco_inputs.py</code>.</li>
+<li><code>modisco motifs</code> expects NPZ key <code>arr_0</code>; export scripts should write NPZ in that format.</li>
+</ol>
+<h3 id="interpretation-metrics-and-estimators">Interpretation metrics and estimators<a class="headerlink" href="#interpretation-metrics-and-estimators" title="Permanent link">&para;</a></h3>
+<p><code>cerberus.interpret</code> calls Captum (gradients, Integrated Gradients) and
+tangermeme (DeepLIFT-SHAP, ISM, dinucleotide shuffles) on a condition or
+contrast readout. It adds the checks a map must pass (completeness, step and
+reference convergence, sign offset) and edit-panel metrics that separate model
+selectivity (occlusion) from gradient readability. See
+<a href="../interpret/">Interpretation</a>.</p>
+<h2 id="model-interpretation-tpcav">Model Interpretation (TPCAV)<a class="headerlink" href="#model-interpretation-tpcav" title="Permanent link">&para;</a></h2>
+<p><code>tools/run_tpcav.py</code> is a thin Cerberus adapter around the upstream
+<a href="https://github.com/seqcode/TPCAV"><code>tpcav</code></a> package.</p>
+<p>The current MVP intentionally supports only:</p>
+<ul>
+<li>single-task <code>BPNet</code></li>
+<li>sequence-only concepts (motif files)</li>
+<li>scalar targets wrapped through <code>AttributionTarget</code></li>
+</ul>
+<p>What the script does:</p>
+<ol>
+<li>Loads the checkpoint via <code>ModelEnsemble(fold=args.fold)</code> (same layout as
+   every other Cerberus inference tool).</li>
+<li>Pulls the fold-specific model out of the ensemble.</li>
+<li>Wraps it in <code>AttributionTarget</code> so upstream TPCAV sees a scalar-output <code>nn.Module</code>.</li>
+<li>Resolves Cerberus-friendly probe-layer aliases such as <code>tower_out</code>.</li>
+<li>Delegates concept construction, PCA fitting, CAV training, and HTML reporting to the upstream <code>tpcav</code> package.</li>
+</ol>
+<p>Prerequisites:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-46-1" name="__codelineno-46-1" href="#__codelineno-46-1"></a>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span><span class="s2">&quot;.[tpcav]&quot;</span>
+</code></pre></div>
+<p>Inspect available probe layers for a checkpoint:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-47-1" name="__codelineno-47-1" href="#__codelineno-47-1"></a>python<span class="w"> </span>tools/run_tpcav.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-47-2" name="__codelineno-47-2" href="#__codelineno-47-2"></a><span class="w">    </span>--run-dir<span class="w"> </span>models/my_bpnet/single-fold<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-47-3" name="__codelineno-47-3" href="#__codelineno-47-3"></a><span class="w">    </span>--fold<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-47-4" name="__codelineno-47-4" href="#__codelineno-47-4"></a><span class="w">    </span>--list-layers
+</code></pre></div>
+<p>Default BPNet probe-layer aliases:</p>
+<table>
+<thead>
+<tr>
+<th>Alias</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>initial_conv</code></td>
+<td>Initial sequence convolution (<code>iconv</code>)</td>
+</tr>
+<tr>
+<td><code>tower_block_0</code>, <code>tower_block_1</code>, ...</td>
+<td>Individual dilated residual blocks</td>
+</tr>
+<tr>
+<td><code>tower_out</code></td>
+<td>Final shared tower representation before the heads</td>
+</tr>
+<tr>
+<td><code>profile_head</code></td>
+<td>Profile readout convolution</td>
+</tr>
+<tr>
+<td><code>count_head</code></td>
+<td>Count readout dense layer</td>
+</tr>
+</tbody>
+</table>
+<p>For BPNet, <code>tower_out</code> is the recommended default:</p>
+<ul>
+<li><code>residual_pre-activation_conv</code> and <code>activated_residual_pre-activation_conv</code>:
+  <code>final_tower_relu</code></li>
+<li><code>residual_post-activation_conv</code>:
+  the last residual block output (<code>res_layers.&lt;last&gt;</code>)</li>
+</ul>
+<p>Run TPCAV on motif concepts:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-48-1" name="__codelineno-48-1" href="#__codelineno-48-1"></a>python<span class="w"> </span>tools/run_tpcav.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-48-2" name="__codelineno-48-2" href="#__codelineno-48-2"></a><span class="w">    </span>--run-dir<span class="w"> </span>models/my_bpnet/single-fold<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-48-3" name="__codelineno-48-3" href="#__codelineno-48-3"></a><span class="w">    </span>--fold<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-48-4" name="__codelineno-48-4" href="#__codelineno-48-4"></a><span class="w">    </span>--motif-file<span class="w"> </span>data/motifs/my_concepts.meme<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-48-5" name="__codelineno-48-5" href="#__codelineno-48-5"></a><span class="w">    </span>--motif-file-fmt<span class="w"> </span>meme<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-48-6" name="__codelineno-48-6" href="#__codelineno-48-6"></a><span class="w">    </span>--layer<span class="w"> </span>tower_out<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-48-7" name="__codelineno-48-7" href="#__codelineno-48-7"></a><span class="w">    </span>--target-mode<span class="w"> </span>log_counts<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-48-8" name="__codelineno-48-8" href="#__codelineno-48-8"></a><span class="w">    </span>--num-motif-insertions<span class="w"> </span><span class="m">4</span><span class="w"> </span><span class="m">8</span><span class="w"> </span><span class="m">16</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-48-9" name="__codelineno-48-9" href="#__codelineno-48-9"></a><span class="w">    </span>--num-samples-for-pca<span class="w"> </span><span class="m">10</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-48-10" name="__codelineno-48-10" href="#__codelineno-48-10"></a><span class="w">    </span>--num-samples-for-cav<span class="w"> </span><span class="m">1000</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-48-11" name="__codelineno-48-11" href="#__codelineno-48-11"></a><span class="w">    </span>--output-dir<span class="w"> </span>models/my_bpnet/single-fold/tpcav
+</code></pre></div>
+<p>Outputs:</p>
+<ul>
+<li><code>run_config.json</code>: Cerberus-side run metadata</li>
+<li><code>motif_auc_fscores.tsv</code>: saved when upstream TPCAV returns motif AUC/F-score summary</li>
+<li>upstream <code>cav_trainer.pt</code> artifacts (optional)</li>
+<li>upstream <code>report.html</code> (optional)</li>
+</ul>
+<p>Notes:</p>
+<ol>
+<li><code>tools/run_tpcav.py</code> requires the upstream <code>tpcav</code> Python package in the active environment.</li>
+<li>The script is deliberately thin: it does not reimplement concept generation or TCAV scoring.</li>
+<li>Large motif databases can create very long-running jobs because upstream TPCAV trains one CAV per motif concept.</li>
+</ol>
+<h2 id="next-steps">Next Steps<a class="headerlink" href="#next-steps" title="Permanent link">&para;</a></h2>
+<p>Once you have trained a model, you can use the prediction tools to evaluate it or generate genome-wide tracks.
+See <a href="../prediction/">Prediction (Inference)</a> for details on <code>ModelEnsemble</code>, <code>predict_intervals_batched</code>, and CLI tools like <code>tools/export_predictions.py</code>.</p>
+
+
+
+
+
+
+
+  
+    
+  
+  
+    
+  
+
+
+  <aside class="md-source-file">
+    
+      
+  <span class="md-source-file__fact">
+    <span class="md-icon" title="Last update">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
+    </span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 29, 2026 10:35:57 UTC">December 29, 2026</span>
+  </span>
+
+    
+    
+      
+  <span class="md-source-file__fact">
+    <span class="md-icon" title="Created">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M14.47 15.08 11 13V7h1.5v5.25l3.08 1.83c-.41.28-.79.62-1.11 1m-1.39 4.84c-.36.05-.71.08-1.08.08-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8c0 .37-.03.72-.08 1.08.69.1 1.33.32 1.92.64.1-.56.16-1.13.16-1.72 0-5.5-4.5-10-10-10S2 6.5 2 12s4.47 10 10 10c.59 0 1.16-.06 1.72-.16-.32-.59-.54-1.23-.64-1.92M18 15v3h-3v2h3v3h2v-3h3v-2h-3v-3z"/></svg>
+    </span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 23, 2025 16:55:00 UTC">December 23, 2025</span>
+  </span>
+
+    
+    
+    
+  </aside>
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href=".." class="md-footer__link md-footer__link--prev" aria-label="Previous: Home">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Home
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../workflow_map.html" class="md-footer__link md-footer__link--next" aria-label="Next: Workflow Map">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Workflow Map
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; Marcin Cieslik, University of Michigan
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.tabs.sticky", "navigation.sections", "navigation.top", "navigation.footer", "search.suggest", "search.highlight", "content.code.copy", "toc.integrate"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.d7400e89.min.js"></script>
+      
+        <script src="https://polyfill.io/v3/polyfill.min.js?features=es6"></script>
+      
+        <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+      
+    
+  </body>
+</html>
