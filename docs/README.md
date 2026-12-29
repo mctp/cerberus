@@ -16,9 +16,8 @@ An experiment is one configuration run by one entry, `tools/run_experiment.py`:
 python tools/run_experiment.py protocol.yaml model.yaml recipe.yaml --set run.dir=runs/x
 ```
 
-*   [**Experiment Components**](experiment_components.md): the architecture of an
-    experiment — the stages, the part each component plays, what it can be swapped for, and
-    what is built. Read this before changing anything.
+Before extending Cerberus, read the [architecture plan](experiment_components.md)
+for the stage boundaries, tool interface and model output contracts.
 
 ## User Guides
 

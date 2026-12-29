@@ -19,9 +19,9 @@ The files merge key by key, `--set key=value` overrides single values, `--dry-ru
 the configuration and checks every step without running anything, and `run.stages` picks
 which of preprocess, train, evaluate and interpret to run. Swapping a component is swapping a
 file or a value: another trunk, another objective, another readout for the attribution step.
-[Experiment Components](experiment_components.md) is the architecture: the stages, the parts
-of each stage, the options each part can be swapped for, and which of them exist. The example
-files under `examples/configs/` are one per part.
+Use the [workflow map](workflow_map.html) to find the corresponding files in
+`examples/configs/`. Check the [output contracts](experiment_components.md#output-contracts)
+when a model change also affects the loss, metrics or readout.
 
 The rest of this page is the library underneath that entry — the configuration objects, the
 datamodule and the Lightning module — which is what to read when writing a component or

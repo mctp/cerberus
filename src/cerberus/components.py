@@ -1,72 +1,12 @@
-"""Experiment components: which part of a run's design each configuration key belongs to.
+"""Compare experiments by the configuration keys that changed.
 
-A run is described by nine components. Two runs that differ in exactly one component form a
-single-component comparison; runs that differ in more are confounded. This module holds the
-component list, the table that maps every configuration key to its component, and the helpers that
-use the table to describe one run and to compare two.
+``COMPONENTS`` defines the comparison units. ``RULES`` assigns each dotted key to
+one or more units, the benchmark protocol, or ignored record metadata.
+``describe`` and ``diff`` reject unmapped keys. ``label`` reports changes to
+multiple units as confounded, including a change to both readout parts.
 
-The readout is two independent choices, so it is compared as two units, ``readout.quantity`` and
-``readout.basis``: which per-task output is read, and how the tasks are combined.
-
-=================  ==========================================================================
-Component          Options
-=================  ==========================================================================
-architecture       CNN, Pomeranian (``norm``: rms or group), Cherimoya; AlphaGenome 1 fine-tuning
-                   (``AlphaGenomeFinetune``)
-task_structure     shared trunk with one head per task, FiLM, independent (N single-task models
-                   stacked as one N-output model)
-tn5_bias           none, frozen, profile_only, fixed or adaptive bias count offset
-objective          profile + count, plus any combination of terms (softmax KL, cosine, PCA or
-                   lineage weighting, ...)
-recipe             optimizer, schedule, Base/Fine stages, checkpoint selection rule, augmentation
-pretraining        scratch, initialized from a checkpoint
-readout.quantity   output: log counts, profile window sum, predicted count window sum, profile
-                   shape; branch: total, accessibility (Tn5 bias branch left out) (score time)
-readout.basis      absolute, one-vs-rest, pairwise, lineage, PCA, custom rows (score time)
-attribution        saliency, Integrated Gradients, Expected IG, ISM, occlusion, DeepLIFT-SHAP
-                   (score time)
-seed               random seed
-=================  ==========================================================================
-
-Two further categories are not components:
-
-- ``protocol``: the data, genome and split a run is trained and scored on. A difference here means
-  the runs are not on the same benchmark, so no component label applies.
-- ``record``: provenance, names and logging options that cannot change a result.
-
-Keys are dotted paths into the configuration (``model_config.loss_args.alpha``). The table covers
-the experiment configuration of :mod:`cerberus.experiment` (``run.dir`` and ``run.stages`` are
-``record``, ``run.multi`` is ``protocol``, the settings of ``run.train`` that can change a result
-are ``recipe``; the steps of ``preprocess``, ``evaluate`` and ``interpret`` are ``protocol``,
-except the flags that choose the estimator and the readout of an ``interpret`` step),
-the library's own configuration (``hparams.yaml``, ``*_config.json``) and the normalized run
-configuration used for runs trained outside :func:`cerberus.train.train_single` (top-level
-``schema`` key, see :data:`RUN_CONFIG_SCHEMA`). The two score-time components are read from a
-``score_config`` block::
-
-    "score_config": {
-        "readout": {
-            "quantity": {"output": "log_counts", "branch": "accessibility"},
-            "basis": {"kind": "one_vs_rest", "row": "B_cell_vs_rest"},
-        },
-        "attribution": {"method": "expected_ig"},
-    }
-
-The ``quantity`` block is what :meth:`cerberus.quantity.Quantity.to_dict` writes, and the basis
-``kind`` is a :class:`cerberus.contrast.ContrastBasis` kind.
-
-The quantity and the Tn5 bias are linked: ``branch="accessibility"`` exists only on a model with a
-bias branch, and a model trained without one predicts accessibility as its total. Comparing a
-bias-factorized model with a no-bias model on ``branch="total"`` therefore compares two different
-quantities although the readout keys are equal.
-
-Example::
-
-    from cerberus.components import diff, label, unmapped
-
-    assert not unmapped(config_a)          # every key belongs somewhere
-    label(diff(config_a, config_b))        # 'single component: architecture'
-                                           # 'single component: readout.basis'
+See ``docs/workflow_map.html`` for component choices and ``docs/configuration.md``
+for examples of comparing runs.
 """
 
 from __future__ import annotations

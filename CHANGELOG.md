@@ -491,6 +491,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   be read without the Tn5 bias branch.
 
 ### Changed
+- Made the [workflow map](docs/workflow_map.html) the main guide to experiment
+  components. The architecture plan now focuses on stage boundaries, tool and
+  model output contracts, and rules for extending Cerberus.
 - Differential trainers share the Phase 2 contrast and pseudocount settings.
   ChromBPNet relies on the bias freeze for DDP strategy selection. BPNet
   handles the unused profile head in its count-only phase.

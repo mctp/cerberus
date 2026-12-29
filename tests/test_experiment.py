@@ -1,9 +1,8 @@
 """Tests for ``cerberus.experiment`` and ``tools/run_experiment.py``: one experiment, from
 preprocessing to interpretation, as one configuration.
 
-- the swap matrix: every combination of accessibility trunk, Tn5 bias option and objective that
-  ``docs/experiment_components.md`` marks as implemented builds from configuration alone and
-  runs a forward and a backward pass;
+- the swap matrix builds each combination of trunk, task structure, Tn5 bias and objective
+  defined below from configuration alone and runs a forward and a backward pass;
 - loading: files merge, ``--set`` replaces, references resolve, unknown keys and malformed
   steps are rejected, stages are selected;
 - steps: a step of the configuration becomes the command line of an existing tool;

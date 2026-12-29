@@ -6,12 +6,13 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 
 ## Documentation
 
+- [Workflow Map](https://mctp.github.io/cerberus/workflow_map.html)
 - [Home](https://mctp.github.io/cerberus/)
 - [Overview](https://mctp.github.io/cerberus/overview/)
 - [Quick Start](https://mctp.github.io/cerberus/usage/)
 - [Workflow](https://mctp.github.io/cerberus/workflow/)
 - [Configuration](https://mctp.github.io/cerberus/configuration/)
-- [Experiment Components](https://mctp.github.io/cerberus/experiment_components/)
+- [Architecture Plan](https://mctp.github.io/cerberus/experiment_components/)
 - [Samplers](https://mctp.github.io/cerberus/samplers/)
 - [Core Components](https://mctp.github.io/cerberus/components/)
 - [Prediction](https://mctp.github.io/cerberus/prediction/)

@@ -41,65 +41,52 @@ new_cerberus = cerberus_config.model_copy(
 
 ## Experiment components
 
-`cerberus.components` assigns every configuration key to one of nine experiment components, so two runs
-can be compared component by component. The readout is two independent choices and is compared as two
-units, `readout.quantity` and `readout.basis`. [Experiment Components](experiment_components.md) is the
-architecture plan: it marks which of the options below are implemented, gives the configuration keys that
-select each one, and describes `tools/run_experiment.py`, which runs an experiment from one configuration.
+Use the [workflow map](workflow_map.html) to choose components and the
+[output contracts](experiment_components.md#output-contracts) to check compatibility.
 
-| Component | Options |
-|---|---|
-| `architecture` | CNN, Pomeranian (`norm`: rms or group), Cherimoya; AlphaGenome 1 fine-tuning (`AlphaGenomeFinetune`) |
-| `task_structure` | shared trunk with one head per task, FiLM, independent (N single-task models stacked) |
-| `tn5_bias` | none, frozen, profile_only |
-| `objective` | profile + count, plus any combination of terms (softmax KL, cosine, PCA or lineage weighting) |
-| `recipe` | optimizer, schedule, Base/Fine stages, checkpoint selection rule, augmentation |
-| `pretraining` | scratch, initialized from a checkpoint |
-| `readout.quantity` | which per-task output is read. `output`: log counts, profile window sum, predicted count window sum, profile shape; `branch`: total, or accessibility (Tn5 bias branch left out). Score time |
-| `readout.basis` | how the tasks are combined, a [`ContrastBasis`](interpret.md) kind: absolute, one-vs-rest, pairwise, lineage, PCA, custom rows. Score time |
-| `attribution` | saliency, Integrated Gradients, Expected IG, ISM, occlusion, DeepLIFT-SHAP (score time) |
-| `seed` | random seed |
-
-Keys that are not a component go to `protocol` (data, genome, split: a difference means the runs are not
-on the same benchmark) or `record` (names, provenance, logging; ignored when comparing).
+To compare two runs, pass nested dictionaries to `cerberus.components`. These can be
+experiment configurations, saved `hparams.yaml` or `*_config.json` contents, or normalized
+run configurations with `"schema": "cerberus.run_config/0"`.
 
 ```python
 from cerberus.components import describe, diff, label, unmapped
 
-assert unmapped(config_a) == []        # every key has a component
-describe(config_a)["objective"]        # {'model_config.loss_args.alpha': 14.57, ...}
-label(diff(config_a, config_b))        # 'single component: architecture'
-                                       # 'confounded: architecture + recipe'
-                                       # 'single component: readout.basis'
+a = {"model_config": {"loss_args": {"alpha": 1.0}}}
+b = {"model_config": {"loss_args": {"alpha": 2.0}}}
+
+assert unmapped(a) == []
+describe(a)["objective"]  # {'model_config.loss_args.alpha': 1.0}
+label(diff(a, b))         # 'single component: objective'
 ```
 
-The two score-time components are read from a `score_config` block:
+`describe` and `diff` reject unmapped keys and ignore `record` metadata such as log paths.
+They track `protocol` changes such as different targets or splits separately. A key can
+affect several choices. For example, changing `model_config.model_cls` counts as a change
+to architecture, task structure and Tn5 bias, so `label` reports a confounded comparison.
+
+In a normalized run, `score_config` records the readout and attribution method.
 
 ```json
-"score_config": {
-  "readout": {
-    "quantity": {"output": "log_counts", "branch": "accessibility"},
-    "basis": {"kind": "one_vs_rest", "row": "B_cell_vs_rest"}
-  },
-  "attribution": {"method": "expected_ig"}
+{
+  "score_config": {
+    "readout": {
+      "quantity": {"output": "log_counts", "branch": "accessibility"},
+      "basis": {"kind": "one_vs_rest", "row": "B_cell_vs_rest"}
+    },
+    "attribution": {"method": "expected_ig"}
+  }
 }
 ```
 
-The `quantity` block is what `cerberus.Quantity.to_dict()` writes (see
-[Quantities](interpret.md#quantities)) and the basis `kind` is a `cerberus.ContrastBasis` kind.
-Changing both readout parts is reported as `confounded: readout.quantity + readout.basis`. The quantity
-and the Tn5 bias are linked: `branch: accessibility` exists only on a model with a bias branch, and a
-model trained without one predicts accessibility as its total. Comparing a bias-factorized model with a
-no-bias model on `branch: total` therefore compares two different quantities although the readout keys
-are equal. `TARGET_REDUCTION_READOUT` writes each `AttributionTarget` reduction name as a
-(quantity output, basis kind) pair, e.g. `delta_profile_window_sum` is `profile_window_sum` on a
-`pairwise` basis.
+The [quantity](interpret.md#quantities) selects a value per task and the
+[contrast basis](interpret.md#contrast-bases) combines tasks. Changing both gives
+`confounded: readout.quantity + readout.basis`. `Quantity.to_dict()` writes the quantity
+block. `TARGET_REDUCTION_READOUT` maps each `AttributionTarget` reduction to its output
+and basis, such as `delta_profile_window_sum` to `profile_window_sum` and `pairwise`.
 
-Configurations are plain nested dicts: a saved `*_config.json` / `hparams.yaml`, or a normalized run
-configuration (`"schema": "cerberus.run_config/0"`) for runs trained outside `train_single`. A key no rule
-covers makes `describe` and `diff` raise, so a new option has to be assigned a component before it can be
-compared. A key that fixes several components at once, such as `model_config.model_cls` (trunk, task
-structure and bias wrapper), counts as a change to all of them.
+Check what each model predicts before comparing branches. A model without a bias branch
+predicts accessibility as its total. A bias-factorized model includes bias in its total,
+so equal `branch: total` settings can refer to different signals.
 
 ## GenomeConfig
 

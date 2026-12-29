@@ -23,7 +23,7 @@ NAV_PAGES = [
     ("Quick Start", "usage.md"),
     ("Workflow", "workflow.md"),
     ("Configuration", "configuration.md"),
-    ("Experiment Components", "experiment_components.md"),
+    ("Architecture Plan", "experiment_components.md"),
     ("Samplers", "samplers.md"),
     ("Core Components", "components.md"),
     ("Prediction", "prediction.md"),
@@ -158,6 +158,7 @@ def generate_llms_txt() -> str:
     # Documentation index
     out.append("## Documentation")
     out.append("")
+    out.append(f"- [Workflow Map]({SITE_URL}/workflow_map.html)")
     for title, filename in NAV_PAGES:
         out.append(f"- [{title}]({_page_url(filename)})")
     out.append("")

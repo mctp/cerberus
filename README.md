@@ -47,10 +47,10 @@ python tools/run_experiment.py \
     --set run.dir=runs/pomeranian_kl10
 ```
 
-`--dry-run` prints the configuration and checks the flags of every step without running
-anything. [`docs/experiment_components.md`](docs/experiment_components.md) is the
-architecture of an experiment: the stages, the part each component plays, what it can be
-swapped for, and what is built; `examples/configs/` holds one file per part.
+`--dry-run` prints the configuration and checks the flags of each Python step.
+Use the [workflow map](docs/workflow_map.html) to find components, example configurations
+and source files. The [architecture plan](docs/experiment_components.md) defines how
+stages and components fit together.
 
 ## Development
 
