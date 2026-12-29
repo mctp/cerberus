@@ -1,11 +1,12 @@
 import dataclasses
 import itertools
+import json
 import logging
 import re
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import torch
 import yaml
@@ -18,7 +19,7 @@ from cerberus.config import (
     ModelConfig,
 )
 from cerberus.dataset import CerberusDataset
-from cerberus.genome import create_genome_folds
+from cerberus.genome import create_genome_folds, partition_fingerprint, resolve_folds
 from cerberus.interval import Interval
 from cerberus.module import instantiate_model
 from cerberus.output import (
@@ -27,6 +28,7 @@ from cerberus.output import (
     aggregate_models,
     unbatch_modeloutput,
 )
+from cerberus.samplers import owning_fold
 
 logger = logging.getLogger(__name__)
 
@@ -51,13 +53,82 @@ def parse_hparams_config(path: str | Path) -> CerberusConfig:
 
 
 def find_latest_hparams(search_root: Path | str) -> Path:
-    """Find the most recently modified ``hparams.yaml`` under ``search_root``."""
+    """Find the most recently modified hparams.yaml under the given root."""
     root = Path(search_root)
     candidates = list(root.rglob("hparams.yaml"))
     if not candidates:
         raise FileNotFoundError(f"No hparams.yaml found in {root}")
     candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
     return candidates[0]
+
+
+def trained_folds(run_dir: Path, fold: int | None = None) -> list[int | str]:
+    """The trained folds of a run directory, or ``[fold]`` when that fold is one of them.
+
+    Raises:
+        FileNotFoundError: If ``run_dir`` has no ``ensemble_metadata.yaml``.
+        ValueError: If ``fold`` is not a trained fold of the run.
+    """
+    metadata = run_dir / "ensemble_metadata.yaml"
+    if not metadata.is_file():
+        raise FileNotFoundError(
+            f"{metadata} not found: {run_dir} is not a run directory"
+        )
+    # A legacy ensemble can have a named fold such as "single".
+    record = cast(dict[str, list[int | str]], yaml.safe_load(metadata.read_text()))
+    trained = [int(i) if str(i).isdigit() else i for i in record["folds"]]
+    if fold is None:
+        return trained
+    if fold not in trained:
+        raise ValueError(f"--fold {fold} is not a trained fold of {run_dir}: {trained}")
+    return [fold]
+
+
+def _fold_version(directory: Path) -> tuple[Path, dict[str, str] | None]:
+    """Resolve the exported version once for prediction, reports and comparisons."""
+    logs = directory / "lightning_logs"
+    receipt = directory / "model.json"
+    if receipt.is_file():
+        export = json.loads(receipt.read_text())
+        return logs / export["version"], export
+    latest = max(
+        logs.glob("version_*/hparams.yaml"),
+        key=lambda p: int(p.parent.name.removeprefix("version_")),
+        default=None,
+    )
+    return (latest or find_latest_hparams(directory)).parent, None
+
+
+def fold_log_dir(directory: Path) -> Path:
+    """Lightning log directory of the fold's published model."""
+    return _fold_version(directory)[0]
+
+
+def load_fold_config(
+    directory: Path, *, expected_genome: GenomeConfig | None = None
+) -> CerberusConfig:
+    """Read the configuration that produced model.pt, even during an extension.
+
+    A published version records its original partition. For an older model,
+    compare the genome in hparams to the requested split when one is given.
+    """
+    logs, export = _fold_version(directory)
+    config = parse_hparams_config(logs / "hparams.yaml")
+    if export is not None:
+        original = export["partition_fingerprint"]
+    else:
+        if expected_genome is None:
+            return config
+        source = config.genome_config
+        original = partition_fingerprint(
+            source.chrom_sizes, source.fold_type, source.fold_args
+        )
+    genome = expected_genome or config.genome_config
+    if original != partition_fingerprint(
+        genome.chrom_sizes, genome.fold_type, genome.fold_args
+    ):
+        raise ValueError(f"Genome partition differs from the model in {directory}")
+    return config
 
 
 def _parse_val_loss(path: Path) -> float:
@@ -201,23 +272,6 @@ class ModelEnsemble(nn.ModuleDict):
         if not path.is_dir():
             raise ValueError(f"checkpoint_path must be a directory: {path}")
 
-        # Resolve configuration. When a specific fold is requested, prefer the
-        # hparams.yaml inside that fold's directory (train_multi writes
-        # fold-specific test_fold / val_fold values there); fall back to the
-        # latest hparams under the root if the fold-specific one is absent
-        # (e.g. single-fold train_single layout with no fold_N subdir).
-        hparams_search_root: Path = path
-        if fold is not None:
-            fold_dir_candidate = path / f"fold_{fold}"
-            if fold_dir_candidate.is_dir():
-                try:
-                    find_latest_hparams(fold_dir_candidate)
-                    hparams_search_root = fold_dir_candidate
-                except FileNotFoundError:
-                    pass
-        hparams_path = find_latest_hparams(hparams_search_root)
-        self.cerberus_config: CerberusConfig = parse_hparams_config(hparams_path)
-
         overrides = {}
         if model_config is not None:
             overrides["model_config_"] = model_config
@@ -225,20 +279,59 @@ class ModelEnsemble(nn.ModuleDict):
             overrides["data_config"] = data_config
         if genome_config is not None:
             overrides["genome_config"] = genome_config
-        if overrides:
-            self.cerberus_config = self.cerberus_config.model_copy(update=overrides)
+
+        # Published folds can have distinct fitted model settings. Resolve each
+        # from its own export before loading weights, keeping a single routing split.
+        configs: dict[int | str, CerberusConfig] = {}
+        splits: dict[str, tuple[int, int]] = {}
+        indices = []
+        if (path / "ensemble_metadata.yaml").is_file():
+            indices = trained_folds(path, fold)
+            routing = None
+            for index in indices:
+                directory = path / f"fold_{index}"
+                if (directory / "model.json").is_file() or any(
+                    directory.rglob("hparams.yaml")
+                ):
+                    config = load_fold_config(directory, expected_genome=routing)
+                    if routing is None:
+                        routing = config.genome_config
+                    if config.genome_config.fold_args.get("test_fold") is not None:
+                        splits[str(index)] = resolve_folds(config.genome_config)
+                    configs[index] = config.model_copy(update=overrides)
+        if configs:
+            self.cerberus_config = next(iter(configs.values()))
+        else:
+            # Old runs may only have one shared hparams.yaml at the root.
+            self.cerberus_config = load_fold_config(path).model_copy(update=overrides)
+        for index in indices:
+            configs.setdefault(index, self.cerberus_config)
 
         model_config = self.cerberus_config.model_config_
         data_config = self.cerberus_config.data_config
         genome_config = self.cerberus_config.genome_config
 
         loader = _ModelManager(
-            path, model_config, data_config, genome_config, device, fold=fold
+            path,
+            model_config,
+            data_config,
+            genome_config,
+            device,
+            fold=fold,
+            configs=configs,
         )
         models, folds = loader.load_models_and_folds()
 
         super().__init__(models)
         self.folds = folds
+        # Shared legacy hparams have no per-model split. Only those use rotation.
+        self._splits = {
+            key: splits[key]
+            if key in splits
+            else resolve_folds({"k": len(folds)}, int(key))
+            for key in models
+            if folds and key.isdecimal()
+        }
         self.device = device
 
     def _resolve_use_folds(self, use_folds: list[str] | None) -> list[str]:
@@ -276,7 +369,7 @@ class ModelEnsemble(nn.ModuleDict):
             intervals (list[Interval] | None): Optional list of genomic intervals corresponding to
                 the inputs in `x`. Used to determine which fold-specific models to execute.
                 If provided, must have the same length as the batch dimension of `x`.
-                If None, all models matching `use_folds` are executed.
+                If None, all loaded models run without interval routing.
             use_folds (list[str] | None): List of fold roles to include in the ensemble. Allowed values
                 are 'train', 'test', 'val'. Defaults to None (resolves based on ensemble size).
             aggregation (str): Strategy for aggregating model outputs.
@@ -291,8 +384,6 @@ class ModelEnsemble(nn.ModuleDict):
             RuntimeError: If no models are selected for execution.
             ValueError: If `aggregation` is invalid or if `intervals` are missing when required.
         """
-        use_folds = self._resolve_use_folds(use_folds)
-
         # 1. Run models -> list[ModelOutput] (one per model, batched)
         batch_outputs, masks = self._forward_models(x, intervals, use_folds)
 
@@ -335,46 +426,24 @@ class ModelEnsemble(nn.ModuleDict):
             f"Unknown aggregation mode: {aggregation} (supported: 'model', 'interval+model')"
         )
 
-    def _get_partitions_for_interval(self, interval: Interval) -> set[int]:
-        """Return the set of fold partition indices that contain *interval*.
-
-        Queries each fold's InterLap tree.  Returns an empty set when no
-        partition matches (e.g. chromosome not in any fold map).
-        """
-        partitions: set[int] = set()
-        for fold_idx, fold_map in enumerate(self.folds):
-            if interval.chrom in fold_map:
-                if any(
-                    fold_map[interval.chrom].find((interval.start, interval.end - 1))
-                ):
-                    partitions.add(fold_idx)
-        return partitions
-
-    def _partitions_to_model_indices(
-        self, partitions: set[int], use_folds: list[str]
-    ) -> set[int]:
-        """Map partition indices to model indices using the fold rotation.
-
-        The rotation logic assumes:
-        - Model *i* treats Partition *i* as TEST.
-        - Model *i* treats Partition *(i+1) % k* as VAL.
-        """
-        model_indices: set[int] = set()
-        n_folds = len(self.folds)
-        if n_folds == 0:
-            return model_indices
-        for p_idx in partitions:
-            if "test" in use_folds:
-                model_indices.add(p_idx)
-            if "val" in use_folds:
-                model_indices.add((p_idx - 1) % n_folds)
-            if "train" in use_folds:
-                test_model = p_idx
-                val_model = (p_idx - 1) % n_folds
-                for i in range(n_folds):
-                    if i != test_model and i != val_model:
-                        model_indices.add(i)
-        return model_indices
+    def _models_for_interval(self, interval: Interval, roles: list[str]) -> list[str]:
+        """Route by the same unique center owner used when building the datasets."""
+        owner = owning_fold(self.folds, interval.chrom, interval.start, interval.end)
+        if owner is None:
+            raise ValueError(f"No fold owns the center of {interval}")
+        keys = []
+        for key, (test, val) in self._splits.items():
+            if (
+                (owner == test and "test" in roles)
+                or (owner == val and "val" in roles)
+                or (owner not in (test, val) and "train" in roles)
+            ):
+                keys.append(key)
+        if not keys:
+            raise ValueError(
+                f"No trained model for {roles} at {interval} (fold {owner})"
+            )
+        return keys
 
     def _forward_models(
         self,
@@ -384,7 +453,7 @@ class ModelEnsemble(nn.ModuleDict):
     ) -> tuple[list[ModelOutput], list[torch.Tensor] | None]:
         """Run the forward pass, routing each sample to the correct fold models.
 
-        When *intervals* are provided and the ensemble has multiple folds,
+        When *intervals* are provided and a subset of roles is requested,
         each sample is routed to its fold-appropriate model(s) based on its
         interval.  Models that do not see a given sample produce zeros for
         that position, and a boolean mask is returned so the caller can
@@ -401,12 +470,16 @@ class ModelEnsemble(nn.ModuleDict):
             model (full-batch shaped) and *masks* is a parallel list of
             ``(B,)`` bool tensors indicating which samples each model
             contributed to.  *masks* is ``None`` when every model sees
-            every sample (no intervals, single model, or no folds).
+            every sample (no intervals, all roles, or no folds).
         """
         use_folds = self._resolve_use_folds(use_folds)
         batch_size = x.shape[0]
 
-        if not intervals or not self.folds:
+        if (
+            not intervals
+            or not self.folds
+            or {"train", "val", "test"} <= set(use_folds)
+        ):
             # No routing needed — run all models on full batch
             batch_outputs = []
             with torch.no_grad():
@@ -416,36 +489,17 @@ class ModelEnsemble(nn.ModuleDict):
 
         # -- Per-sample routing --
         # Map each model index to the list of sample indices it should process
-        model_to_samples: dict[int, list[int]] = defaultdict(list)
-
+        model_to_samples: dict[str, list[int]] = defaultdict(list)
         for i, interval in enumerate(intervals):
-            partitions = self._get_partitions_for_interval(interval)
-            model_indices = self._partitions_to_model_indices(partitions, use_folds)
-            if not model_indices:
-                # No matching fold — fall back to all models for this sample.
-                # Common cause: interval is on a chromosome absent from the
-                # fold maps.  Could also indicate a fold configuration gap.
-                logger.debug(
-                    "No fold partition matched interval %s; "
-                    "falling back to all models for this sample.",
-                    interval,
-                )
-                for key in self:
-                    model_indices.add(int(key))
-            for m_idx in model_indices:
-                model_to_samples[m_idx].append(i)
+            for key in self._models_for_interval(interval, use_folds):
+                model_to_samples[key].append(i)
 
         # -- Run each model on its sub-batch and scatter back --
         batch_outputs: list[ModelOutput] = []
         masks: list[torch.Tensor] = []
 
         with torch.no_grad():
-            for m_idx in sorted(model_to_samples):
-                key = str(m_idx)
-                if key not in self:
-                    continue
-
-                sample_indices = model_to_samples[m_idx]
+            for key, sample_indices in model_to_samples.items():
                 idx_tensor = torch.tensor(
                     sample_indices, device=x.device, dtype=torch.long
                 )
@@ -481,13 +535,6 @@ class ModelEnsemble(nn.ModuleDict):
                 mask = torch.zeros(batch_size, dtype=torch.bool, device=x.device)
                 mask[idx_tensor] = True
                 masks.append(mask)
-
-        if not batch_outputs:
-            # No models matched any sample — fall back to all models, no routing
-            with torch.no_grad():
-                for model in self.values():
-                    batch_outputs.append(model(x))
-            return batch_outputs, None
 
         return batch_outputs, masks
 
@@ -716,6 +763,7 @@ class _ModelManager:
         genome_config: GenomeConfig,
         device: torch.device,
         fold: int | None = None,
+        configs: dict[int | str, CerberusConfig] | None = None,
     ):
         self.checkpoint_path = Path(checkpoint_path)
         self.model_config = model_config
@@ -725,22 +773,10 @@ class _ModelManager:
 
         self.cache: dict[str, nn.Module] = {}
 
-        # Parse metadata
-        meta_path = self.checkpoint_path / "ensemble_metadata.yaml"
-
-        with open(meta_path) as f:
-            meta = yaml.safe_load(f)
-            all_folds = meta.get("folds", [])
-
-        if fold is not None:
-            if fold not in all_folds:
-                raise ValueError(
-                    f"fold={fold} is not present in ensemble_metadata.yaml "
-                    f"(available folds: {all_folds})"
-                )
-            self.fold_indices = [fold]
-        else:
-            self.fold_indices = all_folds
+        self.fold_indices = (
+            list(configs) if configs else trained_folds(self.checkpoint_path, fold)
+        )
+        self.configs = {f"fold_{i}": c for i, c in (configs or {}).items()}
 
         # Create fold mappings for routing
         self.folds = create_genome_folds(
@@ -782,9 +818,10 @@ class _ModelManager:
         if key in self.cache:
             return self.cache[key]
 
+        config = self.configs.get(key)
         model = instantiate_model(
-            model_config=self.model_config,
-            data_config=self.data_config,
+            model_config=config.model_config_ if config else self.model_config,
+            data_config=config.data_config if config else self.data_config,
         )
         checkpoint_path = load_backbone_weights_from_fold_dir(
             model=model,

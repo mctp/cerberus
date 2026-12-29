@@ -294,11 +294,10 @@ python tools/run_experiment.py ... --dry-run
 - **Folds.** One invocation trains one fold into `fold_<test_fold>/`; another fold of the same
   experiment can be trained into the same run directory. For another fold, change `test_fold`
   and `val_fold` together, or leave `val_fold` out, and the fold after the test fold
-  validates. Keep to that rule: equal folds are refused, because the checkpoint would be
-  selected on the test fold, and any other validation fold trains with a warning, because
-  the tools that read a run directory by fold role assume the rule (`ModelEnsemble`) and
-  would count training intervals as held out. `run.multi` trains every fold in turn, by the
-  same rule. The later stages choose what they read with their tools' own flags: `fold`
+  validates. Any distinct validation fold is valid. With more than one fold,
+  using the same fold for selection and testing is refused. `run.multi` rotates
+  validation to the next fold. `ModelEnsemble` matches each interval's centre
+  to the actual split saved by each model. The later stages choose what they read with their tools' own flags: `fold`
   takes a fold index, `use-folds` takes roles (`test`, `val`, `train`).
 
 ## The tool contract

@@ -1,7 +1,10 @@
 import gzip
+import hashlib
 import heapq
+import json
 import logging
 from collections.abc import Callable, Mapping
+from functools import lru_cache
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
@@ -206,6 +209,34 @@ def create_genome_config(
         fold_type=fold_type,
         fold_args=fold_args_resolved,
     )
+
+
+@lru_cache(maxsize=8)
+def _bed_digest(path: Path, revision: tuple[int, ...]) -> bytes:
+    """Hash an unchanged partition BED once across folds and training checks."""
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").digest()
+
+
+def partition_fingerprint(
+    chrom_sizes: dict[str, int], fold_type: str, fold_args: dict[str, Any]
+) -> str:
+    """Identify the inputs that assign genomic positions to folds.
+
+    Chromosome partitioning breaks length ties by input order. BED partitioning
+    uses the file contents and filters by the chromosomes in the assembly.
+    """
+    if fold_type == "chrom_partition":
+        sizes = sorted(chrom_sizes.items(), key=lambda item: -item[1])
+    else:
+        sizes = sorted(chrom_sizes.items())
+    digest = hashlib.sha256(json.dumps((fold_type, fold_args["k"], sizes)).encode())
+    if fold_type == "bed_partition":
+        path = Path(fold_args["path"]).resolve()
+        stat = path.stat()
+        revision = (stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+        digest.update(_bed_digest(path, revision))
+    return digest.hexdigest()
 
 
 def resolve_folds(

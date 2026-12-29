@@ -112,7 +112,7 @@ def test_model_manager_fold_set_filters_to_one(_mock_folds, tmp_path):
 @patch("cerberus.model_ensemble.create_genome_folds", return_value=[])
 def test_model_manager_fold_missing_raises(_mock_folds, tmp_path):
     _write_meta(tmp_path, [0, 1, 2])
-    with pytest.raises(ValueError, match="fold=7 is not present"):
+    with pytest.raises(ValueError, match="--fold 7 is not a trained fold"):
         _ModelManager(
             tmp_path,
             model_config=MagicMock(),

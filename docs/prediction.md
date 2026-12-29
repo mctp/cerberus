@@ -8,10 +8,21 @@ Prediction in Cerberus involves applying a trained model (or ensemble of models)
 The `ModelEnsemble` class is the central entry point for prediction. It:
 1.  **Loads Models**: Automatically detects single-fold or multi-fold model directories and loads weights. Prefers clean `model.pt` state dicts (faster, no prefix stripping) and falls back to Lightning `.ckpt` checkpoints for backward compatibility.
 2.  **Manages Folds**: Identifies which model to run for a given genomic interval based on cross-validation fold definitions.
-    *   **Rotation Logic**: Cerberus assumes a standard rotation where Model `i` uses Partition `i` as Test and Partition `(i+1)%k` as Validation.
-    *   If you request `use_folds=["test"]`, the ensemble selects Model `i` for intervals falling in Partition `i`.
+    *   For role-based predictions with intervals, the centre determines the owning partition. With a split at 1000, [822, 1078) belongs only to the partition containing 950.
+    *   `use_folds=["test"]` selects models that held out that partition for testing. `["val"]` uses each model's saved validation fold, including explicit overrides.
+    *   If no partition owns the centre or no model matches the requested role, prediction raises an error. Requesting all three roles runs every model.
 3.  **Aggregates**: Combines outputs from multiple models or overlapping intervals.
 4.  **Resolves Paths**: Handles path adjustments when models trained on one machine are loaded on another (see *Path Resolution*).
+
+The ensemble uses `cerberus.trained_folds(run_dir)` to select the
+published models. Each fold reads its own exported configuration with
+`cerberus.load_fold_config`. A later interrupted attempt can leave a new
+`hparams.yaml` without replacing the published weights. In that case the
+loader uses the version recorded by `model.json`. The ensemble's shared
+`cerberus_config` comes from the first selected configuration. Models keep
+their individual fitted settings. Older runs without per-fold configurations
+use the standard rotation from a shared configuration. Custom validation folds
+cannot be recovered from that layout.
 
 ### Aggregation Strategies
 When multiple models predict on the same interval, or when tiling produces overlapping predictions, Cerberus needs to merge them.

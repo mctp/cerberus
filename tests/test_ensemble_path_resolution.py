@@ -25,7 +25,10 @@ def test_train_single_updates_metadata(tmp_path):
     with (
         patch("cerberus.train.CerberusDataModule"),
         patch("cerberus.train.instantiate"),
-        patch("cerberus.train._train"),
+        patch(
+            "cerberus.train._train",
+            side_effect=lambda **kw: (kw["root_dir"] / "model.pt").touch(),
+        ),
     ):
         root_dir = tmp_path / "exp"
         gc = _make_genome_config(k=5)

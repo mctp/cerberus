@@ -33,6 +33,7 @@ from .genome import (
     create_human_genome_config,
     create_mouse_genome_config,
     fold_bed_path,
+    partition_fingerprint,
     standard_chrom_sizes,
 )
 from .interpret import (
@@ -86,6 +87,7 @@ from .metrics import (
     OneVsRestLogCountsMetrics,
     PerTaskPearsonCorrCoef,
 )
+from .model_ensemble import fold_log_dir, load_fold_config, trained_folds
 from .module import CerberusModule, instantiate, instantiate_model
 from .optim import (
     CompositeOptimizer,
@@ -179,6 +181,7 @@ __all__ = [
     "create_human_genome_config",
     "create_mouse_genome_config",
     "fold_bed_path",
+    "partition_fingerprint",
     "standard_chrom_sizes",
     # Download Utilities
     "download_dataset",
@@ -236,6 +239,9 @@ __all__ = [
     "input_revisions",
     "resolve_folds",
     "load_experiment",
+    "load_fold_config",
+    "fold_log_dir",
+    "trained_folds",
     "dump_experiment",
     "resolve_references",
     "experiment_config",

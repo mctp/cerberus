@@ -520,6 +520,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so existing imports keep working; the code itself is unchanged.
 
 ### Fixed
+- Ensembles select models by interval centre and each exported test and
+  validation split.
 - Training and training-only normalization default to validation after test,
   wrap at the last fold and reject identical folds when `k > 1`.
 - **A fold index outside the partition is rejected.**

@@ -381,6 +381,9 @@ stages around training, and the checks the entry runs before anything starts.
 `cerberus.fold_pairs(k)` returns the test and validation indices used by
 `run.multi`. With three folds these are `(0, 1)`, `(1, 2)` and `(2, 0)`.
 
+Use `cerberus.load_fold_config(Path("runs/demo/fold_0"))` to read the
+configuration of the exported weights during an extension.
+
 ### Choosing the fold partition
 
 Every `tools/train_*.py` script that builds its folds from the command line

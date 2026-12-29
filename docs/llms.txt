@@ -54,6 +54,7 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 - **`fold_bed_path()`** — Return the path to a packaged Borzoi cross-validation fold BED.
 - **`standard_chrom_sizes()`** — Keep the standard chromosomes of *species*, in karyotype order.
 - **`create_genome_config()`** — Creates a valid GenomeConfig by parsing the FASTA index.
+- **`partition_fingerprint()`** — Identify the inputs that assign genomic positions to folds.
 - **`resolve_folds()`** — The test and validation fold of a single-fold run.
 - **`create_genome_folds()`** — Creates genome folds based on the specified strategy.
 - **`create_human_genome_config()`** — Creates GenomeConfig from a downloaded bundle (specifically for human hg38).
@@ -303,7 +304,10 @@ Cerberus provides modular data loading for genomic intervals, DNA sequences (FAS
 ### `cerberus.model_ensemble`
 
 - **`parse_hparams_config()`** — Parse a ``hparams.yaml`` file into a validated :class:`CerberusConfig`.
-- **`find_latest_hparams()`** — Find the most recently modified ``hparams.yaml`` under ``search_root``.
+- **`find_latest_hparams()`** — Find the most recently modified hparams.yaml under the given root.
+- **`trained_folds()`** — The trained folds of a run directory, or ``[fold]`` when that fold is one of them.
+- **`fold_log_dir()`** — Lightning log directory of the fold's published model.
+- **`load_fold_config()`** — Read the configuration that produced model.pt, even during an extension.
 - **`select_best_checkpoint()`** — Select the best checkpoint by lowest val_loss in filename.
 - **`load_backbone_weights_from_checkpoint()`** — Load backbone weights from either a clean ``model.pt`` or Lightning ``.ckpt``.
 - **`load_backbone_weights_from_fold_dir()`** — Load a model from ``fold_dir`` by preferring ``model.pt`` then best ``.ckpt``.

@@ -212,7 +212,7 @@ def _mock_cerberus_config():
     mock_cfg.data_config.output_len = 100
     mock_cfg.data_config.output_bin_size = 1
     mock_cfg.data_config.input_len = 1000
-    mock_cfg.genome_config = MagicMock()
+    mock_cfg.genome_config = MagicMock(fold_args={"k": 2})
     mock_cfg.model_copy.return_value = mock_cfg
     return mock_cfg
 

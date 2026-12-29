@@ -37,34 +37,14 @@ class MockModel(nn.Module):
         return MockOutput(logits=torch.ones_like(x) * self.value)
 
 
-# Helper to create a mock fold map
 def create_mock_folds(intervals_per_fold):
+    from interlap import InterLap
+
     folds = []
     for intervals in intervals_per_fold:
         fold_map = {}
-        by_chrom = {}
         for chrom, start, end in intervals:
-            if chrom not in by_chrom:
-                by_chrom[chrom] = []
-            by_chrom[chrom].append((start, end))
-
-        for chrom, ints in by_chrom.items():
-            tree_mock = MagicMock()
-
-            def make_find(ints=ints):
-                def find(query_range):
-                    q_start, q_end = query_range
-                    matches = []
-                    for s, e in ints:
-                        if s < q_end and e > q_start:
-                            matches.append((s, e))
-                    return matches
-
-                return find
-
-            tree_mock.find.side_effect = make_find(ints)
-            fold_map[chrom] = tree_mock
-
+            fold_map.setdefault(chrom, InterLap()).add((start, end - 1))
         folds.append(fold_map)
     return folds
 
@@ -190,56 +170,21 @@ def test_forward_selection():
     assert cast(MockOutput, out).logits[0, 0, 0].item() == 1.0
 
 
-def test_get_partitions_for_interval():
-    # Fold 0 covers chr1:0-100, fold 1 covers chr1:100-200
-    folds = create_mock_folds([[("chr1", 0, 100)], [("chr1", 100, 200)]])
-    models = {"0": MockModel(0.0), "1": MockModel(1.0)}
-    ensemble = create_ensemble(models, folds)
-
-    # Interval in fold 0's region
-    assert ensemble._get_partitions_for_interval(Interval("chr1", 0, 50)) == {0}
-    # Interval in fold 1's region
-    assert ensemble._get_partitions_for_interval(Interval("chr1", 100, 150)) == {1}
-    # Unknown chromosome → empty
-    assert ensemble._get_partitions_for_interval(Interval("chrX", 0, 50)) == set()
-
-
-def test_get_partitions_for_interval_no_folds():
-    ensemble = create_ensemble({"0": MockModel(1.0)}, folds=[])
-    assert ensemble._get_partitions_for_interval(Interval("chr1", 0, 50)) == set()
-
-
-def test_partitions_to_model_indices_test():
-    folds = create_mock_folds([[("chr1", 0, 100)], [("chr1", 100, 200)]])
-    models = {"0": MockModel(0.0), "1": MockModel(1.0)}
-    ensemble = create_ensemble(models, folds)
-
-    # Partition 0, use_folds=["test"] → model 0
-    assert ensemble._partitions_to_model_indices({0}, ["test"]) == {0}
-    # Partition 1, use_folds=["test"] → model 1
-    assert ensemble._partitions_to_model_indices({1}, ["test"]) == {1}
-
-
-def test_partitions_to_model_indices_val():
-    folds = create_mock_folds([[("chr1", 0, 100)], [("chr1", 100, 200)]])
-    models = {"0": MockModel(0.0), "1": MockModel(1.0)}
-    ensemble = create_ensemble(models, folds)
-
-    # Partition 0, use_folds=["val"] → model (0-1)%2 = 1
-    assert ensemble._partitions_to_model_indices({0}, ["val"]) == {1}
-    # Partition 1, use_folds=["val"] → model (1-1)%2 = 0
-    assert ensemble._partitions_to_model_indices({1}, ["val"]) == {0}
-
-
-def test_partitions_to_model_indices_empty():
-    folds = create_mock_folds([[("chr1", 0, 100)], [("chr1", 100, 200)]])
-    ensemble = create_ensemble({"0": MockModel(0.0), "1": MockModel(1.0)}, folds)
-
-    # Empty partitions → empty model indices
-    assert ensemble._partitions_to_model_indices(set(), ["test"]) == set()
-    # No folds → empty regardless
-    ensemble_no_folds = create_ensemble({"0": MockModel(1.0)}, folds=[])
-    assert ensemble_no_folds._partitions_to_model_indices({0}, ["test"]) == set()
+def test_center_ownership_and_saved_validation_roles():
+    folds = create_mock_folds([[("chr1", 0, 100)], [("chr1", 100, 200)], [("chr1", 200, 300)]])
+    ensemble = create_ensemble({str(i): MockModel(float(i)) for i in range(3)}, folds)
+    x = torch.zeros(1, 1, 2)
+    spans = [Interval("chr1", 60, 110)]
+    # Center 85 is test for model 0, despite overlapping partition 1.
+    out = ensemble(x, intervals=spans, use_folds=["test"])
+    assert cast(MockOutput, out).logits[0, 0, 0].item() == 0
+    ensemble._splits = {"0": (0, 2), "1": (1, 0), "2": (2, 1)}
+    assert ensemble._models_for_interval(spans[0], ["val"]) == ["1"]
+    assert ensemble._models_for_interval(spans[0], ["train"]) == ["2"]
+    assert ensemble._models_for_interval(spans[0], ["test", "val"]) == ["0", "1"]
+    del ensemble._splits["1"]
+    with pytest.raises(ValueError, match="No trained model"):
+        ensemble(x, intervals=spans, use_folds=["val"])
 
 
 def test_forward_heterogeneous_batch():
@@ -322,20 +267,15 @@ def test_forward_homogeneous_batch_unchanged():
     assert logits[1, 0, 0].item() == pytest.approx(0.0)
 
 
-def test_forward_unknown_chrom_falls_back():
-    """Sample with unknown chrom falls back to all models."""
+def test_unassigned_regions_require_all_roles():
     folds = create_mock_folds([[("chr1", 0, 100)], [("chr1", 100, 200)]])
-    models = {"0": MockModel(0.0), "1": MockModel(1.0)}
-    ensemble = create_ensemble(models, folds)
-
+    ensemble = create_ensemble({"0": MockModel(0.0), "1": MockModel(1.0)}, folds)
     x = torch.zeros(1, 1, 2)
-    intervals = [Interval("chrX", 0, 50)]  # unknown chrom
-
-    out = ensemble(x, intervals=intervals, use_folds=["test"])
-    logits = cast(MockOutput, out).logits
-
-    # Falls back to all models averaged: (0.0 + 1.0) / 2 = 0.5
-    assert logits[0, 0, 0].item() == pytest.approx(0.5)
+    intervals = [Interval("chrX", 0, 50)]
+    with pytest.raises(ValueError, match="No fold owns"):
+        ensemble(x, intervals=intervals, use_folds=["test"])
+    out = ensemble(x, intervals=intervals, use_folds=["train", "val", "test"])
+    assert cast(MockOutput, out).logits[0, 0, 0].item() == pytest.approx(0.5)
 
 
 def test_forward_heterogeneous_3_folds():
@@ -397,16 +337,12 @@ def test_forward_heterogeneous_mixed_known_unknown_chroms():
     x = torch.zeros(3, 1, 2)
     intervals = [
         Interval("chr1", 0, 50),    # partition 0 → test=model0(0.0)
-        Interval("chrX", 0, 50),     # unknown → all models → mean(0, 1)=0.5
+        Interval("chrX", 0, 50),     # unknown → reject the held-out batch
         Interval("chr1", 100, 150),  # partition 1 → test=model1(1.0)
     ]
 
-    out = ensemble(x, intervals=intervals, use_folds=["test"])
-    logits = cast(MockOutput, out).logits
-
-    assert logits[0, 0, 0].item() == pytest.approx(0.0)
-    assert logits[1, 0, 0].item() == pytest.approx(0.5)
-    assert logits[2, 0, 0].item() == pytest.approx(1.0)
+    with pytest.raises(ValueError, match="No fold owns"):
+        ensemble(x, intervals=intervals, use_folds=["test"])
 
 
 def test_forward_heterogeneous_partial_overlap():
