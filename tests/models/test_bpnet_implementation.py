@@ -281,48 +281,33 @@ def test_decoupled_mse_metric():
 
 
 @pytest.mark.integration
-def test_bpnet_compilation():
+@pytest.mark.parametrize("backend", ["inductor", "aot_eager"])
+def test_bpnet_compilation(backend: str):
     if not hasattr(torch, "compile"):
         pytest.skip("torch.compile not available")
 
-    batch_size = 2
-    input_len = 1000
-    output_len = 800
-    filters = 8
-    n_dilated_layers = 2
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(42)
+        model = BPNet(
+            input_len=1000,
+            output_len=800,
+            filters=8,
+            n_dilated_layers=2,
+            input_channels=["A", "C", "G", "T"],
+            output_channels=["signal"],
+        ).eval()
+        x = torch.randn(2, 4, 1000, requires_grad=True)
 
-    model = BPNet(
-        input_len=input_len,
-        output_len=output_len,
-        filters=filters,
-        n_dilated_layers=n_dilated_layers,
-        input_channels=["A", "C", "G", "T"],
-        output_channels=["signal"],
-    )
-    model.eval()
-
-    x = torch.randn(batch_size, 4, input_len)
-    try:
-        compiled_model = torch.compile(model, fullgraph=True)
-        with torch.no_grad():
-            out = compiled_model(x)
-        assert out.logits.shape == (batch_size, 1, output_len)
-        assert out.log_counts.shape == (batch_size, 1)
-    except Exception as e:
-        if "GraphBreak" in str(e) or "Unsupported" in str(e):
-            pytest.fail(f"Graph break or unsupported operation detected: {e}")
-        else:
-            print(f"Compilation failed likely due to backend issues: {e}")
-            try:
-                compiled_model_eager = torch.compile(
-                    model, fullgraph=True, backend="aot_eager"
-                )
-                with torch.no_grad():
-                    compiled_model_eager(x)
-            except Exception as e2:
-                pytest.fail(
-                    f"Model failed to compile even with aot_eager (Graph Capture issue): {e2}"
-                )
+    eager = model(x)
+    compiled = torch.compile(model, fullgraph=True, backend=backend)
+    out = compiled(x)
+    assert out.logits.shape == (2, 1, 800)
+    assert out.log_counts.shape == (2, 1)
+    torch.testing.assert_close(out.logits, eager.logits)
+    torch.testing.assert_close(out.log_counts, eager.log_counts)
+    expected = torch.autograd.grad(eager.logits.mean() + eager.log_counts.mean(), x)
+    actual = torch.autograd.grad(out.logits.mean() + out.log_counts.mean(), x)
+    torch.testing.assert_close(actual, expected)
 
 
 @pytest.mark.integration

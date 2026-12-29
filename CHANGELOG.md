@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   best validation score across log versions for testing and model export.
 
 ### Internal development notes
+- Remove automatic deletion of pytest download caches. Exercise real VCF and
+  TSV scoring, compare BPNet compiled outputs and gradients with eager mode,
+  and keep sampler and plotting checks independent of unrelated skips.
 - Group tests by feature and add `unit`, `integration` and `real_data`
   selections. Move timing scripts to `benchmarks/` and small tracked inputs
   to `tests/fixtures/`. Keep the existing opt-ins and download locations.

@@ -1,6 +1,5 @@
 import logging
 import os
-import shutil
 from pathlib import Path
 
 import pytest
@@ -34,28 +33,12 @@ def cerberus_logger_state():
     logger.handlers, logger.propagate, logger.level = state
 
 
-def pytest_sessionfinish(session, exitstatus):
-    if os.environ.get("CERBERUS_PRUNE_DOWNLOADS"):
-        base_dir = get_base_dir()
-        print(f"\nPruning downloads from {base_dir}...")
-
-        for subdir in ["genome", "dataset"]:
-            d = base_dir / subdir
-            if d.exists():
-                print(f"Removing {d}")
-                shutil.rmtree(d)
-
-
-def get_base_dir():
-    return Path(os.environ.get("CERBERUS_DATA_DIR", "tests/data"))
-
-
 @pytest.fixture(scope="session")
 def real_data_dir() -> Path:
     """Gate both cached data and new downloads behind an explicit opt-in."""
     if "RUN_SLOW_TESTS" not in os.environ:
         pytest.skip("Set RUN_SLOW_TESTS=1 to use real data")
-    return get_base_dir()
+    return Path(os.environ.get("CERBERUS_DATA_DIR", "tests/data"))
 
 
 @pytest.fixture(scope="session")

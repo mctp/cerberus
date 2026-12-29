@@ -83,6 +83,8 @@ and checks the opt-in before accessing the cache. Other tests default to `unit`.
 Small version-controlled inputs live in `tests/fixtures/`. The real-data
 fixtures can download several GB into the ignored `genome/` and `dataset/`
 subdirectories of `tests/data/`. Set `CERBERUS_DATA_DIR` to use another cache.
+Pytest retains downloaded files for reuse. It never prunes these directories,
+even if an old shell sets `CERBERUS_PRUNE_DOWNLOADS`. Manage cache space manually.
 
 ## Benchmarks
 

@@ -240,22 +240,16 @@ def test_peak_sampler_folds(tmp_path, mock_fasta_simple):
     assert isinstance(val, MultiSampler)
     assert isinstance(test, MultiSampler)
 
-    # Check that they are not empty (assuming distribution allows)
-    # With 2 intervals and 2 folds:
-    # Fold 0: 0-50
-    # Fold 1: 50-100
-    # Interval 10-20 -> Fold 0 (Test)
-    # Interval 30-40 -> Fold 0 (Test)
-
-    # So Test should have 2 peaks + matching backgrounds
-    # Val should have 0
-    # Train should have 0
-
-    assert len(test.samplers[0]) == 2  # 2 peaks
-    assert len(test.samplers[1]) >= 0  # some backgrounds
-
-    assert len(val.samplers[0]) == 0
-    assert len(train.samplers[0]) == 0
+    # chr1 belongs entirely to the test fold. Its all-G sequence permits
+    # one complexity-matched background for each of the two peaks.
+    positives, backgrounds = test.samplers
+    assert len(positives) == len(backgrounds) == 2
+    assert all(
+        bg.end <= peak.start or bg.start >= peak.end
+        for bg in backgrounds
+        for peak in positives
+    )
+    assert len(val) == len(train) == 0
 
 
 # --- MultiSampler Tests ---

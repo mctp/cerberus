@@ -159,55 +159,40 @@ def test_nested_multi_sampler(peaks_bed, chrom_sizes, folds):
     assert len(train) + len(val) + len(test) == 15
 
 
-def test_resampling_determinism(chrom_sizes, folds, peaks_bed):
-    """
-    Test that resampling is deterministic with seeds.
-    """
-    # RandomSampler generates intervals in init and now DOES regenerate on resample (Dynamic).
+def test_random_sampler_replays_each_seed(chrom_sizes, folds):
     sampler = RandomSampler(chrom_sizes, 100, num_intervals=10, folds=folds, seed=42)
-    items1 = list(sampler)
+    initial = list(sampler)
     sampler.resample(seed=43)
-    items2 = list(sampler)
-    assert items1 != items2  # Should CHANGE
+    assert list(sampler) != initial
+    sampler.resample(seed=42)
+    assert list(sampler) == initial
 
-    # ScaledSampler DOES resample (subsampling/oversampling).
-    base_sampler = IntervalSampler(peaks_bed, chrom_sizes, 100, folds=folds)  # 5 items
-    scaled = ScaledSampler(base_sampler, num_samples=2, seed=42)
 
-    items_scaled_1 = list(scaled)
-
-    scaled.resample(seed=42)
-    items_scaled_2 = list(scaled)
-    assert items_scaled_1 == items_scaled_2  # Same seed -> Same result
-
+def test_scaled_sampler_replays_each_seed(chrom_sizes, folds, peaks_bed):
+    base = IntervalSampler(peaks_bed, chrom_sizes, 100, folds=folds)
+    scaled = ScaledSampler(base, num_samples=2, seed=42)
+    initial = list(scaled)
+    # Different seeds can legitimately select the same pair.
     scaled.resample(seed=43)
-    items_scaled_3 = list(scaled)
-    # Note: 5 choose 2 has 10 combinations. Collision is possible but unlikely enough for test.
-    # Or order might change.
-    # To be safe, check indices if possible, or just exact match.
-    # With 5 items, seed 42 vs 43 should almost certainly be different selections or order.
-    # If they happen to be same, this test might flake, but probability is low (1/10).
-    # We can use more samples/population to reduce flake risk if needed.
+    assert scaled.seed == 43
+    assert list(scaled) == list(ScaledSampler(base, num_samples=2, seed=43))
+    scaled.resample(seed=42)
+    assert list(scaled) == initial
 
-    # Let's assume it differs.
-    if items_scaled_1 == items_scaled_3:
-        pytest.skip("Random collision in sampling (flaky test)")
 
-    assert items_scaled_1 != items_scaled_3
-
-    # Verify MultiSampler propagates seeds
-    ms = MultiSampler([sampler], chrom_sizes, folds=[], exclude_intervals={}, seed=100)
-
-    ms.resample(seed=100)
-    m_items1 = list(ms)
-
-    ms.resample(seed=100)
-    m_items2 = list(ms)
-    assert m_items1 == m_items2
-
-    ms.resample(seed=101)
-    m_items3 = list(ms)
-    assert m_items1 != m_items3
+def test_multi_sampler_propagates_seed(chrom_sizes, folds):
+    child = RandomSampler(chrom_sizes, 100, num_intervals=10, folds=folds)
+    sampler = MultiSampler(
+        [child], chrom_sizes, folds=[], exclude_intervals={}, seed=100
+    )
+    sampler.resample(seed=100)
+    initial, child_seed = list(sampler), child.seed
+    sampler.resample(seed=101)
+    assert child.seed != child_seed
+    assert list(sampler) != initial
+    sampler.resample(seed=100)
+    assert child.seed == child_seed
+    assert list(sampler) == initial
 
 
 def test_create_sampler_errors(chrom_sizes, folds):

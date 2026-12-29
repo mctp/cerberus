@@ -30,7 +30,7 @@ from cerberus.predict_variants import (
     score_variants,
     score_variants_from_ensemble,
 )
-from cerberus.variants import Variant
+from cerberus.variants import Variant, load_variants, load_vcf
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 FASTA_PATH = FIXTURES / "test_variants.fa"
@@ -875,38 +875,40 @@ class TestMetricSanity:
 
 
 @pytest.mark.integration
-class TestFileIntegration:
-    """Test scoring from real VCF and TSV files."""
-
-    def test_score_from_vcf(self, fasta, sensitive_model):
-        """Score variants loaded from the test VCF fixture."""
-        from cerberus.variants import load_vcf
-
-        vcf_path = FIXTURES / "test_variants.vcf"
-        variants = list(load_vcf(vcf_path))
-        # Some variants may fail due to boundary issues with the tiny test FASTA
-        results = list(
-            score_variants(
-                model=sensitive_model,
-                variants=variants,
-                fasta=fasta,
-                input_len=20,
-            )
+@pytest.mark.parametrize("suffix", ["vcf", "tsv"])
+def test_score_variants_from_file(
+    suffix: str,
+    tmp_path: Path,
+    fasta: pyfaidx.Fasta,
+    sensitive_model: _SequenceSensitiveModel,
+    caplog: pytest.LogCaptureFixture,
+):
+    """Use 1-based file coordinates matched to the 104 bp chr1 fixture."""
+    path = tmp_path / f"variants.{suffix}"
+    if suffix == "vcf":
+        path.write_text(
+            "##fileformat=VCFv4.2\n"
+            "##contig=<ID=chr1,length=104>\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            "chr1\t41\tdel\tACGT\tA\t.\tPASS\t.\n"
+            "chr1\t49\tsnp\tA\tG\t.\tPASS\t.\n"
+            "chr1\t101\tedge\tA\tC\t.\tPASS\t.\n"
         )
-        # At least some should succeed (the FASTA is small, some may be out of bounds)
-        assert len(results) >= 0  # no crash is the main assertion
-
-    def test_score_from_tsv(self, fasta, sensitive_model):
-        """Score variants loaded from the test TSV fixture."""
-        from cerberus.variants import load_variants
-
-        variants = list(load_variants(FIXTURES / "test_variants.tsv"))
-        results = list(
-            score_variants(
-                model=sensitive_model,
-                variants=variants,
-                fasta=fasta,
-                input_len=20,
-            )
+        variants = load_vcf(path)
+    else:
+        path.write_text(
+            "chrom\tpos\tref\talt\tid\n"
+            "chr1\t41\tACGT\tA\tdel\n"
+            "chr1\t49\tA\tG\tsnp\n"
+            "chr1\t101\tA\tC\tedge\n"
         )
-        assert len(results) >= 0  # no crash is the main assertion
+        variants = load_variants(path)
+
+    results = list(score_variants(sensitive_model, variants, fasta, input_len=20))
+    assert [r.variant for r in results] == [
+        Variant("chr1", 40, "ACGT", "A", "del"),
+        Variant("chr1", 48, "A", "G", "snp"),
+    ]
+    assert all(r.effects["sad"].item() > 0 for r in results)
+    assert "chr1:100:A>C" in caplog.text
+    assert "extends beyond chromosome" in caplog.text

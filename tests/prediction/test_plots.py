@@ -1,5 +1,9 @@
+from __future__ import annotations
+
 import tempfile
 from pathlib import Path
+from types import ModuleType
+from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -20,11 +24,17 @@ from cerberus.plots import (
     save_count_scatter,
 )
 
+if TYPE_CHECKING:
+    from matplotlib.axes import Axes
+    from matplotlib.figure import Figure
+
+
 # ---------------------------------------------------------------------------
 # save_count_scatter unit tests
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("pyplot")
 def test_save_count_scatter_creates_file():
     rng = np.random.default_rng(0)
     preds = rng.standard_normal(100).astype(np.float32)
@@ -36,6 +46,7 @@ def test_save_count_scatter_creates_file():
         assert expected.exists()
 
 
+@pytest.mark.usefixtures("pyplot")
 def test_save_count_scatter_uses_custom_filename_prefix():
     """Non-default kwargs route to the configured output filename."""
     rng = np.random.default_rng(2)
@@ -44,7 +55,10 @@ def test_save_count_scatter_uses_custom_filename_prefix():
 
     with tempfile.TemporaryDirectory() as tmp_dir:
         save_count_scatter(
-            preds, targets, tmp_dir, epoch=1,
+            preds,
+            targets,
+            tmp_dir,
+            epoch=1,
             x_label="True delta log counts",
             y_label="Predicted delta log counts",
             title="Val delta log counts",
@@ -62,12 +76,8 @@ def test_save_count_scatter_skips_without_matplotlib():
     targets = rng.standard_normal(10).astype(np.float32)
 
     with tempfile.TemporaryDirectory() as tmp_dir:
-        with patch("builtins.__import__", side_effect=ImportError("no matplotlib")):
-            # Should not raise; silently skips
-            try:
-                save_count_scatter(preds, targets, tmp_dir, epoch=0)
-            except ImportError:
-                pass  # acceptable if the patch propagates -- no PNG should be created
+        with patch.dict("sys.modules", {"matplotlib.pyplot": None}):
+            save_count_scatter(preds, targets, tmp_dir, epoch=0)
         assert not (Path(tmp_dir) / "plots").exists()
 
 
@@ -147,6 +157,7 @@ def test_validation_step_populates_metric_state(_base_config):
 
 
 @pytest.mark.integration
+@pytest.mark.usefixtures("pyplot")
 def test_on_validation_epoch_end_saves_scatter(_base_config):
     """on_validation_epoch_end writes a PNG from metric-accumulated data."""
     module = CerberusModule(
@@ -248,7 +259,10 @@ def _make_module(criterion, metrics, base_config):
         else _DummyModel()
     )
     module = CerberusModule(
-        model, criterion=criterion, metrics=metrics, train_config=base_config,
+        model,
+        criterion=criterion,
+        metrics=metrics,
+        train_config=base_config,
     )
     module.log = MagicMock()
     module.log_dict = MagicMock()
@@ -308,6 +322,7 @@ def test_resolve_val_scatter_spec_returns_none_when_no_pearson(_base_config):
 
 
 @pytest.mark.integration
+@pytest.mark.usefixtures("pyplot")
 def test_on_validation_epoch_end_saves_differential_scatter(_base_config):
     """End-to-end: DifferentialBPNetMetricCollection drives a delta-PNG."""
     module, trainer = _make_module(
@@ -337,18 +352,31 @@ def test_on_validation_epoch_end_saves_differential_scatter(_base_config):
 
 
 # ---------------------------------------------------------------------------
-# Sequence logo helpers (plot_seqlogo / plot_attribution_heatmap /
-# plot_attribution_panel). Skipped if logomaker isn't installed.
+# Plotting dependencies are local to the tests that render each kind of figure.
 # ---------------------------------------------------------------------------
 
-logomaker = pytest.importorskip("logomaker")
-pd = pytest.importorskip("pandas")
 
-import matplotlib  # noqa: E402
+@pytest.fixture(scope="module")
+def pyplot():
+    return pytest.importorskip("matplotlib.pyplot")
 
-matplotlib.use("Agg")
 
-import matplotlib.pyplot as plt  # noqa: E402
+@pytest.fixture
+def figure(pyplot: ModuleType):
+    fig = pyplot.figure()
+    yield fig
+    pyplot.close(fig)
+
+
+@pytest.fixture
+def ax(figure: Figure):
+    return figure.subplots()
+
+
+@pytest.fixture(scope="module")
+def logo_dependencies():
+    pytest.importorskip("logomaker")
+    pytest.importorskip("pandas")
 
 
 def _random_attrs(seed: int = 0, n_channels: int = 4, seq_len: int = 12) -> np.ndarray:
@@ -356,68 +384,45 @@ def _random_attrs(seed: int = 0, n_channels: int = 4, seq_len: int = 12) -> np.n
     return rng.standard_normal((n_channels, seq_len)).astype(np.float32)
 
 
-def test_plot_seqlogo_runs_numpy_input() -> None:
-    fig, ax = plt.subplots()
-    try:
-        plot_seqlogo(ax, _random_attrs())
-    finally:
-        plt.close(fig)
+@pytest.mark.usefixtures("logo_dependencies")
+def test_plot_seqlogo_runs_numpy_input(ax: Axes) -> None:
+    plot_seqlogo(ax, _random_attrs())
 
 
-def test_plot_seqlogo_runs_torch_input() -> None:
-    """Torch tensors are auto-converted to numpy — callers don't need to."""
-    attrs = torch.tensor(_random_attrs(seed=1))
-    fig, ax = plt.subplots()
-    try:
-        plot_seqlogo(ax, attrs)
-    finally:
-        plt.close(fig)
+@pytest.mark.usefixtures("logo_dependencies")
+def test_plot_seqlogo_runs_torch_input(ax: Axes) -> None:
+    plot_seqlogo(ax, torch.tensor(_random_attrs(seed=1)))
 
 
-def test_plot_seqlogo_rejects_wrong_shape() -> None:
-    fig, ax = plt.subplots()
-    try:
-        with pytest.raises(ValueError, match="must be 2-D"):
-            plot_seqlogo(ax, np.zeros((1, 4, 8)))
-    finally:
-        plt.close(fig)
+@pytest.mark.usefixtures("logo_dependencies")
+def test_plot_seqlogo_rejects_wrong_shape(ax: Axes) -> None:
+    with pytest.raises(ValueError, match="must be 2-D"):
+        plot_seqlogo(ax, np.zeros((1, 4, 8)))
 
 
-def test_plot_seqlogo_rejects_alphabet_mismatch() -> None:
-    fig, ax = plt.subplots()
-    try:
-        with pytest.raises(ValueError, match="alphabet"):
-            plot_seqlogo(ax, _random_attrs(n_channels=3), alphabet="ACGT")
-    finally:
-        plt.close(fig)
+@pytest.mark.usefixtures("logo_dependencies")
+def test_plot_seqlogo_rejects_alphabet_mismatch(ax: Axes) -> None:
+    with pytest.raises(ValueError, match="alphabet"):
+        plot_seqlogo(ax, _random_attrs(n_channels=3), alphabet="ACGT")
 
 
-def test_plot_seqlogo_rejects_unknown_mode() -> None:
-    fig, ax = plt.subplots()
-    try:
-        with pytest.raises(ValueError, match="Unsupported mode"):
-            plot_seqlogo(ax, _random_attrs(), mode="bogus")  # type: ignore[arg-type]
-    finally:
-        plt.close(fig)
+@pytest.mark.usefixtures("logo_dependencies")
+def test_plot_seqlogo_rejects_unknown_mode(ax: Axes) -> None:
+    with pytest.raises(ValueError, match="Unsupported mode"):
+        plot_seqlogo(ax, _random_attrs(), mode="bogus")  # type: ignore[arg-type]
 
 
-def test_plot_seqlogo_accepts_rna_alphabet() -> None:
-    fig, ax = plt.subplots()
-    try:
-        plot_seqlogo(ax, _random_attrs(), alphabet="ACGU")
-    finally:
-        plt.close(fig)
+@pytest.mark.usefixtures("logo_dependencies")
+def test_plot_seqlogo_accepts_rna_alphabet(ax: Axes) -> None:
+    plot_seqlogo(ax, _random_attrs(), alphabet="ACGU")
 
 
-def test_plot_seqlogo_applies_ylim_override() -> None:
-    fig, ax = plt.subplots()
-    try:
-        plot_seqlogo(ax, _random_attrs(), ylim=(-5.0, 5.0))
-        lo, hi = ax.get_ylim()
-        assert lo == pytest.approx(-5.0)
-        assert hi == pytest.approx(5.0)
-    finally:
-        plt.close(fig)
+@pytest.mark.usefixtures("logo_dependencies")
+def test_plot_seqlogo_applies_ylim_override(ax: Axes) -> None:
+    plot_seqlogo(ax, _random_attrs(), ylim=(-5.0, 5.0))
+    lo, hi = ax.get_ylim()
+    assert lo == pytest.approx(-5.0)
+    assert hi == pytest.approx(5.0)
 
 
 # --- _apply_seqlogo_mode (pure math, no plotting) -------------------------
@@ -454,84 +459,57 @@ def test_apply_seqlogo_mode_ic_peaks_at_log2_for_peaky_distribution() -> None:
 # --- plot_attribution_heatmap ---------------------------------------------
 
 
-def test_plot_attribution_heatmap_returns_axes_image() -> None:
-    fig, ax = plt.subplots()
-    try:
-        img = plot_attribution_heatmap(ax, _random_attrs())
-        assert img is not None
-        # vmin/vmax should be symmetric around 0 by default.
-        vmin, vmax = img.get_clim()
-        assert vmax > 0
-        assert vmin == pytest.approx(-vmax)
-    finally:
-        plt.close(fig)
+def test_plot_attribution_heatmap_returns_axes_image(ax: Axes) -> None:
+    img = plot_attribution_heatmap(ax, _random_attrs())
+    assert img is not None
+    # vmin/vmax should be symmetric around 0 by default.
+    vmin, vmax = img.get_clim()
+    assert vmax > 0
+    assert vmin == pytest.approx(-vmax)
 
 
-def test_plot_attribution_heatmap_respects_custom_vlim() -> None:
-    fig, ax = plt.subplots()
-    try:
-        img = plot_attribution_heatmap(ax, _random_attrs(), vlim=3.5)
-        vmin, vmax = img.get_clim()
-        assert vmin == pytest.approx(-3.5)
-        assert vmax == pytest.approx(3.5)
-    finally:
-        plt.close(fig)
+def test_plot_attribution_heatmap_respects_custom_vlim(ax: Axes) -> None:
+    img = plot_attribution_heatmap(ax, _random_attrs(), vlim=3.5)
+    vmin, vmax = img.get_clim()
+    assert vmin == pytest.approx(-3.5)
+    assert vmax == pytest.approx(3.5)
 
 
-def test_plot_attribution_heatmap_handles_all_zero_input() -> None:
-    """All-zero input shouldn't produce a degenerate vlim=0 (invisible plot)."""
-    fig, ax = plt.subplots()
-    try:
-        img = plot_attribution_heatmap(ax, np.zeros((4, 5), dtype=np.float32))
-        vmin, vmax = img.get_clim()
-        assert vmax > 0
-        assert vmin == pytest.approx(-vmax)
-    finally:
-        plt.close(fig)
+def test_plot_attribution_heatmap_handles_all_zero_input(ax: Axes) -> None:
+    img = plot_attribution_heatmap(ax, np.zeros((4, 5), dtype=np.float32))
+    vmin, vmax = img.get_clim()
+    assert vmax > 0
+    assert vmin == pytest.approx(-vmax)
 
 
-def test_plot_attribution_heatmap_yticklabels_match_alphabet() -> None:
-    fig, ax = plt.subplots()
-    try:
-        plot_attribution_heatmap(ax, _random_attrs(), alphabet="ACGT")
-        labels = [t.get_text() for t in ax.get_yticklabels()]
-        assert labels == ["A", "C", "G", "T"]
-    finally:
-        plt.close(fig)
+def test_plot_attribution_heatmap_yticklabels_match_alphabet(ax: Axes) -> None:
+    plot_attribution_heatmap(ax, _random_attrs(), alphabet="ACGT")
+    labels = [t.get_text() for t in ax.get_yticklabels()]
+    assert labels == ["A", "C", "G", "T"]
 
 
 # --- plot_attribution_panel -----------------------------------------------
 
 
-def test_plot_attribution_panel_with_heatmap_returns_two_axes() -> None:
-    fig = plt.figure()
-    try:
-        logo_ax, heatmap_ax = plot_attribution_panel(fig, _random_attrs())
-        assert logo_ax is not None
-        assert heatmap_ax is not None
-    finally:
-        plt.close(fig)
+@pytest.mark.usefixtures("logo_dependencies")
+def test_plot_attribution_panel_with_heatmap_returns_two_axes(figure: Figure) -> None:
+    logo_ax, heatmap_ax = plot_attribution_panel(figure, _random_attrs())
+    assert logo_ax is not None
+    assert heatmap_ax is not None
 
 
-def test_plot_attribution_panel_without_heatmap_returns_none_heatmap() -> None:
-    fig = plt.figure()
-    try:
-        logo_ax, heatmap_ax = plot_attribution_panel(
-            fig, _random_attrs(), heatmap=False
-        )
-        assert logo_ax is not None
-        assert heatmap_ax is None
-    finally:
-        plt.close(fig)
+@pytest.mark.usefixtures("logo_dependencies")
+def test_plot_attribution_panel_without_heatmap_returns_none_heatmap(
+    figure: Figure,
+) -> None:
+    logo_ax, heatmap_ax = plot_attribution_panel(figure, _random_attrs(), heatmap=False)
+    assert logo_ax is not None
+    assert heatmap_ax is None
 
 
-def test_plot_attribution_panel_respects_logo_mode() -> None:
-    """The panel honors ``logo_mode``; ``ic`` produces a bounded-sum logo."""
-    fig = plt.figure()
-    try:
-        logo_ax, _ = plot_attribution_panel(fig, _random_attrs(), logo_mode="ic")
-        # In IC mode the logo's y-axis max is bounded by log2(4) = 2.
-        _, ymax = logo_ax.get_ylim()
-        assert ymax <= 2.05  # small slop for matplotlib auto-scale padding
-    finally:
-        plt.close(fig)
+@pytest.mark.usefixtures("logo_dependencies")
+def test_plot_attribution_panel_respects_logo_mode(figure: Figure) -> None:
+    logo_ax, _ = plot_attribution_panel(figure, _random_attrs(), logo_mode="ic")
+    # In IC mode the logo's y-axis max is bounded by log2(4) = 2.
+    _, ymax = logo_ax.get_ylim()
+    assert ymax <= 2.05  # small slop for matplotlib auto-scale padding
