@@ -491,6 +491,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   be read without the Tn5 bias branch.
 
 ### Changed
+- Consolidated the overview, workflow and codebase structure guides into
+  [Core Components](docs/components.md). The page follows a sampled interval
+  through training and prediction and links to the workflow map for source files.
 - Made the [workflow map](docs/workflow_map.html) the main guide to experiment
   components. The architecture plan now focuses on stage boundaries, tool and
   model output contracts, and rules for extending Cerberus.

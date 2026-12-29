@@ -19,9 +19,7 @@ SITE_URL = "https://mctp.github.io/cerberus"
 # Public docs in nav order (title, filename)
 NAV_PAGES = [
     ("Home", "README.md"),
-    ("Overview", "overview.md"),
     ("Quick Start", "usage.md"),
-    ("Workflow", "workflow.md"),
     ("Configuration", "configuration.md"),
     ("Architecture Plan", "experiment_components.md"),
     ("Samplers", "samplers.md"),
@@ -33,7 +31,6 @@ NAV_PAGES = [
     ("Models", "models.md"),
     ("DeepPBMC", "deeppbmc.md"),
     ("Complexity Metrics", "complexity.md"),
-    ("Codebase Structure", "structure.md"),
     ("Model Comparison (K5 vs K9)", "model_comparison_k5_vs_k9.md"),
 ]
 

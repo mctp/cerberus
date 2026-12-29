@@ -70,12 +70,10 @@ extra_javascript:
 nav:
   - Home: README.md
   - Getting Started:
-    - Overview: overview.md
+    - Quick Start: usage.md
     - Workflow Map: workflow_map.html
     - Architecture Plan: experiment_components.md
-    - Quick Start: usage.md
     - Preprocessing: preprocessing.md
-    - Workflow: workflow.md
   - User Guide:
     - Configuration: configuration.md
     - Samplers: samplers.md
@@ -91,5 +89,4 @@ nav:
     - Models: models.md
     - DeepPBMC: deeppbmc.md
     - Complexity Metrics: complexity.md
-    - Codebase Structure: structure.md
     - Model Comparison (K5 vs K9): model_comparison_k5_vs_k9.md

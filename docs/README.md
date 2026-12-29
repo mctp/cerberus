@@ -10,28 +10,24 @@ Cerberus is a PyTorch-based framework for genomic sequence-to-function (S2F) mod
 Open the [workflow map](workflow_map.html) to find a component, compare the five
 model outputs and jump to the source, configuration or test for a specific choice.
 
-An experiment is one configuration run by one entry, `tools/run_experiment.py`:
-
-```bash
-python tools/run_experiment.py protocol.yaml model.yaml recipe.yaml --set run.dir=runs/x
-```
+Follow the [Quick Start](usage.md) to run an experiment with `tools/run_experiment.py`.
+The [data flow diagram](components.md#data-flow) shows how a sampled interval
+becomes a training batch. See [From training to prediction](components.md#from-training-to-prediction)
+to load a trained model and compare its predictions with observations.
 
 Before extending Cerberus, read the [architecture plan](experiment_components.md)
 for the stage boundaries, tool interface and model output contracts.
 
 ## User Guides
 
-*   [**Overview**](overview.md): Introduction to the Cerberus architecture and key concepts.
 *   [**Configuration**](configuration.md): Detailed reference for all configuration schemas.
-*   [**Core Components**](components.md): Deep dive into Samplers, Extractors, Transforms, Losses, and Metrics.
+*   [**Core Components**](components.md): Dataset fields, transforms, model outputs, losses and metrics.
 *   [**Samplers**](samplers.md): Detailed guide to sampler types, seeding, and resampling behavior.
 *   [**Sequence Complexity**](complexity.md): Reference for GC, DUST, and CpG complexity metrics.
 *   [**Models**](models.md): Overview of built-in model architectures.
 *   [**Usage**](usage.md): Step-by-step guide to setting up a training pipeline.
 *   [**Preprocessing**](preprocessing.md): Convert BAM/BED inputs into Cerberus-ready BigWig/BED files.
 *   [**Prediction**](prediction.md): Detailed guide to inference, tiling, and BigWig generation.
-*   [**Workflow Lifecycle**](workflow.md): High-level overview of Training, Prediction, and Model Exploration.
-*   [**Codebase Structure**](structure.md): Guide to the file organization and module responsibilities.
 *   [**Multi-GPU Training**](multi_gpu.md): Notes on distributed training with PyTorch Lightning.
 
 !!! note "Development Notes"
