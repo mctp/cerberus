@@ -264,6 +264,24 @@ def read_experiment_files(paths: Sequence[str | Path]) -> dict[str, Any]:
             raise ValueError(f"{path}: {error}") from error
         if not isinstance(loaded, Mapping):
             raise ValueError(f"{path} does not hold a YAML mapping")
+        # Only legacy generated fragments need their adjacent fit record.
+        data = loaded.get("data_config")
+        if (
+            isinstance(data, dict)
+            and "targets" in data
+            and "target_fit" not in data
+            and text.startswith("# Written by ")
+            and "the normalized tracks" in text.partition("\n")[0]
+        ):
+            record = Path(path).resolve().with_name("normalization_metadata.json")
+            if (
+                not record.is_file()
+                or json.loads(record.read_text()).get("fit_peaks") != "all"
+            ):
+                raise ValueError(
+                    f"Unverified normalization in {path}. Regenerate with --overwrite."
+                )
+            data["target_fit"] = str(record)
         experiment = _merge(experiment, loaded)
     return experiment
 

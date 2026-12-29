@@ -451,6 +451,7 @@ def train_single(
     """
     # Before anything is written, so a wrong index leaves no fold directory behind.
     test_fold, val_fold = resolve_folds(genome_config, test_fold, val_fold)
+    data_config.validate_target_fit(genome_config, (test_fold, val_fold))
 
     # 0. Update Metadata and Prepare Directory
     # Global-rank-0 only. rank_zero_only.rank is populated by Lightning from
@@ -582,6 +583,7 @@ def train_multi(
         List of fitted PyTorch Lightning Trainer objects (one per fold).
     """
     k = genome_config.fold_args["k"]
+    data_config.validate_target_fit(genome_config, None)
     trainers = []
 
     if resume is not True and resume:

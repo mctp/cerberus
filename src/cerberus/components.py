@@ -207,6 +207,7 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("schema", (RECORD,)),
     ("provenance*", (RECORD,)),
     ("notes*", (RECORD,)),
+    ("data_config.target_fit_id", (RECORD,)),
     ("model_config.name", (RECORD,)),
     ("model_config.metrics_cls", (RECORD,)),
     ("model_config.metrics_args*", (RECORD,)),

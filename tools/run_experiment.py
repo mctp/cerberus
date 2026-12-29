@@ -146,6 +146,10 @@ def train_checks(
     config = experiment_config(experiment)
     # One fold is trained, or every fold in turn with run.multi.
     fold, val_fold = resolve_folds(config.genome_config)
+    if dry_run:
+        config.data_config.validate_target_fit(
+            config.genome_config, None if run.multi else (fold, val_fold)
+        )
     if run.multi:
         fold = "*"
     # Only the first rank refuses: a rank that Lightning starts during a later fold

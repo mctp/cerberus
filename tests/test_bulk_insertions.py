@@ -320,7 +320,8 @@ def test_the_layout_is_the_one_the_next_step_reads(tmp_path: Path):
     assert [track.group for track in found] == ["A"]
     assert found[0].bigwig == out / "A.bw"
     assert found[0].peaks == out / "A.narrowPeak.bed.gz"
-    assert normalize._find_default_group_summary(out) == out / "group_summary.tsv"
+    args = normalize._parse_args([str(out), str(tmp_path / "normalized")])
+    assert normalize._group_summary(args) == out / "group_summary.tsv"
     assert normalize._load_library_sizes(
         out / "group_summary.tsv", "group", "atac_fragments"
     ) == {"A": 2.0}

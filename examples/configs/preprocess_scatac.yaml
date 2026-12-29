@@ -1,3 +1,8 @@
+# Keep normalization_metadata.json with the tracks for both fit modes.
+# Use a separate directory to keep scoring older models. Their fit ID and tracks
+# must still match. Remove stale task names when composing YAML files.
+# The original summit or midpoint selects the fold, independent of scoring width.
+# Use a distinct normalization directory per split. Training-fold fits cannot rotate with run.multi.
 # Stage preprocess: scATAC fragments -> one Tn5 insertion track and one peak set per group ->
 # tracks on a common scale. Each step is an existing tool; a key is the tool's flag as in its
 # --help, and `args` holds the positional arguments.
@@ -40,8 +45,11 @@ preprocess:
   normalize:
     tool: scatac_normalize_pseudobulk
     args: [/path/to/pseudobulk, /path/to/pseudobulk_normalized]
+    # Raw input uses library sizes. With CPM input the summary table is ignored.
     input-scale: raw
     fit-peaks: train
+    # Optional subset for evaluation. Gini is column 4, a known summit is column 10.
+    # specific-gini-std: 1.0
     species: ${genome_config.species}
     fold-type: ${genome_config.fold_type}
     num-folds: ${genome_config.fold_args.k}

@@ -34,7 +34,7 @@ import torch
 import yaml
 
 from cerberus import components
-from cerberus.config import DataConfig, ModelConfig
+from cerberus.config import DataConfig, GenomeConfig, ModelConfig
 from cerberus.contrast import ContrastBasis
 from cerberus.experiment import (
     STAGES,
@@ -1199,7 +1199,7 @@ def _normalize_step(tiny: dict[str, Any], output: Path) -> dict[str, Any]:
 
 @pytest.mark.filterwarnings("ignore")
 def test_end_to_end_preprocess_hands_its_tracks_to_training(
-    tiny: dict[str, Any], tmp_path: Path
+    tiny: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     """Two invocations and nothing copied by hand. The preprocess stage normalizes the
     tracks on the training folds of the experiment and writes data_config.yaml; the next
@@ -1219,10 +1219,26 @@ def test_end_to_end_preprocess_hands_its_tracks_to_training(
     assert load_experiment([fragment])["data_config"] == {
         "targets": {task: str((normalized / f"{task}.bw").resolve()) for task in TASKS},
         "target_scale": reported["target_scale"],
+        "target_fit": str((normalized / "normalization_metadata.json").resolve()),
+        "target_fit_id": reported["fit_id"],
     }
 
-    # The file is one more configuration file, after the protocol.
+    # A real fit checks the split once at the training API. A dry run and
+    # a completed resume must check even though neither enters train_single.
+    checks = []
+    validate = DataConfig.validate_target_fit
+
+    def check(data: DataConfig, genome: GenomeConfig, split: tuple[int, int] | None):
+        checks.append(split)
+        validate(data, genome, split)
+
+    monkeypatch.setattr(DataConfig, "validate_target_fit", check)
+    _run(tiny, out, str(fragment), "--dry-run")
     _run(tiny, out, str(fragment))
+    assert checks == [(0, 1)] * 2
+    recorded = load_experiment([out / "train.yaml"])
+    assert recorded["data_config"]["target_fit_id"] == reported["fit_id"]
+    metadata = normalized / "normalization_metadata.json"
     hparams = yaml.safe_load(
         (out / "fold_0" / "lightning_logs" / "version_0" / "hparams.yaml").read_text()
     )
@@ -1233,6 +1249,11 @@ def test_end_to_end_preprocess_hands_its_tracks_to_training(
     assert hparams["data_config"]["target_scale"] == pytest.approx(
         reported["target_scale"]
     )
+    assert hparams["data_config"]["target_fit_id"] == reported["fit_id"]
+    metadata.write_text(json.dumps({**reported, "fit_id": "replacement"}))
+    saved = experiment_config(recorded)
+    with pytest.raises(ValueError, match="Stale normalization"):
+        saved.data_config.validate_target_fit(saved.genome_config, (0, 1))
     assert (out / "fold_0" / "model.pt").exists()
 
 
@@ -1372,6 +1393,7 @@ def test_end_to_end_all_four_stages_in_one_invocation(
     assert hparams["data_config"]["target_scale"] == pytest.approx(
         reported["target_scale"]
     )
+    assert hparams["data_config"]["target_fit_id"] == reported["fit_id"]
 
     # Every stage ran, on the model this invocation trained.
     assert json.loads((out / "evaluate" / "test_metrics.json").read_text())["folds"]
@@ -1395,6 +1417,20 @@ def test_end_to_end_all_four_stages_in_one_invocation(
     )
     assert isinstance(repeated, dict)
     assert repeated["data_config"]["targets"] == made
+
+    for override in ("run.multi=true", "genome_config.fold_args.test_fold=2"):
+        with pytest.raises(SystemExit):
+            _run(
+                tiny,
+                tmp_path / "wrong",
+                str(both),
+                "--set",
+                "run.stages=train",
+                "--set",
+                override,
+                "--dry-run",
+            )
+        assert not (tmp_path / "wrong").exists()
 
 
 @pytest.mark.filterwarnings("ignore")
@@ -2049,3 +2085,45 @@ def test_multitask_input_step_replays_without_the_source_json(tiny, tmp_path):
         experiment_config(recorded).model_config_.model_args["output_channels"] == TASKS
     )
     assert (out / "fold_0/model.pt").is_file()
+
+
+def test_train_fitted_tracks_rejected_before_an_incompatible_fit(
+    tiny: dict[str, Any], tmp_path: Path
+):
+    metadata = tmp_path / "normalization_metadata.json"
+    metadata.write_text(
+        json.dumps(
+            {
+                "fit_peaks": "train",
+                "fold_type": "chrom_partition",
+                "num_folds": 3,
+                "test_fold": 1,
+                "val_fold": 2,
+            }
+        )
+    )
+    config = experiment_config(load_experiment([tiny["config"]]))
+    data = config.data_config.model_copy(update={"target_fit": metadata})
+    args = (
+        config.genome_config,
+        data,
+        config.sampler_config,
+        config.model_config_,
+        config.train_config,
+    )
+    out = tmp_path / "wrong"
+    with pytest.raises(ValueError, match="test_fold"):
+        tool.train_single(*args, root_dir=out)
+    with pytest.raises(ValueError, match="run.multi"):
+        tool.train_multi(*args, root_dir=out)
+    with pytest.raises(SystemExit):
+        _run(
+            tiny,
+            out,
+            "--set",
+            f"data_config.target_fit={metadata}",
+            "--set",
+            "run.multi=true",
+            "--dry-run",
+        )
+    assert not out.exists()

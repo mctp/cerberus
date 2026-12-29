@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Training verifies normalized task names, files and fit identity after YAML merging.
+
 ### Internal development notes
 - The uncommitted OVR prototype and its unsupported configurations are
   documented under `docs/internal/history/`. Source snapshots are retained
@@ -18,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `run.handoff`.
 - Added `cerberus.fold_pairs` and `model_config.loss_args.noise_floor` for
   split-specific training statistics.
+- Train-fitted normalization
+  records the split and checks cache inputs.
 - Added seven single-task training presets for `tools/run_experiment.py` under
   `examples/configs/single_task/`, with dataset overlays, BPNet and Pomeranian
   variants and a guide to translating the original CLI flags. The original
@@ -462,6 +467,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bulk ATAC and scATAC record the selected peak files in `bulk_merge.inputs.json`
   and reuse the indexed consensus while those inputs are unchanged. Sampling
   uses the median known summit or the region midpoint.
+- Normalization reuses the same fit when only export options, unused library
+  sizes or inactive fold settings change. Older caches without input revisions
+  need a new output directory or `--overwrite`. Training checks split metadata
+  once and retains the checks for dry runs and completed resumes.
 - **One spelling for the flags the tools share; every earlier spelling still
   works.** The run directory is `--run-dir` in every tool that reads a trained
   run: `export_bigwig`, `export_predictions`, `export_metrics`,
@@ -543,10 +552,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so existing imports keep working; the code itself is unchanged.
 
 ### Fixed
+- Training-only normalization selects anchors and fits Gini by the original
+  summit or midpoint, even when the signal window moves. Regenerate older
+  BED-based training fits without that assignment record.
+- Normalized JSON links to the fitted YAML. Both fit modes now require a
+  completion record. An interrupted overwrite invalidates the hand-off.
+  After a successful overwrite, training rejects stale YAML copies and saved
+  configurations by `data_config.target_fit_id`. Cache hits retain the ID,
+  and explicit target scale overrides still work. Specific peaks keep summits
+  and Gini. Older generated training fragments without a fit link must be rebuilt.
 - Ensembles select models by interval centre and each exported test and
   validation split.
 - Training and training-only normalization default to validation after test,
   wrap at the last fold and reject identical folds when `k > 1`.
+- Merging, normalization, training and held-out selection now agree on
+  summits in unambiguous ten-column MACS files named `.bed` or `.bed.gz`.
+  Ordinary BED12 block counts no longer shift normalization windows.
 - **A fold index outside the partition is rejected.**
   `partition_intervals_by_fold` raises a `ValueError` for a `test_fold` or
   `val_fold` that is not one of the folds; it used to return an empty

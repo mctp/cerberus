@@ -167,6 +167,7 @@ def test_flatten_keeps_lists_and_empty_mappings_as_leaves():
         ("model_config.pretrained", ("tn5_bias", "pretraining")),
         ("data_config.max_jitter", ("recipe",)),
         ("data_config.targets.B_cell", (PROTOCOL,)),
+        ("data_config.target_fit_id", (RECORD,)),
         ("model_config.metrics_args", (RECORD,)),
         ("model_config.trunk.args.random_state", ("seed",)),
         ("model_config.trunk.args.norm", ("architecture",)),

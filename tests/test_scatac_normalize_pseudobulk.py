@@ -12,13 +12,15 @@ import csv
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pybigtools
 import pytest
 import yaml
+from pytest import MonkeyPatch
 
-from cerberus.config import DataConfig
+from cerberus.config import DataConfig, GenomeConfig
 from cerberus.experiment import load_experiment
 
 _TOOLS_DIR = Path(__file__).resolve().parent.parent / "tools"
@@ -35,7 +37,6 @@ from tools.scatac_normalize_pseudobulk import (  # noqa: E402
     _write_data_config,
     main,
 )
-
 
 # ---------------------------------------------------------------------------
 # Gini coefficient (per-peak accessibility-distribution dispersion)
@@ -231,32 +232,39 @@ def _write_inputs(tmp_path: Path) -> tuple[Path, Path]:
 
 
 def _normalize(tmp_path: Path, *extra: str) -> tuple[dict[str, dict[str, str]], dict]:
-    pseudobulk, peaks = _write_inputs(tmp_path)
+    _write_inputs(tmp_path)
     out = tmp_path / "out"
-    main(
-        [
-            str(pseudobulk),
-            str(out),
-            "--peaks",
-            str(peaks),
-            "--library-size-source",
-            "bigwig-sum",
-            "--target-region-width",
-            "0",
-            "--top-k-percent",
-            "1.0",
-            "--gini-std-threshold",
-            "-10",
-            "--min-anchor-peaks",
-            "1",
-            "--no-copy-peaks",
-            *extra,
-        ]
-    )
+    main(_normalization_args(tmp_path, *extra))
     with (out / "normalization_summary.tsv").open() as handle:
         summary = {row["group"]: row for row in csv.DictReader(handle, delimiter="\t")}
     metadata = json.loads((out / "normalization_metadata.json").read_text())
     return summary, metadata
+
+
+def _normalization_args(tmp_path: Path, *extra: str) -> list[str]:
+    pseudobulk, peaks, out = (
+        tmp_path / "pseudobulk",
+        tmp_path / "peaks.bed",
+        tmp_path / "out",
+    )
+    return [
+        str(pseudobulk),
+        str(out),
+        "--peaks",
+        str(peaks),
+        "--library-size-source",
+        "bigwig-sum",
+        "--target-region-width",
+        "0",
+        "--top-k-percent",
+        "1.0",
+        "--gini-std-threshold",
+        "-10",
+        "--min-anchor-peaks",
+        "1",
+        "--no-copy-peaks",
+        *extra,
+    ]
 
 
 def test_training_peak_mask_chrom_partition():
@@ -264,18 +272,10 @@ def test_training_peak_mask_chrom_partition():
         PeakRegion(index=i, chrom=c, start=s, end=e, score_start=s, score_end=e)
         for i, (c, s, e) in enumerate(_PEAKS)
     ]
-    # chrY is not a peak chromosome; chrM never enters the folds.
-    sizes = {**_CHROMS, "chrM": 16000}
     mask = _training_peak_mask(
-        regions, sizes, species="human", fold_type="chrom_partition",
-        num_folds=3, fold_bed=None, val_fold=1, test_fold=0,
+        regions, dict(_CHROMS), "chrom_partition", {"k": 3, "test_fold": 0, "val_fold": 1}
     )
     assert mask.tolist() == [False, False, True, True]
-    with pytest_raises(ValueError, "--test-fold"):
-        _training_peak_mask(
-            regions, sizes, species="human", fold_type="chrom_partition",
-            num_folds=3, fold_bed=None, val_fold=1, test_fold=3,
-        )
 
 
 def test_training_peak_mask_bed_partition_drops_unowned_peaks(tmp_path: Path):
@@ -287,16 +287,11 @@ def test_training_peak_mask_bed_partition_drops_unowned_peaks(tmp_path: Path):
         for i, (c, s, e) in enumerate(_PEAKS)
     ]
     mask = _training_peak_mask(
-        regions, dict(_CHROMS), species="human", fold_type="bed_partition",
-        num_folds=3, fold_bed=fold_bed, val_fold=1, test_fold=0,
+        regions, dict(_CHROMS), "bed_partition",
+        {"k": 3, "path": str(fold_bed), "test_fold": 0, "val_fold": 1},
     )
     # chr3:300-400 lies outside the fold2 region (chr3:0-250).
     assert mask.tolist() == [False, False, True, False]
-    with pytest_raises(ValueError, "--fold-bed is required"):
-        _training_peak_mask(
-            regions, dict(_CHROMS), species="human", fold_type="bed_partition",
-            num_folds=3, fold_bed=None, val_fold=1, test_fold=0,
-        )
 
 
 def test_main_fits_weights_on_training_folds_only(tmp_path: Path):
@@ -360,9 +355,9 @@ def test_main_writes_no_specific_peaks_by_default(tmp_path: Path):
 def test_main_reports_no_target_scale_for_cpm_inputs(tmp_path: Path):
     _summary, metadata = _normalize(tmp_path, "--num-folds", "3", "--input-scale", "cpm")
     assert metadata["target_scale"] is None
-    # The hand-off then names the tracks only, so the configured target_scale stays.
+    # The hand-off leaves the configured target_scale unchanged.
     fragment = load_experiment([tmp_path / "out" / "data_config.yaml"])
-    assert set(fragment["data_config"]) == {"targets"}
+    assert set(fragment["data_config"]) == {"targets", "target_fit", "target_fit_id"}
 
 
 # ---------------------------------------------------------------------------
@@ -391,8 +386,13 @@ def test_main_writes_the_data_config_fragment(tmp_path: Path):
     out = tmp_path / "out"
     fragment = out / "data_config.yaml"
     assert load_experiment([fragment])["data_config"] == {
-        "targets": {"a": str((out / "a.bw").resolve()), "b": str((out / "b.bw").resolve())},
+        "targets": {
+            "a": str((out / "a.bw").resolve()),
+            "b": str((out / "b.bw").resolve()),
+        },
         "target_scale": metadata["target_scale"],
+        "target_fit": str((out / "normalization_metadata.json").resolve()),
+        "target_fit_id": metadata["fit_id"],
     }
     assert fragment.read_text().startswith("# Written by tools/scatac_normalize_pseudobulk.py")
 
@@ -415,10 +415,7 @@ def test_main_adds_the_fragment_to_existing_outputs(tmp_path: Path):
     fragment, track = out / "data_config.yaml", out / "a.bw"
     written, track_time = fragment.read_text(), track.stat().st_mtime_ns
     fragment.unlink()
-    main(
-        [str(tmp_path / "pseudobulk"), str(out), "--peaks", str(tmp_path / "peaks.bed"),
-         "--num-folds", "3"]
-    )  # fmt: skip
+    main(_normalization_args(tmp_path, "--num-folds", "3"))
     assert fragment.read_text() == written
     assert track.stat().st_mtime_ns == track_time
 
@@ -426,7 +423,7 @@ def test_main_adds_the_fragment_to_existing_outputs(tmp_path: Path):
 def test_data_config_fragment_keeps_group_names_as_strings(tmp_path: Path):
     """Cluster ids and names that YAML would read as numbers or booleans stay task names."""
     groups = ["0", "10", "1e5", "no", "B cell"]
-    path = _write_data_config(tmp_path, groups, 2.5)
+    path = _write_data_config(tmp_path, groups, 2.5, "example-fit")
     data_config = load_experiment([path])["data_config"]
     assert sorted(data_config["targets"]) == sorted(groups)
     assert data_config["targets"]["1e5"] == str((tmp_path / "1e5.bw").resolve())
@@ -480,16 +477,456 @@ def pytest_raises(exc: type[BaseException], match: str):
     return _pytest.raises(exc, match=match)
 
 
+def test_cache_rejects_changed_split_and_input(tmp_path: Path):
+    _normalize(tmp_path, "--num-folds", "3")
+    args = _normalization_args(tmp_path, "--num-folds", "3")
+    with pytest_raises(ValueError, match="--overwrite"):
+        main([*args, "--test-fold", "2"])
+    with (tmp_path / "peaks.bed").open("a") as handle:
+        handle.write("chr3\t500\t650\n")
+    with pytest_raises(ValueError, match="--overwrite"):
+        main(args)
+    meta = json.loads((tmp_path / "out/normalization_metadata.json").read_text())
+    assert meta["test_fold"] == 0
+
+
+def test_all_peak_fit_is_independent_of_folds(tmp_path: Path):
+    _normalize(tmp_path, "--fit-peaks", "all")
+    out = tmp_path / "out"
+    before = (out / "a.bw").stat().st_mtime_ns
+    main(_normalization_args(tmp_path, "--fit-peaks", "all", "--test-fold", "2"))
+    assert (out / "a.bw").stat().st_mtime_ns == before
+    data = load_experiment([out / "data_config.yaml"])["data_config"]
+    assert Path(data["target_fit"]) == out / "normalization_metadata.json"
+
+
+def test_cpm_reuses_fit_and_refreshes_requested_files(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+):
+    from tools import scatac_normalize_pseudobulk as normalize
+
+    args = _normalization_args(
+        tmp_path, "--input-scale", "cpm", "--num-folds", "3", "--copy-peaks"
+    )
+    _normalize(
+        tmp_path,
+        "--input-scale",
+        "cpm",
+        "--num-folds",
+        "3",
+        "--no-write-targets-json",
+        "--no-copy-peaks",
+    )
+    out = tmp_path / "out"
+    original = (out / "a.bw").stat().st_mtime_ns
+
+    def unexpected(*args: object, **kwargs: object):
+        raise AssertionError("A cache hit must not extract, fit or rewrite tracks")
+
+    for operation in (
+        "_extract_peak_matrix",
+        "_fit_constitutive_weights",
+        "_write_scaled_bigwig",
+    ):
+        monkeypatch.setattr(normalize, operation, unexpected)
+    source = tmp_path / "pseudobulk"
+    (source / "group_summary.tsv").write_text("unused\n")
+    bed = source / "a.bed"
+    bed.write_text("chr1\t101\t200\n")
+    main(
+        [
+            *args,
+            "--library-size-source",
+            "auto",
+            "--groups",
+            "a",
+            "b",
+            "--group-column",
+            "unused",
+            "--fold-bed",
+            "ignored.bed",
+        ]
+    )
+    assert (out / "a.bed").read_text() == bed.read_text()
+    assert json.loads((out / "targets.json").read_text())["a"]["peaks"] == str(
+        out / "a.bed"
+    )
+    bed.write_text("chr1\t1000\t2000\n")
+    main([*args, "--library-size-source", "summary", "--group-summary", "missing.tsv"])
+    assert (out / "a.bed").read_text() == bed.read_text()
+    main([*args, "--no-copy-peaks"])
+    assert json.loads((out / "targets.json").read_text())["a"]["peaks"] == str(bed)
+    assert (out / "a.bw").stat().st_mtime_ns == original
+
+
+def test_raw_cache_tracks_only_active_summary_and_fit_arguments(tmp_path: Path):
+    source, _ = _write_inputs(tmp_path)
+    args = _normalization_args(
+        tmp_path, "--library-size-source", "auto", "--num-folds", "3"
+    )
+    summary = source / "group_summary.tsv"
+    summary.write_text("group\tatac_fragments\na\t600\nb\t2200\n")
+    main(args)
+    main([*args, "--group-summary", str(summary)])
+    for flag, value in (
+        ("--group-column", "cell"),
+        ("--top-k-percent", "0.5"),
+        ("--library-size-source", "bigwig-sum"),
+    ):
+        with pytest_raises(ValueError, match="--overwrite"):
+            main([*args, flag, value])
+    summary.write_text("group\tatac_fragments\na\t1000\nb\t2200\n")
+    with pytest_raises(ValueError, match="--overwrite"):
+        main(args)
+
+
+def test_cache_rejects_changed_fold_bed_at_same_path(tmp_path: Path):
+    bed = tmp_path / "folds.bed"
+    bed.write_text("chr1\t0\t3000\t0\nchr2\t0\t2000\t1\nchr3\t0\t1000\t2\n")
+    flags = ("--num-folds", "3", "--fold-type", "bed_partition", "--fold-bed", str(bed))
+    _, meta = _normalize(tmp_path, *flags)
+    genome = GenomeConfig.model_construct(
+        chrom_sizes=_CHROMS,
+        fold_type="bed_partition",
+        fold_args={"k": 3, "path": str(bed)},
+    )
+    data = DataConfig.model_validate(
+        {
+            **_PROTOCOL_DATA_CONFIG,
+            **load_experiment([tmp_path / "out/data_config.yaml"])["data_config"],
+        }
+    )
+    split = (meta["test_fold"], meta["val_fold"])
+    data.validate_target_fit(genome, split)
+    bed.write_text("chr1\t0\t3000\t2\nchr2\t0\t2000\t1\nchr3\t0\t900\t0\n")
+    with pytest_raises(ValueError, match="partition_fingerprint"):
+        data.validate_target_fit(genome, split)
+    with pytest_raises(ValueError, match="--overwrite"):
+        main(_normalization_args(tmp_path, *flags))
+
+
+def test_chrom_partition_fit_binds_chromosome_members_and_lengths(tmp_path: Path):
+    _, meta = _normalize(tmp_path, "--num-folds", "3")
+    genome = GenomeConfig.model_construct(
+        chrom_sizes=_CHROMS, fold_type="chrom_partition", fold_args={"k": 3}
+    )
+    data = DataConfig.model_validate(
+        {
+            **_PROTOCOL_DATA_CONFIG,
+            **load_experiment([tmp_path / "out/data_config.yaml"])["data_config"],
+        }
+    )
+    split = (meta["test_fold"], meta["val_fold"])
+    data.validate_target_fit(genome, split)
+    for sizes in ({**_CHROMS, "chr2": 4000}, {**_CHROMS, "chr4": 2500}):
+        with pytest_raises(ValueError, match="partition_fingerprint"):
+            data.validate_target_fit(
+                genome.model_copy(update={"chrom_sizes": sizes}), split
+            )
+
+
+@pytest.mark.parametrize("fit", ["train", "all"])
+def test_normalized_json_preserves_scale_and_split(tmp_path: Path, fit: str):
+    from tools._multitask_inputs import prepare_targets
+    from tools.prepare_multitask import main as prepare
+
+    _normalize(tmp_path, "--num-folds", "3", "--fit-peaks", fit)
+    out = tmp_path / "out"
+    spec = out / "targets.json"
+    peaks = str(tmp_path / "peaks.bed")
+    fragment = tmp_path / "inputs.yaml"
+    expected = load_experiment([out / "data_config.yaml"])["data_config"]
+    assert expected["target_scale"] == pytest.approx(0.0014)
+    # Both the original JSON alongside its metadata and a copied linked JSON work.
+    copied = tmp_path / "copy.json"
+    copied.write_bytes(spec.read_bytes())
+    entries = json.loads(spec.read_text())
+    for entry in entries.values():
+        del entry["data_config"]
+    spec.write_text(json.dumps(entries))
+    for source in (spec, copied):
+        prepare(
+            ["--targets-json", str(source), "--peaks", peaks, "--output", str(fragment)]
+        )
+        data = load_experiment([fragment])["data_config"]
+        assert data == expected == prepare_targets(source, peaks, tmp_path)[0]
+    config = DataConfig.model_validate({**_PROTOCOL_DATA_CONFIG, **expected})
+    genome = GenomeConfig.model_construct(
+        chrom_sizes=_CHROMS, fold_type="chrom_partition", fold_args={"k": 3}
+    )
+    config.validate_target_fit(genome, (0, 1))
+    subset = config.model_copy(update={"targets": {"a": config.targets["a"]}})
+    subset.validate_target_fit(genome, (0, 1))
+    for targets in ({"a": config.targets["b"]}, {"a": tmp_path / "a.bw"}):
+        with pytest.raises(ValueError, match="Target tracks do not match"):
+            config.model_copy(update={"targets": targets}).validate_target_fit(
+                genome, (0, 1)
+            )
+    if fit == "train":
+        with pytest.raises(ValueError, match="test_fold"):
+            config.validate_target_fit(genome, (2, 1))
+        with pytest.raises(ValueError, match="run.multi"):
+            config.validate_target_fit(genome, None)
+    else:
+        config.validate_target_fit(genome, None)
+    entries["a"]["bigwig"] = entries["b"]["bigwig"]
+    spec.write_text(json.dumps(entries))
+    with pytest.raises(ValueError, match="do not match"):
+        prepare_targets(spec, peaks, tmp_path)
+
+
+def test_normalized_json_accepts_sanitized_group_names_once(tmp_path: Path):
+    from tools._multitask_inputs import load_targets_json
+
+    source, _ = _write_inputs(tmp_path)
+    (source / "a.bw").rename(source / "cell A.bw")
+    main(_normalization_args(tmp_path, "--fit-peaks", "all"))
+    tracks, _ = load_targets_json(tmp_path / "out/targets.json")
+    data = DataConfig.model_validate({**_PROTOCOL_DATA_CONFIG, **tracks})
+    assert set(data.targets) == {"cell_A", "b"}
+    genome = GenomeConfig.model_construct()
+    data.validate_target_fit(genome, None)
+    duplicated = {**data.targets, "cell A": data.targets["cell_A"]}
+    with pytest.raises(ValueError, match="Target tracks do not match"):
+        data.model_copy(update={"targets": duplicated}).validate_target_fit(
+            genome, None
+        )
+
+
+@pytest.mark.parametrize("fit", ["all", "train"])
+def test_interrupted_overwrite_cannot_reuse_old_fit(
+    tmp_path: Path, monkeypatch: MonkeyPatch, fit: str
+):
+    from tools import scatac_normalize_pseudobulk as normal
+    from tools._multitask_inputs import prepare_targets
+
+    _write_inputs(tmp_path)
+    args = _normalization_args(tmp_path, "--num-folds", "3", "--fit-peaks", fit)
+    main(args)
+    out = tmp_path / "out"
+    fragment = out / "data_config.yaml"
+    metadata = out / "normalization_metadata.json"
+    cached = DataConfig.model_validate(
+        {**_PROTOCOL_DATA_CONFIG, **load_experiment([fragment])["data_config"]}
+    )
+    original = normal._write_scaled_bigwig
+
+    def stop_after_write(*a: Any, **kw: Any) -> None:
+        assert not metadata.exists() and not fragment.exists()
+        original(*a, **kw)
+        raise InterruptedError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(normal, "_write_scaled_bigwig", stop_after_write)
+        with pytest.raises(InterruptedError):
+            main([*args, "--overwrite", "--input-scale", "cpm"])
+    with pytest.raises(ValueError, match="Incomplete normalization"):
+        cached.validate_target_fit(GenomeConfig.model_construct(), None)
+    with pytest.raises(ValueError, match="Incomplete normalization"):
+        main(args)
+    with pytest.raises(ValueError, match="Incomplete normalization"):
+        prepare_targets(out / "targets.json", str(tmp_path / "peaks.bed"), tmp_path)
+    main([*args, "--overwrite"])
+    stamp = (out / "a.bw").stat().st_mtime_ns
+    main(args)
+    assert (out / "a.bw").stat().st_mtime_ns == stamp
+    assert json.loads(metadata.read_text())["input_scale"] == "raw"
+
+
+def test_specific_peak_summits_and_missing_or_empty_cache(tmp_path: Path):
+    from cerberus.samplers import IntervalSampler
+
+    _, peaks = _write_inputs(tmp_path)
+    calls = tmp_path / "all.narrowPeak"
+    calls.write_text(
+        "".join(
+            f"{row}\t.\t20\t.\t1\t2\t3\t{offset}\n"
+            for row, offset in zip(
+                peaks.read_text().splitlines(), [10, -1, 10, 10], strict=True
+            )
+        )
+    )
+    args = _normalization_args(
+        tmp_path, "--num-folds", "3", "--peaks", str(calls), "--specific-gini-std", "1"
+    )
+    main(args)
+    selected = tmp_path / "out/specific_peaks.bed"
+    rows = [line.split() for line in selected.read_text().splitlines()]
+    assert [r[9] for r in rows] == ["10", "-1"]
+    assert float(rows[0][3]) == pytest.approx(19 / 42, rel=1e-4)
+    for source in (calls, selected):
+        sampler = IntervalSampler(source, _CHROMS, 20)
+        assert [sampler[i].start for i in (0, 1)] == [100, 140]
+    selected.unlink()
+    with pytest.raises(ValueError, match="specific_peaks"):
+        main(args)
+    empty = [*args, "--fit-peaks", "all", "--specific-gini-std", "100"]
+    main([*empty, "--overwrite"])
+    assert selected.read_bytes() == b""
+    main(empty)
+
+
+@pytest.mark.parametrize("initial_fit", ["train", "all"])
+def test_overwrite_invalidates_copied_and_prepared_fragments(
+    tmp_path: Path, initial_fit: str
+):
+    from tools.prepare_multitask import main as prepare
+
+    source, peaks = _write_inputs(tmp_path)
+    if initial_fit == "train":
+        (source / "c.bw").write_bytes((source / "a.bw").read_bytes())
+    sizes = source / "group_summary.tsv"
+    sizes.write_text("group\tatac_fragments\na\t600\nb\t2200\nc\t1400\n")
+    args = _normalization_args(
+        tmp_path, "--library-size-source", "summary", "--num-folds", "3"
+    )
+    main([*args, "--fit-peaks", initial_fit])
+    out = tmp_path / "out"
+    current = out / "data_config.yaml"
+    copy = tmp_path / "copy.yaml"
+    copy.write_bytes(current.read_bytes())
+    prepared = tmp_path / "prepared.yaml"
+    argv = [
+        "--targets-json",
+        str(out / "targets.json"),
+        "--peaks",
+        str(peaks),
+        "--output",
+        str(prepared),
+    ]
+    prepare(argv)
+    genome = GenomeConfig.model_construct(
+        chrom_sizes=_CHROMS, fold_type="chrom_partition", fold_args={"k": 3}
+    )
+
+    def read(path: Path, *overrides: str) -> DataConfig:
+        data = load_experiment([path], overrides)["data_config"]
+        return DataConfig.model_validate({**_PROTOCOL_DATA_CONFIG, **data})
+
+    old = read(copy)
+    old.validate_target_fit(genome, (0, 1))
+    assert old == read(prepared)
+    assert old.target_scale == pytest.approx(0.0014)
+    sizes.write_text("group\tatac_fragments\na\t2100\nb\t3300\n")
+    new = [*args, "--groups", "a", "b", "--fit-peaks", "all"]
+    main([*new, "--overwrite"])
+    for previous in (
+        read(copy),
+        read(prepared),
+        old.model_copy(update={"target_fit_id": None}),
+    ):
+        for split in ((0, 1), None):
+            with pytest.raises(ValueError, match="Stale normalization"):
+                previous.validate_target_fit(genome, split)
+
+    merged = load_experiment([copy, current])["data_config"]
+    combined = DataConfig.model_validate({**_PROTOCOL_DATA_CONFIG, **merged})
+    if "c" in old.targets:
+        with pytest.raises(ValueError, match="Target tracks do not match"):
+            combined.validate_target_fit(genome, None)
+    else:
+        combined.validate_target_fit(genome, None)
+
+    fresh = read(current)
+    assert fresh.target_fit_id != old.target_fit_id
+    assert fresh.target_scale == pytest.approx(0.0027)
+    main(new)
+    prepare(argv)
+    assert read(current) == read(prepared) == fresh
+    fresh.validate_target_fit(genome, None)
+    explicit = read(current, "data_config.target_scale=0.5")
+    assert explicit.target_scale == 0.5
+    explicit.validate_target_fit(genome, None)
+
+
+def test_legacy_normalization_fragment_cannot_silently_drop_fit(tmp_path: Path):
+    from tools._multitask_inputs import load_targets_json
+
+    _normalize(tmp_path, "--num-folds", "3")
+    out = tmp_path / "out"
+    yaml_path = out / "data_config.yaml"
+    spec = out / "targets.json"
+    data = load_experiment([yaml_path])["data_config"]
+    yaml_path.write_text(
+        "\n".join(
+            row
+            for row in yaml_path.read_text().splitlines()
+            if "target_fit" not in row
+        )
+    )
+    spec.write_text(
+        json.dumps({name: {"bigwig": path} for name, path in data["targets"].items()})
+    )
+    meta = out / "normalization_metadata.json"
+    meta.write_text(
+        json.dumps(
+            {"fit_peaks": "train", "test_fold": 0, "val_fold": 1, "num_folds": 3}
+        )
+    )
+    with pytest.raises(ValueError, match="Regenerate"):
+        load_experiment([yaml_path])
+    with pytest.raises(ValueError, match="Regenerate"):
+        load_targets_json(spec)
+    meta.write_text(json.dumps({"fit_peaks": "all"}))
+    assert Path(load_targets_json(spec)[0]["target_fit"]) == meta
+    yaml_path.write_text("data_config:\n  targets: {a: a.bw, b: b.bw}\n")
+    assert "target_fit" not in load_experiment([yaml_path])["data_config"]
+
+
+@pytest.mark.parametrize("width", [0, 10, 1000])
+def test_fit_uses_original_summit_even_when_scoring_window_moves(
+    tmp_path: Path, width: int
+):
+    _, bed = _write_inputs(tmp_path)
+    peaks = tmp_path / "calls.narrowPeak"
+    peaks.write_text(
+        "".join(
+            f"{row}\t.\t20\t.\t1\t2\t3\t{10 if i == 0 else -1}\n"
+            for i, row in enumerate(bed.read_text().splitlines())
+        )
+    )
+    partition = tmp_path / "partition.bed"
+    partition.write_text(
+        "chr1\t0\t130\t0\nchr1\t130\t3000\t2\nchr2\t0\t2000\t1\nchr3\t0\t1000\t2\n"
+    )
+    args = _normalization_args(
+        tmp_path,
+        "--peaks",
+        str(peaks),
+        "--fold-type",
+        "bed_partition",
+        "--fold-bed",
+        str(partition),
+        "--num-folds",
+        "3",
+        "--target-region-width",
+        str(width),
+        "--specific-gini-std",
+        "1",
+    )
+    main(args)
+    out = tmp_path / "out"
+    metadata = out / "normalization_metadata.json"
+    meta = json.loads(metadata.read_text())
+    assert meta["n_fit_peaks"] == 2
+    assert "chr1" not in (out / "constitutive_anchor_peaks.tsv").read_text()
+    assert "chr1" in (out / "specific_peaks.bed").read_text()
+    del meta["fold_assignment"]
+    metadata.write_text(json.dumps(meta))
+    with pytest.raises(ValueError, match="overwrite"):
+        main(args)
+
+
 def test_normalization_folds_follow_training(tmp_path: Path):
     _, meta = _normalize(tmp_path, "--test-fold", "1", "--num-folds", "3")
     assert (meta["test_fold"], meta["val_fold"]) == (1, 2)
     with pytest.raises(ValueError, match="test_fold=3"):
         _parse_args(
-            [str(tmp_path), str(tmp_path / "out"), "--num-folds", "3", "--test-fold", "3"]
+            _normalization_args(tmp_path, "--num-folds", "3", "--test-fold", "3")
         )
     with pytest.raises(ValueError, match="--fold-bed is required"):
-        _parse_args([str(tmp_path), str(tmp_path / "out"), "--fold-type", "bed_partition"])
+        _parse_args(_normalization_args(tmp_path, "--fold-type", "bed_partition"))
     with pytest.raises(ValueError, match="must differ"):
         _parse_args(
-            [str(tmp_path), str(tmp_path / "out"), "--test-fold", "1", "--val-fold", "1"]
+            _normalization_args(tmp_path, "--test-fold", "1", "--val-fold", "1")
         )

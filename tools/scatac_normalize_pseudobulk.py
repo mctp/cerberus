@@ -27,7 +27,7 @@ records ``target_scale`` (mean library size / 1e6), which puts the targets back
 on a count-like scale at training time without a second set of BigWigs.
 
 ``data_config.yaml`` hands the result to training: it holds the normalized
-tracks and ``target_scale`` as the ``data_config`` keys of an experiment
+tracks, the completion record and any known ``target_scale`` in an experiment
 configuration, so ``tools/run_experiment.py`` takes it as a configuration file
 and nothing is copied by hand (``docs/experiment_components.md``)::
 
@@ -45,7 +45,7 @@ Output layout:
         normalization_metadata.json
         constitutive_anchor_peaks.tsv
         specific_peaks.bed                 # with --specific-gini-std
-        data_config.yaml                   # tracks + target_scale, for run_experiment.py
+        data_config.yaml                   # tracks + target_fit + known scale, for run_experiment.py
         targets.json                       # multi-task training convenience
 
 Usage:
@@ -69,21 +69,23 @@ from __future__ import annotations
 
 import argparse
 import csv
-import gzip
 import json
 import logging
 import math
 import shutil
 import tempfile
 from collections.abc import Sequence
-from functools import reduce
 from dataclasses import asdict, dataclass
+from functools import reduce
 from pathlib import Path
 from typing import Any, Literal
+from uuid import uuid4
 
 import numpy as np
 import pybigtools
 from _fold_cli import add_fold_cli_args, fold_args_from_args
+
+from cerberus.utils import input_revisions
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +111,7 @@ class PeakRegion:
     end: int
     score_start: int
     score_end: int
+    summit: int | None = None
 
 
 @dataclass(frozen=True)
@@ -134,31 +137,21 @@ class GroupNormalization:
     final_scale: float
 
 
-def _open_text(path: Path):
-    if path.suffix == ".gz":
-        return gzip.open(path, "rt")
-    return path.open()
-
-
-def _outputs_exist(paths: Sequence[Path], stage_name: str) -> bool:
-    if not paths:
-        return False
-    existing = [path for path in paths if path.exists() and path.stat().st_size > 0]
-    if len(existing) == len(paths):
-        logger.info("Skipping %s: all %d output(s) already exist", stage_name, len(paths))
-        for path in existing:
-            logger.info("  Found: %s", path)
-        return True
-    return False
-
-
-def _find_default_group_summary(pseudobulk_dir: Path) -> Path | None:
-    for path in (
-        pseudobulk_dir / "group_summary.tsv",
-        pseudobulk_dir.parent / "group_summary.tsv",
-    ):
-        if path.exists() and path.stat().st_size > 0:
+def _group_summary(args: argparse.Namespace) -> Path | None:
+    """Resolve the library-size input once, only when computing CPM from raw tracks."""
+    if args.input_scale == "cpm" or args.library_size_source == "bigwig-sum":
+        return None
+    if args.group_summary is not None:
+        return args.group_summary
+    for directory in (args.pseudobulk_dir, args.pseudobulk_dir.parent):
+        path = directory / "group_summary.tsv"
+        if path.is_file() and path.stat().st_size:
             return path
+    if args.library_size_source == "summary":
+        raise FileNotFoundError(
+            "--library-size-source summary was requested, but no group summary "
+            "was found. Pass --group-summary."
+        )
     return None
 
 
@@ -266,39 +259,19 @@ def _load_peak_regions(
     chrom_sizes: dict[str, int],
     target_region_width: int | None,
 ) -> list[PeakRegion]:
+    from cerberus.interval import iter_peak_rows, peak_center
+
     regions: list[PeakRegion] = []
-    with _open_text(peaks) as handle:
-        for line in handle:
-            if not line.strip() or line.startswith("#"):
-                continue
-            parts = line.rstrip("\n").split("\t")
-            if len(parts) < 3:
-                continue
-            chrom = parts[0]
-            if chrom not in chrom_sizes:
-                continue
-            start = int(parts[1])
-            end = int(parts[2])
-            if end <= start:
-                continue
-            score_start, score_end = _score_interval(
-                chrom=chrom,
-                start=start,
-                end=end,
-                fields=parts,
-                chrom_sizes=chrom_sizes,
-                target_region_width=target_region_width,
-            )
-            regions.append(
-                PeakRegion(
-                    index=len(regions),
-                    chrom=chrom,
-                    start=start,
-                    end=end,
-                    score_start=score_start,
-                    score_end=score_end,
-                )
-            )
+    for fields, start, end, offset in iter_peak_rows(peaks):
+        chrom = fields[0]
+        if chrom not in chrom_sizes or end <= start:
+            continue
+        score_start, score_end = _score_interval(
+            chrom, start, end, peak_center(start, end, offset), chrom_sizes, target_region_width
+        )
+        regions.append(
+            PeakRegion(len(regions), chrom, start, end, score_start, score_end, offset)
+        )
     if not regions:
         raise ValueError(f"No usable peak intervals found in {peaks}")
     return regions
@@ -307,41 +280,28 @@ def _load_peak_regions(
 def _training_peak_mask(
     regions: Sequence[PeakRegion],
     chrom_sizes: dict[str, int],
-    *,
-    species: str,
     fold_type: str,
-    num_folds: int,
-    fold_bed: Path | None,
-    val_fold: int,
-    test_fold: int,
+    fold_args: dict[str, Any],
 ) -> np.ndarray:
     """Mark the peaks that belong to the training folds.
 
     Folds are built with :func:`cerberus.genome.create_genome_folds` on the
     species' standard chromosomes and each peak is routed by the fold that
-    owns the centre of its scoring window, as
+    owns its original summit or midpoint, as
     :func:`cerberus.samplers.partition_intervals_by_fold` does in training.
     Peaks owned by the validation or test fold, and peaks owned by no fold
     (other chromosomes, gaps between region-level folds), are left out.
     """
-    from cerberus.genome import create_genome_folds, standard_chrom_sizes
+    from cerberus.genome import create_genome_folds
+    from cerberus.interval import peak_center
     from cerberus.samplers import owning_fold
 
-    for name, fold in (("--val-fold", val_fold), ("--test-fold", test_fold)):
-        if not 0 <= fold < num_folds:
-            raise ValueError(f"{name} must be in [0, {num_folds}), got {fold}")
-    fold_args: dict[str, object] = {"k": num_folds}
-    if fold_type == "bed_partition":
-        if fold_bed is None:
-            raise ValueError("--fold-bed is required when --fold-type=bed_partition")
-        fold_args["path"] = str(fold_bed)
-    folds = create_genome_folds(
-        standard_chrom_sizes(chrom_sizes, species), fold_type, fold_args
-    )
-    held_out = {val_fold, test_fold}
+    folds = create_genome_folds(chrom_sizes, fold_type, fold_args)
+    held_out = {fold_args["test_fold"], fold_args["val_fold"]}
     mask = np.zeros(len(regions), dtype=bool)
     for idx, region in enumerate(regions):
-        owner = owning_fold(folds, region.chrom, region.score_start, region.score_end)
+        center = peak_center(region.start, region.end, region.summit)
+        owner = owning_fold(folds, region.chrom, center, center + 1)
         mask[idx] = owner is not None and owner not in held_out
     return mask
 
@@ -350,21 +310,12 @@ def _score_interval(
     chrom: str,
     start: int,
     end: int,
-    fields: Sequence[str],
+    center: int,
     chrom_sizes: dict[str, int],
     target_region_width: int | None,
 ) -> tuple[int, int]:
     if target_region_width is None or target_region_width <= 0:
         return max(0, start), min(chrom_sizes[chrom], end)
-
-    center = (start + end) // 2
-    if len(fields) >= 10:
-        try:
-            summit_offset = int(fields[9])
-        except ValueError:
-            summit_offset = -1
-        if summit_offset >= 0:
-            center = start + summit_offset
 
     width = target_region_width
     half_left = width // 2
@@ -600,7 +551,6 @@ def _copy_peak_sidecars(
     tracks: Sequence[GroupTrack],
     pseudobulk_dir: Path,
     output_dir: Path,
-    overwrite: bool,
 ) -> None:
     paths: list[Path] = []
     for track in tracks:
@@ -621,8 +571,10 @@ def _copy_peak_sidecars(
 
     for src in paths:
         dest = output_dir / src.name
-        if dest.exists() and not overwrite:
-            continue
+        if dest.exists():
+            source, copy = src.stat(), dest.stat()
+            if (source.st_size, source.st_mtime_ns) == (copy.st_size, copy.st_mtime_ns):
+                continue
         shutil.copy2(src, dest)
 
 
@@ -687,20 +639,22 @@ def _write_anchor_peaks(
 def _write_targets_json(
     tracks: Sequence[GroupTrack],
     output_dir: Path,
-    path: Path,
+    copy_peaks: bool,
 ) -> None:
     targets: dict[str, dict[str, str]] = {}
     for track in sorted(tracks, key=lambda item: item.group):
         output_bw = output_dir / f"{track.group}.bw"
-        entry = {"bigwig": str(output_bw)}
-        output_peaks = output_dir / f"{track.group}.narrowPeak.bed.gz"
-        if output_peaks.exists():
-            entry["peaks"] = str(output_peaks)
-        elif track.peaks is not None:
-            entry["peaks"] = str(track.peaks)
+        entry = {
+            "bigwig": str(output_bw.resolve()),
+            "data_config": str((output_dir / _DATA_CONFIG_NAME).resolve()),
+        }
+        if track.peaks is not None:
+            entry["peaks"] = str(
+                output_dir / track.peaks.name if copy_peaks else track.peaks
+            )
         targets[track.group] = entry
 
-    with path.open("w") as handle:
+    with (output_dir / "targets.json").open("w") as handle:
         json.dump(targets, handle, indent=2)
         handle.write("\n")
 
@@ -719,7 +673,10 @@ _DATA_CONFIG_HEADER = """\
 
 
 def _write_data_config(
-    output_dir: Path, groups: Sequence[str], target_scale: float | None
+    output_dir: Path,
+    groups: Sequence[str],
+    target_scale: float | None,
+    fit_id: str | None,
 ) -> Path:
     """Write ``output_dir/data_config.yaml``, the hand-off to training.
 
@@ -728,6 +685,8 @@ def _write_data_config(
     track of every group by its absolute path, and ``data_config.target_scale`` is the
     count scale of this normalization.  ``target_scale`` is left out when it is not
     known (``--input-scale cpm``), so the value of the protocol file stays.
+    The fit ID pins the fragment to the completed normalization, even if
+    a later overwrite reuses the same paths.
     """
     from cerberus.experiment import dump_experiment
 
@@ -738,6 +697,8 @@ def _write_data_config(
     }
     if target_scale is not None:
         data_config["target_scale"] = float(target_scale)
+    data_config["target_fit"] = str((output_dir / "normalization_metadata.json").resolve())
+    data_config["target_fit_id"] = fit_id
     path = output_dir / _DATA_CONFIG_NAME
     path.write_text(
         _DATA_CONFIG_HEADER.format(name=path)
@@ -745,7 +706,7 @@ def _write_data_config(
     )
     if target_scale is None:
         logger.warning(
-            "target_scale is not known for --input-scale cpm: %s names the tracks only, "
+            "target_scale is not known for --input-scale cpm: %s names the tracks and fit record, "
             "and data_config.target_scale stays as the configuration writes it",
             path,
         )
@@ -962,6 +923,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 def _resolve_cpm_scales(
     tracks: Sequence[GroupTrack],
     args: argparse.Namespace,
+    group_summary: Path | None,
 ) -> tuple[np.ndarray, list[float | None], list[str]]:
     if args.input_scale == "cpm":
         return (
@@ -970,19 +932,13 @@ def _resolve_cpm_scales(
             ["input-cpm"] * len(tracks),
         )
 
-    group_summary = args.group_summary or _find_default_group_summary(args.pseudobulk_dir)
     summary_sizes: dict[str, float] = {}
-    if group_summary is not None and args.library_size_source in {"auto", "summary"}:
+    if group_summary is not None:
         logger.info("Loading library sizes from %s", group_summary)
         summary_sizes = _load_library_sizes(
             group_summary,
             group_column=args.group_column,
             library_size_column=args.library_size_column,
-        )
-    elif args.library_size_source == "summary":
-        raise FileNotFoundError(
-            "--library-size-source summary was requested, but no group summary "
-            "was found. Pass --group-summary."
         )
 
     cpm_scales: list[float] = []
@@ -1013,6 +969,73 @@ def _resolve_cpm_scales(
     return np.asarray(cpm_scales, dtype=np.float64), library_sizes, sources
 
 
+def _normalization_request(
+    args: argparse.Namespace,
+    tracks: Sequence[GroupTrack],
+    peaks: Path,
+    summary: Path | None,
+) -> dict[str, Any]:
+    """Record the actual inputs and settings used to fit and score the tracks."""
+    train = args.fit_peaks == "train"
+    fold_bed = Path(args.fold_bed) if train and args.fold_type == "bed_partition" else None
+    files = [peaks, *(track.bigwig for track in tracks)]
+    if fold_bed is not None:
+        files.append(fold_bed)
+    if summary is not None:
+        files.append(summary)
+    settings = {
+        "input_revisions": input_revisions(files),
+        "groups": [track.group for track in tracks],
+        "input_scale": args.input_scale,
+        "signal_stat": args.signal_stat,
+        "target_region_width": max(0, args.target_region_width),
+        "top_k_percent": args.top_k_percent,
+        "peak_threshold": args.peak_threshold,
+        "gini_std_threshold": args.gini_std_threshold,
+        "min_anchor_peaks": args.min_anchor_peaks,
+        "no_anchor_fallback": args.no_anchor_fallback,
+        "reference_strategy": args.reference_strategy,
+        "max_baseline_weight": args.max_baseline_weight,
+        "anchor_set": args.anchor_set,
+        "specific_gini_std": args.specific_gini_std,
+        "fit_peaks": args.fit_peaks,
+        "species": args.species if train else None,
+        "fold_type": args.fold_type if train else None,
+        "num_folds": args.num_folds if train else None,
+        "test_fold": args.test_fold if train else None,
+        "val_fold": args.val_fold if train else None,
+        "fold_bed": str(fold_bed.resolve()) if fold_bed is not None else None,
+    }
+    if fold_bed is not None:
+        settings["fold_assignment"] = "peak_center"
+    if summary is not None:
+        settings.update(
+            group_column=args.group_column,
+            library_size_column=args.library_size_column,
+            library_size_source=args.library_size_source,
+        )
+    return settings
+
+
+def _write_training_inputs(
+    args: argparse.Namespace,
+    tracks: Sequence[GroupTrack],
+    target_scale: float | None,
+    fit_id: str | None,
+) -> None:
+    """Materialize the requested hand-off files, including on a cache hit."""
+    if args.copy_peaks:
+        _copy_peak_sidecars(tracks, args.pseudobulk_dir, args.output_dir)
+    if args.write_targets_json:
+        _write_targets_json(tracks, args.output_dir, args.copy_peaks)
+    _write_data_config(
+        args.output_dir,
+        [track.group for track in tracks],
+        target_scale,
+        fit_id,
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     args = _parse_args(argv)
     logging.basicConfig(
@@ -1038,24 +1061,42 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     groups = [track.group for track in tracks]
     expected_bigwigs = [output_dir / f"{group}.bw" for group in groups]
-    expected_metadata = [
+    metadata_path = output_dir / "normalization_metadata.json"
+    specific_path = output_dir / "specific_peaks.bed"
+    outputs = [
+        *expected_bigwigs,
         output_dir / "normalization_summary.tsv",
-        output_dir / "normalization_metadata.json",
+        output_dir / "constitutive_anchor_peaks.tsv",
+        metadata_path,
     ]
-    if not args.overwrite and _outputs_exist(
-        [*expected_bigwigs, *expected_metadata],
-        "normalized pseudobulks",
-    ):
-        logger.info("All normalized outputs already exist. Nothing to do.")
-        if not (output_dir / _DATA_CONFIG_NAME).exists():
-            # Outputs written before this file existed: it follows from the record.
-            recorded = json.loads((output_dir / "normalization_metadata.json").read_text())
-            _write_data_config(
-                output_dir, recorded.get("groups", groups), recorded.get("target_scale")
+    consensus_peaks = _resolve_consensus_peaks(pseudobulk_dir, args.peaks)
+    summary = _group_summary(args)
+    request = _normalization_request(args, tracks, consensus_peaks, summary)
+    if not args.overwrite and any(path.exists() for path in outputs):
+        if any(not path.is_file() or not path.stat().st_size for path in outputs):
+            raise ValueError(
+                "Incomplete normalization outputs. Use a new directory or --overwrite."
             )
+        recorded = json.loads(metadata_path.read_text())
+        if (
+            args.fit_peaks == "train" and "partition_fingerprint" not in recorded
+        ) or any(recorded.get(key) != value for key, value in request.items()):
+            raise ValueError(
+                "Normalization inputs or settings changed, or their record is missing. "
+                "Use a new directory or --overwrite."
+            )
+        # A valid selection may contain zero peaks.
+        if args.specific_gini_std is not None and (
+            not specific_path.is_file()
+            or specific_path.stat().st_size != recorded.get("specific_peaks_bytes")
+        ):
+            raise ValueError("Incomplete specific_peaks.bed. Rerun with --overwrite.")
+        logger.info("Reusing %d normalized tracks in %s", len(tracks), output_dir)
+        _write_training_inputs(
+            args, tracks, recorded["target_scale"], recorded.get("fit_id")
+        )
         return
 
-    consensus_peaks = _resolve_consensus_peaks(pseudobulk_dir, args.peaks)
     chrom_sizes = _chrom_sizes_from_bigwig(tracks[0].bigwig)
     target_region_width = (
         None if args.target_region_width <= 0 else int(args.target_region_width)
@@ -1066,15 +1107,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     all_regions = regions
     train_mask = np.ones(n_peaks, dtype=bool)
     if args.fit_peaks == "train":
-        train_mask = _training_peak_mask(
-            regions,
-            chrom_sizes,
-            species=args.species,
-            fold_type=args.fold_type,
-            num_folds=args.num_folds,
-            fold_bed=args.fold_bed,
-            val_fold=args.val_fold,
-            test_fold=args.test_fold,
+        from cerberus.genome import partition_fingerprint, standard_chrom_sizes
+
+        sizes = standard_chrom_sizes(chrom_sizes, args.species)
+        train_mask = _training_peak_mask(regions, sizes, args.fold_type, args.fold_args)
+        request["partition_fingerprint"] = partition_fingerprint(
+            sizes, args.fold_type, args.fold_args
         )
         regions = [region for region, keep in zip(regions, train_mask, strict=True) if keep]
         logger.info(
@@ -1095,7 +1133,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     else:
         logger.info("Fitting anchors on all %d peaks (--fit-peaks all)", n_peaks)
 
-    cpm_scales, library_sizes, library_sources = _resolve_cpm_scales(tracks, args)
+    cpm_scales, library_sizes, library_sources = _resolve_cpm_scales(
+        tracks, args, summary
+    )
 
     with tempfile.TemporaryDirectory(prefix="cerberus_scatac_norm_") as tmpdir:
         scoring_bed = Path(tmpdir) / "scoring_regions.bed"
@@ -1131,6 +1171,9 @@ def main(argv: Sequence[str] | None = None) -> None:
         if len(known_sizes) == len(library_sizes)
         else None
     )
+    # The metadata is the completion record. Retire it before changing any output.
+    metadata_path.unlink(missing_ok=True)
+    (output_dir / _DATA_CONFIG_NAME).unlink(missing_ok=True)
     specific_threshold: float | None = None
     n_specific: int | None = None
     if args.specific_gini_std is not None:
@@ -1142,11 +1185,14 @@ def main(argv: Sequence[str] | None = None) -> None:
         specific_threshold = float(fit_gini.mean() + args.specific_gini_std * fit_gini.std())
         specific_mask = specific_gini > specific_threshold
         n_specific = int(specific_mask.sum())
-        output_dir.mkdir(parents=True, exist_ok=True)
-        with (output_dir / "specific_peaks.bed").open("w") as handle:
+        with specific_path.open("w") as handle:
             for region, gini, keep in zip(all_regions, specific_gini, specific_mask, strict=True):
                 if keep:
-                    handle.write(f"{region.chrom}\t{region.start}\t{region.end}\t{gini:.6f}\n")
+                    row = f"{region.chrom}\t{region.start}\t{region.end}\t{gini:.6f}"
+                    if region.summit is not None:
+                        # Keep Gini in column 4 and the original narrowPeak offset in 10.
+                        row += f"\t0\t.\t-1\t-1\t-1\t{region.summit}"
+                    handle.write(row + "\n")
         logger.info(
             "Specific peaks: %d of %d have normalized Gini > %.4f (%d of %d fit peaks)",
             n_specific,
@@ -1155,6 +1201,8 @@ def main(argv: Sequence[str] | None = None) -> None:
             int(specific_mask[train_mask].sum()),
             len(regions),
         )
+    elif args.overwrite:
+        specific_path.unlink(missing_ok=True)
     rows: list[GroupNormalization] = []
     logger.info("Writing %d normalized BigWig(s) to %s", len(tracks), output_dir)
     for idx, track in enumerate(tracks):
@@ -1183,9 +1231,6 @@ def main(argv: Sequence[str] | None = None) -> None:
             )
         )
 
-    if args.copy_peaks:
-        _copy_peak_sidecars(tracks, pseudobulk_dir, output_dir, args.overwrite)
-
     _write_summary(rows, output_dir / "normalization_summary.tsv")
     _write_anchor_peaks(
         output_dir / "constitutive_anchor_peaks.tsv",
@@ -1195,51 +1240,28 @@ def main(argv: Sequence[str] | None = None) -> None:
         cpm_matrix,
         anchors_by_group,
     )
-    if args.write_targets_json:
-        _write_targets_json(tracks, output_dir, output_dir / "targets.json")
-
+    fit_id = uuid4().hex
     metadata = {
+        **request,
+        "fit_id": fit_id,
         "input_dir": str(pseudobulk_dir),
         "output_dir": str(output_dir),
         "consensus_peaks": str(consensus_peaks),
-        "groups": groups,
         "n_groups": len(groups),
         "n_peaks": n_peaks,
-        "fit_peaks": args.fit_peaks,
         "n_fit_peaks": len(regions),
-        "species": args.species if args.fit_peaks == "train" else None,
-        "fold_type": args.fold_type if args.fit_peaks == "train" else None,
-        "num_folds": args.num_folds if args.fit_peaks == "train" else None,
-        "fold_bed": (
-            str(args.fold_bed)
-            if args.fit_peaks == "train" and args.fold_bed is not None
-            else None
-        ),
-        "val_fold": args.val_fold if args.fit_peaks == "train" else None,
-        "test_fold": args.test_fold if args.fit_peaks == "train" else None,
         "target_scale": target_scale,
-        "specific_gini_std": args.specific_gini_std,
         "specific_gini_threshold": specific_threshold,
         "n_specific_peaks": n_specific,
-        "input_scale": args.input_scale,
-        "signal_stat": args.signal_stat,
-        "target_region_width": args.target_region_width,
-        "top_k_percent": args.top_k_percent,
-        "peak_threshold": args.peak_threshold,
-        "gini_std_threshold": args.gini_std_threshold,
         "gini_threshold": gini_threshold,
-        "min_anchor_peaks": args.min_anchor_peaks,
-        "reference_strategy": args.reference_strategy,
-        "max_baseline_weight": args.max_baseline_weight,
-        "anchor_set": args.anchor_set,
-        "n_shared_anchor_peaks": int(
-            reduce(np.intersect1d, anchors_by_group).size
-        ),
+        "n_shared_anchor_peaks": int(reduce(np.intersect1d, anchors_by_group).size),
     }
-    with (output_dir / "normalization_metadata.json").open("w") as handle:
-        json.dump(metadata, handle, indent=2)
-        handle.write("\n")
-    _write_data_config(output_dir, groups, target_scale)
+    if n_specific is not None:
+        metadata["specific_peaks_bytes"] = specific_path.stat().st_size
+    _write_training_inputs(args, tracks, target_scale, fit_id)
+    pending = metadata_path.with_suffix(".tmp")
+    pending.write_text(json.dumps(metadata, indent=2) + "\n")
+    pending.replace(metadata_path)
 
     logger.info("Wrote summary: %s", output_dir / "normalization_summary.tsv")
     if target_scale is not None:

@@ -553,7 +553,7 @@ class TestTrainSeedPropagation:
 
             train_single(
                 genome_config=_mock_genome_config(k=3),
-                data_config={},  # type: ignore
+                data_config=_dm_data_config(),
                 sampler_config={},  # type: ignore
                 model_config={},  # type: ignore
                 train_config={},  # type: ignore
@@ -576,7 +576,7 @@ class TestTrainSeedPropagation:
 
             train_single(
                 genome_config=_mock_genome_config(k=3),
-                data_config={},  # type: ignore
+                data_config=_dm_data_config(),
                 sampler_config={},  # type: ignore
                 model_config={},  # type: ignore
                 train_config={},  # type: ignore
@@ -594,7 +594,7 @@ class TestTrainSeedPropagation:
 
             train_multi(
                 genome_config=_mock_genome_config(k=3),
-                data_config={},  # type: ignore
+                data_config=_dm_data_config(),
                 sampler_config={},  # type: ignore
                 model_config={},  # type: ignore
                 train_config={},  # type: ignore
@@ -615,7 +615,7 @@ class TestTrainSeedPropagation:
 
             train_multi(
                 genome_config=_mock_genome_config(k=4),
-                data_config={},  # type: ignore
+                data_config=_dm_data_config(),
                 sampler_config={},  # type: ignore
                 model_config={},  # type: ignore
                 train_config={},  # type: ignore
@@ -639,7 +639,7 @@ class TestTrainSeedPropagation:
 
             train_multi(
                 genome_config=_mock_genome_config(k=3),
-                data_config={},  # type: ignore
+                data_config=_dm_data_config(),
                 sampler_config={},  # type: ignore
                 model_config={},  # type: ignore
                 train_config={},  # type: ignore
@@ -670,7 +670,7 @@ class TestTrainSingleFoldStructure:
             root = tmp_path / "exp"
             train_single(
                 genome_config=_mock_genome_config(k=5),
-                data_config={},  # type: ignore
+                data_config=_dm_data_config(),
                 sampler_config={},  # type: ignore
                 model_config={},  # type: ignore
                 train_config={},  # type: ignore
@@ -694,7 +694,7 @@ class TestTrainSingleFoldStructure:
             root = tmp_path / "exp_meta"
             train_single(
                 genome_config=_mock_genome_config(k=5),
-                data_config={},  # type: ignore
+                data_config=_dm_data_config(),
                 sampler_config={},  # type: ignore
                 model_config={},  # type: ignore
                 train_config={},  # type: ignore
@@ -721,7 +721,7 @@ class TestTrainSingleFoldStructure:
             for fold in [0, 2, 1]:
                 train_single(
                     genome_config=_mock_genome_config(k=5),
-                    data_config={},  # type: ignore
+                    data_config=_dm_data_config(),
                     sampler_config={},  # type: ignore
                     model_config={},  # type: ignore
                     train_config={},  # type: ignore

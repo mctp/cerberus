@@ -11,6 +11,7 @@ construction time.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any, Literal
 
@@ -105,6 +106,8 @@ class DataConfig(BaseModel):
             to swap after reverse-complementing, e.g. ``[("plus", "minus")]``.
         use_sequence: Whether to include one-hot sequence as input.
         target_scale: Multiplicative scaling factor applied to targets.
+        target_fit: Completion record for normalized tracks, including any fit split.
+        target_fit_id: Identity of the normalization that produced these targets.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -127,6 +130,69 @@ class DataConfig(BaseModel):
     )
     use_sequence: bool
     target_scale: float = Field(gt=0)
+    target_fit: Path | None = None
+    target_fit_id: str | None = None
+
+    def validate_target_fit(
+        self, genome: GenomeConfig, split: tuple[int, int] | None
+    ) -> None:
+        """Require a completed normalization and, for train fits, the same split."""
+        if self.target_fit is None:
+            return
+        try:
+            meta = json.loads(self.target_fit.read_text())
+        except FileNotFoundError:
+            raise ValueError(
+                f"Incomplete normalization: missing {self.target_fit}"
+            ) from None
+        if meta.get("fit_id") != self.target_fit_id:
+            raise ValueError(
+                f"Stale normalization configuration for {self.target_fit}. "
+                "Use the current data_config.yaml or rerun prepare_multitask."
+            )
+        if self.target_fit_id is not None:
+            # A YAML overlay can retain tasks from a previous fit even when
+            # it replaces the ID. Allow subsets and the JSON channel spelling.
+            directory = self.target_fit.resolve().parent
+            tracks = {directory / f"{group}.bw": group for group in meta["groups"]}
+            selected = {path.resolve(): name for name, path in self.targets.items()}
+            if len(selected) != len(self.targets) or any(
+                path not in tracks
+                or name not in (tracks[path], tracks[path].replace(" ", "_"))
+                for path, name in selected.items()
+            ):
+                raise ValueError(
+                    f"Target tracks do not match {self.target_fit}. "
+                    "Replace data_config.targets as a whole or use the current data_config.yaml."
+                )
+        if meta["fit_peaks"] == "all":
+            return
+        if split is None:
+            raise ValueError(
+                "Targets fitted on training folds cannot be reused with run.multi. "
+                "Prepare and train each split in a separate directory."
+            )
+        from .genome import partition_fingerprint
+
+        test, val = split
+        expected = {
+            "fit_peaks": "train",
+            "fold_type": genome.fold_type,
+            "num_folds": genome.fold_args["k"],
+            "test_fold": test,
+            "val_fold": val,
+        }
+        if genome.fold_type == "bed_partition":
+            expected["fold_assignment"] = "peak_center"
+        expected["partition_fingerprint"] = partition_fingerprint(
+            genome.chrom_sizes, genome.fold_type, genome.fold_args
+        )
+        for key, value in expected.items():
+            if meta.get(key) != value:
+                raise ValueError(
+                    f"{self.target_fit} has {key}={meta.get(key)!r}, expected {value!r}. "
+                    "Prepare targets on this training split before training."
+                )
 
     @model_validator(mode="after")
     def check_rc_requires_sequence(self) -> DataConfig:

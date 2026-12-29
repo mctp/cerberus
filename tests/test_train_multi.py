@@ -1,3 +1,4 @@
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from cerberus.config import GenomeConfig, ModelConfig, TrainConfig
@@ -6,6 +7,10 @@ from cerberus.train import train_multi
 
 def _make_genome_config(k: int = 3) -> MagicMock:
     gc = MagicMock(spec=GenomeConfig)
+    gc.fasta_path = Path(__file__)
+    gc.exclude_intervals = {}
+    gc.fold_type = "chrom_partition"
+    gc.chrom_sizes = {f"chr{i + 1}": 1000 for i in range(k)}
     gc.fold_args = {"k": k, "test_fold": None, "val_fold": None}
     gc.model_copy.return_value = gc
     return gc
@@ -14,8 +19,8 @@ def _make_genome_config(k: int = 3) -> MagicMock:
 def test_train_multi_loop():
     # Mocks
     genome_config = _make_genome_config(k=3)
-    data_config = MagicMock()
-    sampler_config = MagicMock()
+    data_config = MagicMock(target_fit=None)
+    sampler_config = MagicMock(sampler_args={})
     model_config = MagicMock(spec=ModelConfig)
     model_config.model_cls = MagicMock()
     model_config.loss_cls = MagicMock()

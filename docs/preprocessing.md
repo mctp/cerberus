@@ -195,8 +195,15 @@ tools take, with the same defaults:
 Pass the split the model will be trained with. Folds are built with
 `cerberus.genome.create_genome_folds` on the species' standard chromosomes
 (`cerberus.standard_chrom_sizes` of the BigWig header), and each peak is routed
-by the fold that owns the centre of its scoring window, as
-`partition_intervals_by_fold` does in training. Peaks owned by the validation
+by its original summit or, when missing, the midpoint of the original peak.
+Normalization and training share `cerberus.peak_center` and `owning_fold`.
+The same training mask selects peaks for anchors and the Gini threshold.
+Using the full peak (`--target-region-width 0`) or moving the scoring
+window at a chromosome end changes only the measured signal. For example,
+a summit at 110 in [100, 200) stays on the left of a split at 130 even
+if the scoring window spans [0, 1000). With three folds, `--test-fold 1`
+defaults to validation fold 2. An explicit 0 is preserved. Test and
+validation must differ when there is more than one fold. Peaks owned by the validation
 or test fold are left out, and so are peaks owned by no fold (other
 chromosomes, gaps between region-level folds). The fitted weight is then
 applied to the whole BigWig, held-out chromosomes included.
@@ -349,9 +356,9 @@ is `null` when `--input-scale cpm` is used and the library sizes are unknown.
 
 The tool writes `data_config.yaml` into its output directory. It is a
 configuration file for `tools/run_experiment.py`
-([architecture plan](experiment_components.md)) that holds the two results of
-this step under `data_config`: the normalized track of every group, by absolute
-path, and `target_scale`.
+([architecture plan](experiment_components.md)) with the normalized tracks,
+their scale when known and the normalization record. The tool generates
+the fit ID. Keep it with the fragment.
 
 ```yaml
 # Written by tools/scatac_normalize_pseudobulk.py: ...
@@ -360,6 +367,8 @@ data_config:
     B_cell: /data/pseudobulk_normalized/B_cell.bw
     Monocyte: /data/pseudobulk_normalized/Monocyte.bw
   target_scale: 516.733
+  target_fit: /data/pseudobulk_normalized/normalization_metadata.json
+  target_fit_id: 3776e6ac56a14f47871c922649c0eff2
 ```
 
 Pass it after the protocol file, and training reads the tracks this step made at
@@ -381,21 +390,69 @@ run:
 ```
 
 - The tasks are the groups, and a model gets them as its `output_channels`.
-- Configuration files merge key by key. Leave `data_config.targets` out of the
-  protocol file, or give it the same task names: a target named there and not
-  here would stay, as one more task on a track that was not normalized. Through
-  `run.handoff` the entry refuses that instead.
-- With `--input-scale cpm` the file names the tracks only, and
-  `data_config.target_scale` stays as the protocol file writes it.
-- Outputs of an earlier version of the tool have no such file. Running the same
-  command again writes it from `normalization_metadata.json` and leaves the
-  tracks as they are.
+- Configuration files merge key by key. A later file with A and B leaves
+  C in an earlier A/B/C mapping. Training and held-out scoring check each
+  final task and BigWig path against the completed fit, so this mixture is
+  rejected even if the new file supplied the current fit ID. Start from a
+  protocol without old targets or replace the entire mapping with
+  `--set 'data_config.targets={...}'`. A subset of the current tracks and
+  an explicit `target_scale` override are allowed. A stage hand-off still
+  requires matching task sets when the protocol specifies them.
+- With `--input-scale cpm` the protocol supplies `data_config.target_scale`.
+- For both fit modes, `data_config.target_fit` links to the completion
+  record. Training and scoring check `data_config.target_fit_id` against `fit_id` in
+  that record before using the tracks. Only `--fit-peaks train` binds the fit
+  to a split. Changing its test or validation folds requires
+  fitting fresh tracks in another directory. Use one run per split, since a
+  single train-fitted set cannot be shared by `run.multi`. The metadata
+  records `cerberus.partition_fingerprint(chrom_sizes, fold_type, fold_args)`.
+  It covers the chromosome set and lengths, tie order for chromosome
+  partitions, fold count, partition type and the file bytes for BED
+  partitions. Training checks it even when preprocessing is skipped.
+  A changed or recompressed BED, or a legacy training fit without this
+  fingerprint, requires a fresh fit. Training fits on BED partitions also
+  require `fold_assignment: peak_center` to rule out earlier window-based fits.
+- Repeating a fit reuses the normalized BigWigs when the selected tracks,
+  consensus peaks, scoring settings and training split match. Files are
+  identified by resolved path, size and modification time. A partition BED
+  counts only for a training fit with `bed_partition`. With `--fit-peaks all`,
+  fold settings have no effect.
+- For raw counts the library-size table and its columns matter only when the
+  tool reads that table. With `--input-scale cpm` or `--library-size-source
+  bigwig-sum`, changes to `group_summary.tsv` do not invalidate the fit.
+- A cache hit writes a fresh `data_config.yaml` for the runner and can copy
+  peak files or write `targets.json` without refitting. Changed fit inputs,
+  missing tracks or summary, and metadata without the current input revisions
+  require a new output directory or explicit `--overwrite`.
+- A cache hit keeps the same fit ID. Each successful `--overwrite` creates a
+  new one, even when group names and file paths stay the same. Discard old
+  YAML copies, including saved training configurations. Use the new
+  `data_config.yaml` or rerun `prepare_multitask` with the current
+  `targets.json`. Use separate directories to keep two fits available.
+  Explicit `--set data_config.target_scale=...` or `--target-scale` overrides
+  remain valid for the current fit.
+- Before replacing tracks, the tool removes the previous completion record
+  and `data_config.yaml`. Even a copied configuration that references this
+  record will fail training checks during an interrupted overwrite.
+  It publishes `normalization_metadata.json` only after the tracks, diagnostics
+  and requested hand-off files have been written. After an interruption,
+  run again with `--overwrite` or use a fresh directory. A cache hit checks
+  the anchor summary and the recorded size of a requested specific-peak
+  file. A completed selection of zero peaks can have an empty file.
 
 ### Group-specific peaks (`--specific-gini-std`)
 
 Multi-stage recipes fine-tune on the peaks that differ between groups.
 `--specific-gini-std K` writes them as `specific_peaks.bed`
-(chrom, start, end, Gini). The rule is CREsted's
+with chromosome, start, end and Gini in the first four columns. Plain BED
+inputs keep this four-column layout. For a narrowPeak input, columns 5–9
+are `0 . -1 -1 -1` and column 10 keeps the original relative summit. An
+offset of `-1` selects the midpoint. For example, a peak spanning [100, 200)
+with offset 10 stays centered on 110 when training or scoring the subset.
+Read columns 1–4 if you only need Gini. Regenerate old four-column subsets
+from their original summit-bearing inputs with `--overwrite`.
+
+The rule is CREsted's
 `filter_regions_on_specificity`: the Gini of each peak across groups is computed
 on the normalized peak heights (after the baseline weights), and a peak is
 specific when its Gini exceeds `mean(gini) + K * std(gini)`; CREsted uses
@@ -413,11 +470,31 @@ Outputs per group:
 | `<group>.narrowPeak.bed.gz` | Copied from input (if present) |
 | `normalization_summary.tsv` | Per-group: library size, CPM scale, anchor count, baseline weight, final scale |
 | `constitutive_anchor_peaks.tsv` | Diagnostic: chosen anchor peak indices and Gini values |
-| `normalization_metadata.json` | All parameters + summary counts |
-| `data_config.yaml` | The normalized tracks and `target_scale` as a configuration file for `tools/run_experiment.py` |
-| `targets.json` | Ready-to-use `{group: {bigwig, peaks}}` spec for `tools/train_chrombpnet_multitask.py` |
+| `normalization_metadata.json` | Fit ID, effective fit and scoring settings, input revisions, split and summary counts |
+| `data_config.yaml` | Target paths, known scale and a completion record for `tools/run_experiment.py` |
+| `targets.json` | Per-group `bigwig`, optional `peaks` and a `data_config` link to the fitted YAML |
 
-The output `targets.json` plugs directly into [tools/train_chrombpnet_multitask.py](usage.md#generic-training-tools).
+Use `data_config.yaml` directly with the runner when the sampling regions
+are already configured. If you also want to prepare regions, pass the
+generated `targets.json` to `prepare_multitask`. The preparer and runner
+check the tracks against the linked YAML and use its
+`target_scale` when known, `target_fit` and `target_fit_id` for both fit modes.
+A single train-fitted set is still restricted to the recorded split.
+With `--fit-peaks all` there is no split restriction.
+
+A linked `targets.json` reads the current YAML and checks that the listed
+tracks still match. The YAML written by `prepare_multitask` keeps that
+specific fit ID. A configuration without an ID cannot use a record that has
+one. If both files predate fit IDs, earlier overwrites cannot be detected.
+Regenerate such fits once to bind future hand-offs.
+
+Keep the linked files available. For an older unlinked `targets.json`, keep
+the original name and the adjacent normalization records and YAML. If the
+generated YAML has no `target_fit`, only a recorded `all` fit can be used.
+Regenerate older training fits with `--overwrite`. A detached legacy list of
+paths or a hand-written YAML without provenance looks like raw input. Restore
+the generated hand-off before using it as normalized data.
+
 
 ### Multi-task BigWigs and peak sets
 

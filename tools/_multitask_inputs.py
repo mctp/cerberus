@@ -7,6 +7,8 @@ from typing import Any
 
 from _tracks_cli import merge_peaks
 
+from cerberus.experiment import read_experiment_files
+
 logger = logging.getLogger(__name__)
 
 
@@ -19,6 +21,7 @@ def load_targets_json(path: str | Path) -> tuple[dict[str, Any], list[str]]:
         raise ValueError("--targets-json must contain a non-empty object")
     targets: dict[str, str] = {}
     peaks: list[str] = []
+    configs: set[Path] = set()
     channels = sorted((name.replace(" ", "_"), name) for name in spec)
     for channel, name in channels:
         if channel in targets:
@@ -28,6 +31,8 @@ def load_targets_json(path: str | Path) -> tuple[dict[str, Any], list[str]]:
             targets[channel] = entry
         elif isinstance(entry, dict) and "bigwig" in entry:
             targets[channel] = entry["bigwig"]
+            if "data_config" in entry:
+                configs.add(Path(entry["data_config"]))
             if "peaks" in entry:
                 peaks.append(entry["peaks"])
         else:
@@ -36,7 +41,33 @@ def load_targets_json(path: str | Path) -> tuple[dict[str, Any], list[str]]:
             )
     if len(targets) < 2:
         raise ValueError("Multi-task training requires at least two targets")
-    return {"targets": targets}, peaks
+    # Older normalization runs wrote the pair beside targets.json, without a link.
+    source = Path(path)
+    if (
+        not configs
+        and source.name == "targets.json"
+        and (
+            source.with_name("normalization_metadata.json").is_file()
+            or source.with_name("normalization_summary.tsv").is_file()
+        )
+    ):
+        configs.add(source.with_name("data_config.yaml"))
+    if not configs:
+        return {"targets": targets}, peaks
+    if len(configs) != 1:
+        raise ValueError("Cannot combine target sets from different normalization fits")
+    config = configs.pop()
+    if not config.with_name("normalization_metadata.json").is_file():
+        raise ValueError(f"Incomplete normalization for {config}")
+    data = read_experiment_files([config])["data_config"]
+    fitted = data["targets"]
+    if any(
+        name not in fitted
+        or Path(fitted[name]).resolve() != Path(targets[channel]).resolve()
+        for channel, name in channels
+    ):
+        raise ValueError(f"Target tracks do not match {config}")
+    return {**data, "targets": targets}, peaks
 
 
 def prepare_peaks(peaks: str | None, paths: list[str], directory: Path) -> Path:

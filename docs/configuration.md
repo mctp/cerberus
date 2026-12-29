@@ -249,6 +249,12 @@ class DataConfig(BaseModel):
     # Set to 1.0 to disable.
     target_scale: float
 
+    # Training and scoring check the fit ID and selected tracks. Training fits also
+    # require a matching split. Raw tracks can omit both fields.
+    target_fit: Path | None = None
+    # Generated with the tracks. A cached fit retains its ID across hand-offs.
+    target_fit_id: str | None = None
+
     # Whether to include DNA sequence as an input channel (default: True)
     use_sequence: bool
 ```

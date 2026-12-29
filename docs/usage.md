@@ -424,9 +424,10 @@ python tools/train_chrombpnet_multitask.py \
     --output-dir models/chrombpnet_multitask
 ```
 
-Pass the same arguments to the normalizer and the trainer: anchor weights
-fitted on one split and a model trained on another is the mismatch these
-shared flags exist to prevent.
+Pass the same fold arguments to the normalizer and the trainer. After a
+normalization overwrite, use the new [training fragment](preprocessing.md)
+or rerun `prepare_multitask`. A saved training configuration keeps the
+original fit ID. Changing the target scale does not change that ID.
 
 A single-fold run trains with `--test-fold` and `--val-fold` held out. With
 `--multi` the tool trains one model per fold (`--num-folds` of them), each with
