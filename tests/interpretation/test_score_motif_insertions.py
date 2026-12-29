@@ -1,13 +1,13 @@
 """Tests for the bpAI-TAC-style motif marginalization scorer.
 
-Pins the dinucleotide-shuffle determinism, motif substitution geometry,
-and the MEME parsing surface.  The full prediction loop needs a real
-ModelEnsemble fixture, so we don't exercise it here.
+Checks shuffle invariants, motif substitution geometry and parsing.
+The checkpoint-to-TSV tests live in tests/integration/test_scoring_tools.py.
 """
 
 from __future__ import annotations
 
 import sys
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -31,42 +31,27 @@ from tools.score_motif_insertions import (  # noqa: E402
 # ---------------------------------------------------------------------------
 
 
-def test_dinucleotide_shuffle_preserves_length():
-    seed = 42
-    indices = np.array([0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3], dtype=np.int64)
-    shuffled = _dinucleotide_shuffle_indices(indices, seed)
-    assert shuffled.shape == indices.shape
-
-
-def test_dinucleotide_shuffle_preserves_nucleotide_composition():
-    """The shuffle preserves per-nucleotide counts (it's a permutation
-    on the Eulerian path through the dinucleotide transition graph)."""
-    indices = np.array(
-        [0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3], dtype=np.int64,
+@pytest.mark.parametrize("sequence", ["A", "GT", "AAAA", "ACGT" * 4, "AACACGATCAGGTAGCT"])
+def test_dinucleotide_shuffle_preserves_ordered_pairs(sequence: str):
+    bases = np.array(["ACGT".index(base) for base in sequence])
+    before = bases.copy()
+    shuffled = _dinucleotide_shuffle_indices(bases, seed=7)
+    np.testing.assert_array_equal(bases, before)
+    assert shuffled.shape == before.shape
+    assert (shuffled[0], shuffled[-1]) == (before[0], before[-1])
+    assert Counter(shuffled) == Counter(before)
+    assert Counter(zip(shuffled[:-1], shuffled[1:], strict=True)) == Counter(
+        zip(before[:-1], before[1:], strict=True)
     )
-    shuffled = _dinucleotide_shuffle_indices(indices, seed=7)
-    for nuc in range(4):
-        assert (shuffled == nuc).sum() == (indices == nuc).sum()
 
 
-def test_dinucleotide_shuffle_determinism():
-    """Same seed -> same shuffle.  Different seeds usually differ, but the
-    Eulerian-path construction over a 4-symbol alphabet can produce the
-    same output for some seed pairs; the determinism guarantee is the
-    important contract here."""
-    indices = np.array([0, 1, 2, 3] * 4, dtype=np.int64)
-    a = _dinucleotide_shuffle_indices(indices, seed=1)
-    b = _dinucleotide_shuffle_indices(indices, seed=1)
-    assert np.array_equal(a, b)
-
-
-def test_dinucleotide_shuffle_preserves_endpoints():
-    """The Eulerian-path construction starts at the original first base
-    and ends at the original last base."""
-    indices = np.array([0, 2, 1, 3, 2, 0], dtype=np.int64)
-    shuffled = _dinucleotide_shuffle_indices(indices, seed=11)
-    assert shuffled[0] == indices[0]
-    assert shuffled[-1] == indices[-1]
+def test_dinucleotide_shuffle_is_seeded_and_nontrivial():
+    # Multiple outgoing edges allow multiple valid sequences with the same pairs.
+    bases = np.array([0, 0, 1, 0, 1, 2, 0, 3, 1, 0, 2, 2, 3, 0, 2, 1, 3])
+    results = [_dinucleotide_shuffle_indices(bases, seed) for seed in range(8)]
+    assert len({tuple(row) for row in results}) > 1
+    for seed, row in enumerate(results):
+        np.testing.assert_array_equal(_dinucleotide_shuffle_indices(bases, seed), row)
 
 
 # ---------------------------------------------------------------------------

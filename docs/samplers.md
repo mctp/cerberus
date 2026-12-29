@@ -43,6 +43,15 @@ Splitting a sampler into Train/Validation/Test sets allows for cross-validation 
 *   **Test == Val**: If `test_fold` and `val_fold` are equal, an owned interval is sent to **both** the Test and Validation samplers (preserving the historical behaviour). It is excluded from Training in that case.
 *   **Buffer / Uncovered Drop**: An interval whose centre lies outside every fold — e.g. in an inter-fold buffer used by `bed_partition` to prevent seam leakage, or simply uncovered genome — is dropped from all three splits rather than leaking into Training.
 
+**Checking split isolation.** With `bed_partition`, two centres in different
+folds can be one base apart. Their 100 bp windows then share 99 bases. If your
+protocol requires disjoint sequence and target windows, leave a buffer wide
+enough for the full input including jitter, or remove peaks near the boundary.
+For equal-sized windows, a gap of at least `padded_size` is sufficient. Check
+the actual `intervals_train.bed`, `intervals_val.bed` and `intervals_test.bed`
+manifests for overlap. Recheck any resampled windows. The default
+`chrom_partition` places whole chromosomes in separate folds.
+
 ## Specific Implementations
 
 ### IntervalSampler

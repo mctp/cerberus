@@ -55,8 +55,8 @@ class _SequenceSensitiveModel(nn.Module):
     """Model that returns ProfileCountOutput depending on the input.
 
     The logits are derived from the input tensor so that ref and alt
-    sequences produce measurably different outputs.  The log_counts
-    head returns the sum of the center column of the input.
+    sequences produce measurably different outputs.  The log-count head
+    returns 2 for a central G and 1 for every other central base.
     """
 
     def __init__(self, output_len: int = 50) -> None:
@@ -74,8 +74,7 @@ class _SequenceSensitiveModel(nn.Module):
         indices = torch.linspace(0, seq.shape[-1] - 1, L).long()
         logits = seq[:, :1, indices]  # (B, 1, L) — single channel
 
-        # Count head: sum of all input values → (B, 1)
-        log_counts = seq.sum(dim=(1, 2), keepdim=True).squeeze(-1)  # (B, 1)  # (B, 1)
+        log_counts = 1.0 + seq[:, 2:3, seq.shape[-1] // 2]
 
         return _ProfileCountMockOutput(logits=logits, log_counts=log_counts)
 
@@ -110,13 +109,14 @@ class _DalmatianMockModel(nn.Module):
         seq = x[:, :4, :]
         indices = torch.linspace(0, seq.shape[-1] - 1, L).long()
         logits = seq[:, :1, indices]
-        log_counts = seq.sum(dim=(1, 2), keepdim=True).squeeze(-1)  # (B, 1)
+        center_g = seq[:, 2:3, seq.shape[-1] // 2]
+        log_counts = 1.0 + center_g
 
-        # Dalmatian: bias is constant, signal varies
+        # Use a distinct scale so reading the total head as signal fails.
         bias_logits = torch.zeros(B, 1, L)
         bias_log_counts = torch.ones(B, 1)
         signal_logits = logits.clone()
-        signal_log_counts = log_counts.clone()
+        signal_log_counts = 1.0 + 2.0 * center_g
 
         return FactorizedProfileCountOutput(
             logits=logits,
@@ -369,7 +369,9 @@ class TestScoreVariantsPlainModel:
         )
         for r in results:
             assert r.effects["sad"].abs().max().item() == pytest.approx(0.0, abs=1e-5)
-            assert r.effects["log_fc"].abs().max().item() == pytest.approx(0.0, abs=1e-5)
+            assert r.effects["log_fc"].abs().max().item() == pytest.approx(
+                0.0, abs=1e-5
+            )
             assert r.effects["jsd"].abs().max().item() == pytest.approx(0.0, abs=1e-5)
 
     def test_sensitive_model_nonzero_effects(self, fasta, sensitive_model):
@@ -458,7 +460,9 @@ class TestScoreVariantsPlainModel:
         for original, result in zip(mixed_variants, results, strict=True):
             assert result.variant is original
 
-    def test_use_folds_warns_for_plain_model(self, fasta, snp_variants, sensitive_model):
+    def test_use_folds_warns_for_plain_model(
+        self, fasta, snp_variants, sensitive_model
+    ):
         """Passing use_folds with a plain nn.Module logs a warning."""
         import logging
 
@@ -488,6 +492,30 @@ class TestScoreVariantsPlainModel:
 
 
 # ── Batching ─────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("batch_size", [1, 2, 3])
+def test_signed_effects_follow_alt_minus_ref(
+    fasta: pyfaidx.Fasta,
+    dalmatian_model: _DalmatianMockModel,
+    batch_size: int,
+):
+    """Check both heads through sequence construction, batching and unbatching."""
+    variants = [
+        Variant("chr1", 48, "A", "G"),
+        Variant("chr1", 50, "G", "A"),
+        Variant("chr1", 52, "A", "T"),
+    ]
+    results = list(
+        score_variants(
+            dalmatian_model, variants, fasta, input_len=20, batch_size=batch_size
+        )
+    )
+    assert [r.variant for r in results] == variants
+    assert [r.effects["log_fc"].item() for r in results] == pytest.approx([1, -1, 0])
+    assert [r.effects["signal_log_fc"].item() for r in results] == pytest.approx(
+        [2, -2, 0]
+    )
 
 
 class TestBatching:
@@ -699,7 +727,7 @@ class TestScoreVariantsEnsemble:
                 batch_size=64,
             )
         )
-        assert len(results) == 2
+        assert [r.effects["log_fc"].item() for r in results] == pytest.approx([1, 0])
         for r in results:
             assert "sad" in r.effects
 
@@ -845,9 +873,7 @@ class TestMetricSanity:
         self, model: nn.Module, fasta: pyfaidx.Fasta, variant: Variant
     ) -> VariantResult:
         results = list(
-            score_variants(
-                model=model, variants=[variant], fasta=fasta, input_len=20
-            )
+            score_variants(model=model, variants=[variant], fasta=fasta, input_len=20)
         )
         assert len(results) == 1
         return results[0]
@@ -909,6 +935,8 @@ def test_score_variants_from_file(
         Variant("chr1", 40, "ACGT", "A", "del"),
         Variant("chr1", 48, "A", "G", "snp"),
     ]
+    # Deleting CGT after A replaces the reference centre G with A.
+    assert [r.effects["log_fc"].item() for r in results] == pytest.approx([-1, 1])
     assert all(r.effects["sad"].item() > 0 for r in results)
     assert "chr1:100:A>C" in caplog.text
     assert "extends beyond chromosome" in caplog.text

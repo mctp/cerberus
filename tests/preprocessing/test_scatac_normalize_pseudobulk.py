@@ -213,7 +213,7 @@ _CHROMS = {"chr1": 3000, "chr2": 2000, "chr3": 1000}
 _PEAKS = [("chr1", 100, 200), ("chr2", 100, 200), ("chr3", 100, 200), ("chr3", 300, 400)]
 
 
-def _write_inputs(tmp_path: Path) -> tuple[Path, Path]:
+def _write_inputs(tmp_path: Path, *, redistribute: bool = False) -> tuple[Path, Path]:
     """Two groups whose held-out peaks would reverse the weights if used.
 
     Training peaks (chr3): a = 2 per base, b = 1 per base.  Held-out peaks
@@ -224,6 +224,10 @@ def _write_inputs(tmp_path: Path) -> tuple[Path, Path]:
     per_base = {"a": {"chr1": 1.0, "chr2": 1.0, "chr3": 2.0}, "b": {"chr1": 10.0, "chr2": 10.0, "chr3": 1.0}}
     for group, values in per_base.items():
         records = [(chrom, start, end, values[chrom]) for chrom, start, end in _PEAKS]
+        if redistribute and group == "b":
+            # Move part of a held-out peak outside the peak set on the same
+            # chromosome. Both the global library size and training track stay fixed.
+            records[:1] = [("chr1", 100, 200, 2.0), ("chr1", 600, 700, 8.0)]
         bw = pybigtools.open(str(pseudobulk / f"{group}.bw"), "w")  # type: ignore[attr-defined]
         bw.write(_CHROMS, iter(records))
     peaks = tmp_path / "peaks.bed"
@@ -231,8 +235,10 @@ def _write_inputs(tmp_path: Path) -> tuple[Path, Path]:
     return pseudobulk, peaks
 
 
-def _normalize(tmp_path: Path, *extra: str) -> tuple[dict[str, dict[str, str]], dict]:
-    _write_inputs(tmp_path)
+def _normalize(
+    tmp_path: Path, *extra: str, redistribute: bool = False
+) -> tuple[dict[str, dict[str, str]], dict]:
+    _write_inputs(tmp_path, redistribute=redistribute)
     out = tmp_path / "out"
     main(_normalization_args(tmp_path, *extra))
     with (out / "normalization_summary.tsv").open() as handle:
@@ -317,6 +323,28 @@ def test_main_fits_weights_on_training_folds_only(tmp_path: Path):
     out_b = pybigtools.open(str(tmp_path / "out" / "b.bw"))  # type: ignore[attr-defined]
     assert float(out_a.values("chr3", 100, 101)[0]) == pytest_approx(2.0 * 1e6 / 600, rel=1e-5)
     assert float(out_b.values("chr3", 100, 101)[0]) == pytest_approx(2.0 * 1e6 / 600, rel=1e-5)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("fit", ["train", "all"])
+def test_held_out_signal_cannot_change_training_fit(tmp_path: Path, fit: str):
+    args = ("--num-folds", "3", "--fit-peaks", fit)
+    before, after = tmp_path / "baseline", tmp_path / "perturbed"
+    before.mkdir()
+    after.mkdir()
+    original, base = _normalize(before, *args)
+    changed, perturbed = _normalize(after, *args, redistribute=True)
+    assert base["target_scale"] == pytest.approx(perturbed["target_scale"])
+    for group in ("a", "b"):
+        assert original[group]["library_size"] == changed[group]["library_size"]
+    weight = float(changed["b"]["baseline_weight"])
+    baseline = float(original["b"]["baseline_weight"])
+    if fit == "train":
+        assert weight == pytest.approx(baseline)
+        assert weight == pytest.approx(22.0 / 3.0)
+    else:
+        # Positive control. Fitting on every peak must see the perturbation.
+        assert weight != pytest.approx(baseline)
 
 
 @pytest.mark.integration
