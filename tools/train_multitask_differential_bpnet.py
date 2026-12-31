@@ -45,10 +45,6 @@ import torch
 from _differential_cli import check_phase_split, phase2_objective, phase2_precision
 from _fold_cli import add_fold_cli_args, fold_args_from_args
 from _multitask_inputs import prepare_peaks
-from _pseudocount_cli import (
-    add_pseudocount_cli_args,
-    resolve_count_pseudocount_from_args,
-)
 from lightning_fabric.utilities.rank_zero import rank_zero_only
 
 from cerberus import (
@@ -69,6 +65,7 @@ from cerberus.genome import create_genome_config
 from cerberus.interpret.references import dinucleotide_references
 from cerberus.model_ensemble import fold_log_dir
 from cerberus.models.bpnet import MultitaskBPNet
+from cerberus.pseudocount import resolve_read_coverage_pseudocount
 from cerberus.train import fold_pairs, train_multi, train_single
 from cerberus.utils import get_precision_kwargs
 
@@ -167,7 +164,14 @@ def get_args() -> argparse.Namespace:
     grp.add_argument("--jitter", type=int, default=256)
     grp.add_argument("--alpha", type=_parse_alpha, default="adaptive",
                      help="Count loss weight: float or 'adaptive'")
-    add_pseudocount_cli_args(grp, default_count_pseudocount=150.0)
+    grp.add_argument("--count-pseudocount", type=float, default=150.0,
+                     help="Offset in raw coverage units before target scaling.")
+    grp.add_argument("--pseudocount-reads", type=float,
+                     help="Read-equivalent offset, overrides --count-pseudocount.")
+    grp.add_argument("--read-length", type=int, default=150, help="Bases per read or fragment.")
+    grp.add_argument("--input-scale", choices=["raw", "cpm"], default="raw")
+    grp.add_argument("--total-reads", type=float,
+                     help="Library size for --pseudocount-reads with CPM tracks.")
     grp.add_argument("--target-scale", type=float, default=1.0)
     grp.add_argument("--batch-size", type=int, default=64)
     grp.add_argument("--phase1-epochs", type=int, default=50)
@@ -373,7 +377,7 @@ def run_phase1(args: argparse.Namespace, merged_peaks: Path, output_dir: Path,
         phase1_dir = phase1_dir / "single-fold"
     phase1_dir.mkdir(parents=True, exist_ok=True)
 
-    # Stable-mode overrides (mirroring train_bpnet.py convention)
+    # Stable-mode overrides
     optimizer = args.optimizer
     weight_decay = args.weight_decay
     scheduler_type = args.scheduler_type
@@ -439,6 +443,17 @@ def run_phase1(args: argparse.Namespace, merged_peaks: Path, output_dir: Path,
         gradient_clip_val=None,
     )
 
+    pseudocount = args.count_pseudocount * args.target_scale
+    if args.pseudocount_reads is not None:
+        pseudocount = resolve_read_coverage_pseudocount(
+            reads_equiv=args.pseudocount_reads,
+            read_length=args.read_length,
+            bin_size=data_config.output_bin_size,
+            target_scale=args.target_scale,
+            input_scale=args.input_scale,
+            total_reads=args.total_reads,
+        )
+
     model_config = ModelConfig(
         name="MultitaskBPNet",
         model_cls="cerberus.models.bpnet.MultitaskBPNet",
@@ -448,11 +463,7 @@ def run_phase1(args: argparse.Namespace, merged_peaks: Path, output_dir: Path,
         metrics_args={},
         model_args=_model_args(args),
         pretrained=[],
-        count_pseudocount=resolve_count_pseudocount_from_args(
-            args,
-            bin_size=1,
-            target_scale=args.target_scale,
-        ),
+        count_pseudocount=pseudocount,
     )
 
     accelerator = args.accelerator

@@ -1,10 +1,10 @@
 # Training settings by model
 
 Use the [same five configuration files](usage.md) for one or many targets.
-The tables record the starting values from the former examples and
-`tools/train_*.py` defaults. They are useful for reproducing a run. Changing
-`backbone` alone keeps the shared window, sampler, optimizer and hardware
-settings. Use [the compatibility table](configuration.md#backbones-and-automatic-choices)
+The tables record the starting values for the single-task recipes. The
+commands below apply those settings with `tools/run_experiment.py`. Changing `backbone` alone keeps the shared window,
+sampler, optimizer and hardware settings.
+Use [the compatibility table](configuration.md#backbones-and-automatic-choices)
 to check which settings can stay fixed in a comparison.
 
 ## Single-task reference
@@ -69,7 +69,7 @@ single=(
 )
 ```
 
-`devices=auto` follows the original tools and may select multiple GPUs. To
+`devices=auto` may select multiple GPUs. To
 use one CPU, append `--set run.train.accelerator=cpu --set run.train.devices=1 --set run.train.precision=full --set run.train.num_workers=0` to the model command.
 
 ### BPNet
@@ -173,7 +173,7 @@ Later `--set` values take precedence.
 
 ### BPNet 1024
 
-For `--1024`, append these arguments to BPNet. The `bpnet_1024` entry uses
+Append these arguments to BPNet. The `bpnet_1024` entry uses
 77 filters and a 49 bp profile kernel.
 
 ```bash
@@ -184,7 +184,7 @@ For `--1024`, append these arguments to BPNet. The `bpnet_1024` entry uses
 
 ### Stable BPNet
 
-For `--stable`, append these arguments to either BPNet command. Only the
+Append these arguments to either BPNet command. Only the
 selected backbone's settings reach the model.
 
 ```bash
@@ -199,7 +199,7 @@ selected backbone's settings reach the model.
 
 ### Pomeranian K5
 
-For `--k5`, append this argument to Pomeranian. The window stays at 2112 → 1024 bp.
+Append this argument to Pomeranian. The window stays at 2112 → 1024 bp.
 
 ```bash
 --set model_config.backbone=pomeranian_k5
@@ -213,7 +213,7 @@ zero weight decay and the default schedule. These are the shared defaults.
 Set `run.train.accelerator=gpu` for the previous one-GPU runtime. To preserve
 the exact old split exclusions, supply the original blacklist and omit `gaps`
 if it was unused. For a frozen ChromBPNet, supply the matching branch weights
-and select `bias: frozen`. See [model migration](configuration.md#migrating-existing-experiments).
+and select [`bias: frozen`](configuration.md#task-structure-bias-and-weights).
 
 Cherimoya and DeepPBMC had no separate single-task recipes. Use the shared
 training settings as a starting point and check their
@@ -242,41 +242,13 @@ python tools/run_experiment.py "$cfg"/{data,sampler,model,train,run}.yaml \
     --set train_config.checkpoint_monitor=val_count_loss
 ```
 
-## Move the flags into YAML or --set
+## Settings to update together
 
-| Legacy flag | Key or operation |
-|---|---|
-| `--genome`, `--species`, `--fasta` | `genome_config.name`, `.species`, `.fasta_path` |
-| `--blacklist`, `--gaps` | `genome_config.exclude_intervals.blacklist`, `.gaps` |
-| `--bigwig`, `--peaks` | `data_config.targets.signal`, `sampler_config.sampler_args.intervals_path` |
-| `--fold-type`, `--num-folds`, `--fold-bed` | `genome_config.fold_type`, `genome_config.fold_args.k` and `.path` for `bed_partition` |
-| `--test-fold`, `--val-fold` | `genome_config.fold_args.test_fold` and `.val_fold`. Set both for a single fold. |
-| `--output-dir`, `--multi` | Set `run.dir=ROOT/single-fold`. For all folds use `run.multi=true` and `run.dir=ROOT/multi-fold`. Fold `i` validates on `(i+1) % k`. |
-| `--seed`, `--silent` | `seed`, `run.train.enable_progress_bar=false` |
-| `--num-workers`, `--precision`, `--devices`, `--accelerator` | `run.train` with underscores. Use a numeric device count. On Apple Silicon set `accelerator=mps` explicitly to match the old auto-detection. BiasNet keeps `strategy: auto` on multiple GPUs. |
-| `--learning-rate`, `--weight-decay`, `--optimizer`, `--patience`, `--scheduler-type` | `train_config` with underscores |
-| `--warmup-epochs`, `--min-lr` | `train_config.scheduler_args.warmup_epochs` and `.min_lr` |
-| `--max-epochs` | `train_config.max_epochs`. The single-task arguments reference this value for the scheduler. |
-| `--batch-size` | `train_config.batch_size` and `run.train.val_batch_size` = 4 × batch size |
-| `--input-len`, `--output-len`, `--output-bin-size`, `--jitter` | `data_config.input_len`, `.output_len`, `.output_bin_size`, `.max_jitter`. Set `sampler_config.padded_size` = input length + 2 × jitter. |
-| `--sampler-type`, `--background-ratio` | `sampler_config.sampler_type` and `sampler_config.sampler_args.background_ratio` |
-| `--target-scale`, `--count-pseudocount` | `data_config.target_scale` and `model_config.count_pseudocount` = raw pseudocount × scale. Raw default is 150 for BPNet and Pomeranian, 1 elsewhere. Profile JSD uses zero. |
-| `--pseudocount-reads`, `--read-length`, `--input-scale`, `--total-reads` | Use `cerberus.pseudocount.resolve_read_coverage_pseudocount` and set its result as `model_config.count_pseudocount`. It replaces the raw calculation. |
-| `--pretrained` | `model_config.pretrained=[{weights_path: model.pt, source: null, target: null}]` |
-
-The old tools calculate some settings together. YAML references copy a value without
-arithmetic. When changing the batch size, jitter, window, scaling or BiasNet kernels,
-update the dependent values in the same overlay. Example for 2 reads of length 100,
-1 bp bins, target scale 2 and a CPM track normalized over 10 million reads:
-
-```python
-from cerberus.pseudocount import resolve_read_coverage_pseudocount
-
-pc = resolve_read_coverage_pseudocount(
-    reads_equiv=2, read_length=100, bin_size=1, target_scale=2,
-    input_scale="cpm", total_reads=10_000_000,
-)  # 40.0, or 10.0 for 4 bp bins
-```
+When changing input length or jitter, set `sampler_config.padded_size` to the
+input length plus twice the jitter. Set `run.train.val_batch_size` according to
+available memory when changing `train_config.batch_size`. For a change in scale,
+multiply the raw count pseudocount by the new `data_config.target_scale`. See
+[calculating read-equivalent pseudocounts](configuration.md#calculate-pseudocounts).
 
 ### Model-specific settings
 
@@ -285,8 +257,7 @@ Set arguments under `model_config.backbone_args.<backbone>`. For example,
 
 - **ASAP** uses `residual_blocks`, `filters0`, `filters1` and `dropout`.
 - **BPNet** uses `filters`, `n_dilated_layers`, `conv_kernel_size`, `dil_kernel_size`,
-  `profile_kernel_size` and `residual_architecture`. See [variants](#variants) for
-  `--1024`, `--stable` and Pomeranian's `--k5`.
+  `profile_kernel_size` and `residual_architecture`. See [variants](#variants) for BPNet 1024, Stable BPNet and Pomeranian K5.
 - **ChromBPNet bias** takes its BPNet parameters from `model_config.bias_args` so the
   external branch and the standalone background run use the same architecture.
 - **BiasNet** uses `filters`, `n_layers`, `dilations`, `conv_kernel_size`,
@@ -295,13 +266,12 @@ Set arguments under `model_config.backbone_args.<backbone>`. For example,
   + sum(dilations) * (dil_kernel_size - 1) + profile_kernel_size - 1`.
 - **Dalmatian** uses `model_config.backbone_args.dalmatian.signal_preset`,
   `signal_args` and `bias_args`. Set `model_config.loss_args.bias_weight` and
-  `.base_loss` (`mse_multinomial` or `poisson_multinomial`). For
-  `--pretrained-bias … --freeze-bias`, use
+  `.base_loss` (`mse_multinomial` or `poisson_multinomial`). To load and freeze bias weights, use
   `--set 'model_config.pretrained=[{weights_path: bias.pt, source: null, target: bias_model}]' --set 'model_config.freeze=[{pattern: bias_model, eval_mode: true}]'`.
 
 ### Replace an objective or use stranded BPNet
 
-For BPNet and Pomeranian, reproduce `--loss nb --alpha 0.2 --total-count 5` with
+For BPNet and Pomeranian, select a negative binomial count loss with
 
 ```bash
 --set model_config.objective=negative_binomial \
@@ -313,8 +283,8 @@ or `mse_multinomial` for BiasNet's default. For the ChromBPNet background run,
 `--set model_config.objective=profile_jsd --set model_config.count_pseudocount=0`
 trains only the profile and freezes the unused count head.
 
-For `--plus-bigwig` and `--minus-bigwig`, replace the signal, pair the strands
-on reverse complement and use one shared count head.
+For stranded signal, set two targets, pair them for reverse complementation
+and use one shared count head.
 
 ```bash
 --set 'data_config.targets={minus: minus.bw, plus: plus.bw}' \
@@ -327,7 +297,6 @@ defaults to `mse_multinomial` and also accepts `poisson_multinomial` or `negativ
 
 ### Reproducibility
 
-The unified runner seeds Python, NumPy and torch before training. The original tools pass
-the seed to the sampler and inherit the process RNG state for model initialization.
-Match that state before comparing weights. The runner also checks for completed folds
-and writes a replayable `train.yaml`. Use a fresh `run.dir` for comparisons.
+The experiment runner seeds Python, NumPy and PyTorch before training and
+writes a replayable `train.yaml`. Use the same seed and a fresh `run.dir`
+for comparisons.

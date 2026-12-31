@@ -9,9 +9,7 @@ from pathlib import Path
 
 import pytest
 
-# The tool uses a sibling ``from _pseudocount_cli import ...`` that resolves
-# naturally when run as a script (sys.path[0] is ``tools/``).  ``importlib``-
-# style loading does not put ``tools/`` on sys.path, so add it explicitly.
+# Tool entry points import their siblings from the tools directory.
 _TOOLS_DIR = Path(__file__).resolve().parents[2] / "tools"
 if str(_TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(_TOOLS_DIR))
@@ -187,3 +185,16 @@ def test_interpretation_reads_the_test_fold_and_reverses_with_condition_order(
             scores.append(result["arr_0"])
     assert np.any(scores[0])
     np.testing.assert_allclose(scores[0], -scores[1], atol=1e-6)
+
+
+def test_plot_phase2_uses_the_published_version(tmp_path: Path):
+    fold = tmp_path / "fold_2"
+    for version in range(3):
+        (fold / "lightning_logs" / f"version_{version}").mkdir(parents=True)
+    (fold / "model.json").write_text('{"version": "version_1"}')
+    metrics = fold / "lightning_logs/version_1/metrics.csv"
+    metrics.write_text("step,train_delta_loss,val_delta_loss\n1,0.2,0.4\n")
+
+    _load_tool_module()._plot_phase2_losses(fold, tmp_path / "plots")
+
+    assert (tmp_path / "plots/phase2_losses.png").stat().st_size > 0

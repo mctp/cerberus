@@ -226,6 +226,9 @@ echo "Preprocessing complete."
 echo "BigWig: ${BIGWIG_OUT}"
 echo "Peaks : ${PEAKS_OUT}"
 echo
-echo "Use with Cerberus:"
-echo "  python tools/train_bpnet.py --bigwig \"${BIGWIG_OUT}\" --peaks \"${PEAKS_OUT}\" --output-dir data/models/${PREFIX}_bpnet"
-echo "  python tools/train_pomeranian.py --bigwig \"${BIGWIG_OUT}\" --peaks \"${PEAKS_OUT}\" --output-dir data/models/${PREFIX}_pomeranian"
+echo "Check the matching genome paths in examples/configs/inputs/hg38.yaml or use your own reference."
+echo "Preview single-task training from the repository root in Bash. Select the architecture with model_config.backbone."
+printf '  python tools/run_experiment.py examples/configs/{data,sampler,model,train,run}.yaml examples/configs/inputs/hg38.yaml --set model_config.task_structure=single --set model_config.backbone=bpnet --set %q --set %q --set %q --dry-run\n' \
+    "data_config.targets.signal=${BIGWIG_OUT}" \
+    "sampler_config.sampler_args.intervals_path=${PEAKS_OUT}" \
+    "run.dir=data/models/${PREFIX}_bpnet"

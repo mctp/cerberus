@@ -115,7 +115,7 @@ manifests for overlap. Recheck any resampled windows. The default
 *   **Function**: Like `PeakSampler`, mixes peaks with negatives, but uses a **fixed external negative set** (`FixedBackgroundSampler`) instead of generating complexity-matched negatives on the fly. Reproduces reference [chrombpnet-pytorch](https://github.com/jsxlei/chrombpnet-pytorch)'s static `negatives.bed` setup so the two implementations can be compared on an identical peak **and** negative set.
 *   **Config type**: `"peak_fixed_background"` — args `intervals_path` (peaks) and `background_intervals_path` (fixed negatives BED). No `fasta_path`/complexity metrics needed.
 *   **Interval source**: `"IntervalSampler"` (→ `"ListSampler"` after `split_folds`) for peaks, `"FixedBackgroundSampler"` for negatives.
-*   **Tooling**: `tools/train_chrombpnet.py --negatives <bed>` selects this sampler; `tools/export_predictions.py --include-background` evaluates on the same fixed negatives.
+*   **Tooling**: Set `sampler_config.sampler_type=peak_fixed_background` in the experiment. `tools/export_predictions.py --include-background` evaluates on the same fixed negatives.
 
 ## Best Practices for Users
 

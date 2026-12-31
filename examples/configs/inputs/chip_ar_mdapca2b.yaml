@@ -1,4 +1,4 @@
-# Local inputs used by examples/chip_ar_mdapca2b_*.sh.
+# Single-target input. Use with model_config.task_structure=single.
 data_config:
   targets:
     signal: tests/data/dataset/mdapca2b_ar/mdapca2b-ar.bigwig

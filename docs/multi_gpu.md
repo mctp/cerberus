@@ -10,26 +10,17 @@ For detailed implementation notes and internal design, see `docs/internal/multi_
 
 ## Minimal Working Example
 
-### CLI (training tools)
+### Experiment configuration
 
-All training tool scripts (`train_bpnet.py`, `train_pomeranian.py`, etc.) accept `--accelerator`, `--devices`, and `--multi` flags:
+Set `run.train.accelerator: gpu` and `run.train.devices` in
+[`run.yaml`](usage.md#shared-training-files) or on the command line:
 
 ```bash
-# Single-fold training on 4 GPUs
-python tools/train_bpnet.py \
-    --config hparams.yaml \
-    --accelerator gpu \
-    --devices 4
-
-# Multi-fold cross-validation on 4 GPUs
-python tools/train_bpnet.py \
-    --config hparams.yaml \
-    --accelerator gpu \
-    --devices 4 \
-    --multi
+python tools/run_experiment.py experiment.yaml \
+    --set run.train.accelerator=gpu --set run.train.devices=4
 ```
 
-The `--multi` flag runs full k-fold cross-validation (one fold at a time, each using all available GPUs).
+Set `run.multi=true` to train all folds sequentially, with four GPUs per fold.
 
 ### Python API
 

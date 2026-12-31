@@ -332,7 +332,7 @@ class BPAITACPoissonNLLLoss(nn.Module):
     ``predict_total_count=False`` on the accessibility/count branch.
 
     Targets default to raw non-negative counts. When training on CPM-normalised
-    tracks, use ``DataConfig.target_scale`` / ``--target-scale`` to multiply
+    tracks, set ``data_config.target_scale`` to multiply
     every track by the **same** shared scalar before this loss sees the targets
     -- per-task scaling would distort the joint per-base Poisson likelihood.
     Pass ``log1p_targets=True`` only if the targets are already log1p-transformed

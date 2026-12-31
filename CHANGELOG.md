@@ -57,9 +57,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in [`model.yaml`](examples/configs/model.yaml). Objective and metrics default to
   `auto`. Dry runs report the selected classes and reject incompatible combinations,
   targets and windows. Gopher and ASAP metrics follow the protocol's log1p setting.
-  [Migration examples](docs/configuration.md#migrating-existing-experiments) cover
-  the former combination files and bias pretraining. Saved class paths and
-  checkpoints remain readable. Whole YAML references can reuse argument mappings.
+  The [training settings](docs/training_settings.md) include bias pretraining.
+  Whole YAML references can reuse argument mappings.
 - ChromBPNet wrappers accept `model_args.bias_logcount_offset` as `none`, a
   fixed number or `adaptive` in the model preset. Calibration is off by
   default. Adaptive fitting uses the training background once per fold,
@@ -67,8 +66,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   via `cerberus.output_consumer`, and restores the shift on resume.
   The standalone Python helper keeps its
   total-count default and accepts `per_task=True` for per-task calibration.
-  The legacy `--adjust-bias-logcounts` uses the same centered training
-  negatives without augmentation and reuses sampled backgrounds when present.
 - Both metric exporters accept `--regions` for a held-out BED independent
   of the training sampler. `export_contrast_metrics --metrics-output`
   also writes standard scores with one forward per batch.
@@ -167,10 +164,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `docs/README.md` and `docs/usage.md` now lead with
   `tools/run_experiment.py` and the example configuration files, and
   `docs/experiment_components.md` moved up in the navigation, next to the
-  overview. The model-specific `tools/train_*.py` scripts stay and keep
-  their own section, as what came first and what still works for quick
-  training on custom data; the section says what a configuration gives
-  that they do not.
+  overview.
 - **An interrupted training run continues from where it stopped.**
   `run.train.resume: true` (or `train_single(resume=True)`) continues each
   fold from its last checkpoint, which Lightning has always written
@@ -406,23 +400,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   has no profile logits. A plain `PeakRegressionOutput` is still refused,
   because its scale is not stated: DeepPBMC's scalars are linear signal.
   Values for profile + count models are unchanged.
-- **`--fold-type` / `--num-folds` / `--fold-bed` on the remaining training
-  tools**: `train_bpnet.py`, `train_asap.py`, `train_gopher.py`,
-  `train_biasnet.py`, `train_dalmatian.py`, `train_dalmatian_multitask.py`,
-  `train_multitask_differential_bpnet.py` and
-  `train_chrombpnet_multitask_differential_parallel.py`. Each hard-coded a
-  five-fold `chrom_partition` split; they now take the flag family of
-  `tools/_fold_cli.py`, so the single-task models train on region-level splits
-  (AlphaGenome FOLD_1, Borzoi) or another number of folds. Defaults are
-  unchanged.
-- **`--fold-type` / `--num-folds` / `--fold-bed` on `tools/train_chrombpnet_multitask.py`
-  and `tools/train_pomeranian.py`.** Both tools hard-coded a five-fold
-  `chrom_partition` split and could only pick folds within it, so neither could
-  train on the region-level splits (AlphaGenome FOLD_1, Borzoi) that
-  `tools/train_chrombpnet.py` and `tools/scatac_normalize_pseudobulk.py`
-  already accept. The flag family now lives in `tools/_fold_cli.py`
-  (`add_fold_cli_args`, `fold_args_from_args`) and `tools/train_chrombpnet.py`
-  takes it from there; names, defaults and behaviour are unchanged.
+- Differential BPNet training and scATAC normalization share the fold
+  options in `tools/_fold_cli.py`. Other experiments use
+  `genome_config.fold_type` and `genome_config.fold_args`.
 - **`tools/scatac_pseudobulk.py --blacklist`: blacklisted regions are left out
   when the tracks are built.** The BED is passed to SnapATAC2's coverage export
   and to MACS3. With `insertion` counting each cut site inside a blacklisted
@@ -517,6 +497,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   be read without the Tn5 bias branch.
 
 ### Changed
+- **Breaking change.** Removed the eleven model-specific training commands,
+  their shell examples and CLI adapters. Select the architecture in
+  [model.yaml](examples/configs/model.yaml) and run `tools/run_experiment.py`.
+  The two [differential workflows](docs/usage.md#two-phase-multitask-differential-training)
+  still handle phase-specific checkpoints and splits.
 - Both READMEs now guide new readers from the [workflow map](docs/workflow_map.html)
   to the architecture plan and Python API examples.
 - Single-task and multitask experiments now share [five training files](docs/usage.md#shared-training-files)
@@ -524,7 +509,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `preprocess_tracks.yaml` for inputs supplied by a JSON manifest. The
   [training settings reference](docs/training_settings.md) replaces the
   per-model files and includes the original single-task defaults, variants,
-  bias pretraining and AlphaGenome fine-tuning. The legacy CLIs remain available.
+  bias pretraining and AlphaGenome fine-tuning.
 - Moved the Pydantic V2 configuration rules to the [architecture plan](docs/experiment_components.md#configuration-schema-and-validation).
   The [configuration guide](docs/configuration.md) now covers YAML settings first
   and groups Python API examples at the end.
@@ -688,27 +673,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   raises the error, or a `RuntimeError` when the writer stopped by itself.
 - **`tools/generate_llms_txt.py` includes `experiment_components.md`** in
   `docs/llms.txt` and `docs/llms-full.txt`.
-- **Eight more training tools ignored `--val-fold` / `--test-fold`**
-  (`train_bpnet.py`, `train_asap.py`, `train_gopher.py`, `train_biasnet.py`,
-  `train_dalmatian.py`, `train_dalmatian_multitask.py`,
-  `train_multitask_differential_bpnet.py`,
-  `train_chrombpnet_multitask_differential_parallel.py`). As in the two tools
-  below, the flags reached `GenomeConfig.fold_args` and not `train_single`, so
-  every single-fold run used test fold 0 and validation fold 1. They are now
-  forwarded; `train_multitask_differential_bpnet.py` forwards them in both
-  phases, and now reads the `model.pt` of the fold it trained
-  (`fold_<test-fold>/` for a single-fold run, `fold_0/` with `--multi`, as
-  before) for Phase 2 and interpretation instead of the first one found under
-  the output directory, which a run with another `--test-fold` into the same
-  directory would have got wrong. A `--phase1-dir` named `fold_<n>` must be
-  the fold being trained.
-  `tests/integration/test_train_tools_folds.py` runs each tool's `main()`.
-- **`tools/train_chrombpnet_multitask.py` and `tools/train_pomeranian.py`
-  ignored `--val-fold` / `--test-fold`.** Both put the folds in
-  `GenomeConfig.fold_args` but never passed them to `train_single`, whose own
-  defaults (`test_fold=0`, `val_fold=1`) then won: single-fold runs trained on
-  and validated against folds the caller had not asked for, silently. Both now
-  forward them; `--multi` walks every fold and takes neither.
+- Differential BPNet uses the requested test and validation folds in both
+  phases and reads the matching checkpoint for interpretation.
 - **`MultitaskBPNetCosineLoss` no longer overflows float32 into NaN**:
   the loss recovers linear counts as `exp(log_counts) - pseudocount`, and
   a count head that starts well below the target count scale can
@@ -819,10 +785,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `checkpoint_monitor`, `checkpoint_mode`) have defaults that keep existing
   behavior. Losses may define `on_train_epoch_end`, which `CerberusModule`
   calls at each training epoch end.
-- **OVR/KL training CLI**: expose OVR Huber and softmax-KL parameters, resolve
-  loss and metric configuration independently of model architecture, and
-  centralize objective conflicts and parameter validation for fixed cosine,
-  dynamic cosine, OVR and KL training modes.
+- Select OVR Huber and softmax-KL through `model_config.objective` and
+  configure their weights independently in `model_config.loss_args`.
 - **Softmax-KL supervision**: add `MultitaskBPNetSoftmaxKLLoss` for soft
   condition-composition targets derived from pseudocount-adjusted counts.
   Support relative KL weights, shared temperature and temperature-squared
@@ -839,17 +803,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Count-error-weighted cosine objectives for multitask BPNet/ChromBPNet**:
   `MultitaskBPNetDynamicCosineLoss` exposes the coupled objective
   `profile + count_anchor_weight * alpha * count_MSE + dynamic_cosine_scale *
-  alpha * count_MSE * (1 - cosine)`. The multitask ChromBPNet trainer selects
-  it with `--dynamic-cosine-scale` and `--count-anchor-weight`, supporting both
-  an independently anchored absolute-count objective and a profile-preserving
-  DeepPBMC-style product without changing the existing fixed-cosine default.
-- **`--gradient-clip-val` for `tools/train_chrombpnet_multitask.py`**:
-  exposes `TrainConfig.gradient_clip_val`, which the tool previously
-  hard-coded to `None`. Omitting the flag keeps gradients unclipped, so
-  every existing training contract is unchanged; supplying a norm gives
-  cosine-weighted count objectives a way to survive the large
-  first-step gradients that otherwise drive the accessibility tower to
-  non-finite weights.
+  alpha * count_MSE * (1 - cosine)`. Select the loss by class path.
+- Set `train_config.gradient_clip_val` to limit gradient norms for
+  cosine-weighted count objectives. The default leaves gradients unclipped.
 - **Reusable multitask correlation metrics**:
   `PerTaskPearsonCorrCoef` reports one region-wise Pearson correlation per
   task, while `FlattenedPearsonCorrCoef` and
@@ -871,42 +827,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PeakRegressionOutput.regularization_loss`.
 - **`cerberus.models.bpnet.MultitaskBPNetCosineLoss`**: `MultitaskBPNetLoss`
   plus an independently weighted cosine distance between observed and
-  predicted per-condition *linear* total-count vectors. Exposed by
-  `tools/train_chrombpnet_multitask.py` as `--cosine-weight` for the default
-  `multinomial-mse` objective; `--cosine-weight 0` (the default) selects the
-  original `MultitaskBPNetLoss` and is behaviour-identical to before.
+  predicted per-condition *linear* total-count vectors. Set
+  `model_config.objective=cosine` and `model_config.loss_args.cosine_weight`.
 - **`cerberus.models.bpnet.MultitaskBPNetCosineMSELogLoss`**: count-only
   adapter that applies CREsted's exact dynamic cosine + log-MSE objective to
   BPNet/ChromBPNet per-task mean-count predictions while ignoring profile
-  logits and preserving model-supplied accessibility L2. Exposed by
-  `tools/train_chrombpnet_multitask.py` as `--loss crested-cosine-mse` with
-  configurable CREsted maximum weight and log-transform multiplier.
+  logits and preserving model-supplied accessibility L2.
 - **Direct softplus accessibility-count head for ChromBPNet**:
   `ChromBPNet` and `MultitaskChromBPNet` now accept
   `accessibility_count_mode="softplus_mean"`, which converts each positive
   mean prediction to the existing log-total output contract while leaving the
-  profile branch unchanged. `tools/train_chrombpnet_multitask.py` exposes the
-  mode through `--accessibility-count-mode`; the default `log_counts` behavior
-  is unchanged.
-- **Gradient accumulation in the multitask ChromBPNet trainer**:
-  `--accumulate-grad-batches` forwards to Lightning, allowing effective global
-  batch size to remain fixed when an ablation is rerun on fewer devices. The
-  companion `--val-batch-size` flag controls validation memory independently.
+  profile branch unchanged. The default remains `log_counts`.
+- Use `run.train.accumulate_grad_batches` and `run.train.val_batch_size`
+  to control gradient accumulation and validation memory independently.
 - **Independent DeepPBMC-style ChromBPNet ablation controls**: `BPNet` now
   supports separate stem/tower activation, optional BatchNorm, and separate
   stem/residual dropout without changing default state-dict keys.
   `ChromBPNet(accessibility_l2=...)` adds convolution-only accessibility L2
   through a keyword-only `ProfileCountOutput.regularization_loss`, which the
   multinomial/count, fixed-cosine, and CREsted cosine-MSE losses include only
-  when present. The multitask trainer exposes all controls with
-  `--accessibility-*` flags.
+  when present.
 - **Explicit paired-strand training presentation**:
   `DataConfig.reverse_complement_mode="paired"` doubles only the training
   presentation so each region contributes adjacent forward and
   reverse-complement examples. Validation/test sets and saved region manifests
-  remain unduplicated. The existing `"random"` mode remains the default; the
-  multitask ChromBPNet trainer exposes both through
-  `--reverse-complement-mode`.
+  remain unduplicated. The existing `"random"` mode remains the default.
 
 ### Fixed
 - **Training-only regularization metadata during inference aggregation**:

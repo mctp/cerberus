@@ -180,37 +180,6 @@ metrics. A positive value keeps zero observations finite.
 Review [readout support](experiment_components.md#output-contracts)
 separately when changing what an evaluation or interpretation step reads.
 
-### Migrating existing experiments
-
-The shared files replace the old per-model recipes. Move your reference and
-dataset paths to `inputs/`, keeping the original exclusion intervals and splits.
-The [single-task reference](training_settings.md#single-task-reference) gives
-the former window, sampler, runtime and optimizer settings. For a frozen run,
-keep the matching `bias_weights`. Existing run records can still be replayed
-without the original example files.
-
-| Previous input | Shared configuration |
-|---|---|
-| Multitask ATAC protocol | `data.yaml`, `sampler.yaml`, `inputs/hg38.yaml` and `inputs/atac_multitask.yaml`. Keep the original exclusions. |
-| Single-task common settings and per-model files | Use the [shared single-task arguments](training_settings.md#shared-single-task-arguments) with one target and the relevant model settings. |
-| Adam recipe and GPU runtime | `train.yaml` and `run.yaml`. Augmentation is in `data.yaml`. Select `run.train.accelerator=gpu` to require a GPU. |
-| Per-task tracks JSON | [`preprocess_tracks.yaml`](preprocessing.md#multi-task-bigwigs-and-peak-sets) supplies the dataset. |
-| AlphaGenome recipe | [Fine-tuning settings](training_settings.md#alphagenome-fine-tuning) |
-
-| Former file | Settings in `model_config` |
-|---|---|
-| `model_bias.yaml` | Use [single-task BPNet on background regions](usage.md#calibrate-a-pretrained-bias-branch) with the same `bias_args` |
-| `model_bpnet.yaml` | `backbone: bpnet`, `bias: none`, `backbone_args.bpnet.residual_architecture: residual_pre-activation_conv` |
-| `model_chrombpnet.yaml` | `backbone: bpnet`, `bias: frozen` |
-| `model_pomeranian_bias.yaml` | `backbone: pomeranian`, `bias: frozen` |
-| `model_pomeranian_film.yaml` | `backbone: pomeranian`, `task_structure: film`, `bias: frozen` |
-| `objective_softmax_kl.yaml` | `objective: softmax_kl` |
-| `objective_composed.yaml` | `objective: composed` |
-
-BPNet in the short form uses 512 filters and `residual_post-activation_conv`
-with or without a bias branch. The old standalone example used pre-activation.
-To reproduce it, pass `--set model_config.backbone_args.bpnet.residual_architecture=residual_pre-activation_conv`.
-
 ### Saved runs and custom Python classes
 
 `<run.dir>/train.yaml` retains the selectors and overrides. Each fold's `hparams.yaml` records
@@ -419,10 +388,6 @@ coverage by `data_config.target_scale`. A value of `1.0` with `target_scale: 1.0
 gives `log(1 + count)` for an absolute log-count loss. For a value equivalent
 to one read, use the [Python helper](#calculate-pseudocounts) with your read
 length, bin size and coverage units.
-
-In legacy training tools such as `tools/train_bpnet.py`, `--pseudocount-reads`
-takes precedence over `--count-pseudocount`. Specify `--read-length` and
-`--input-scale` (`raw` or `cpm`). CPM also requires `--total-reads`.
 
 For log-fold changes, a pseudocount pulls low-coverage ratios toward one.
 To estimate a noise floor from the training fold, add `noise_floor` to the

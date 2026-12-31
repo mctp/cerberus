@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 from pathlib import Path
 from typing import Any
 
@@ -181,3 +182,9 @@ def _weights(run: Path, fold: int = 0) -> dict[str, torch.Tensor]:
 
 def _same(a: dict[str, torch.Tensor], b: dict[str, torch.Tensor]) -> bool:
     return a.keys() == b.keys() and all(torch.equal(a[k], b[k]) for k in a)
+
+
+def documented_overrides(block: str) -> list[str]:
+    """Read --set values from documented commands without executing shell code."""
+    args = shlex.split(block.replace("\\\n", " "))
+    return [args[i + 1] for i, arg in enumerate(args) if arg == "--set"]

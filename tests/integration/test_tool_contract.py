@@ -28,13 +28,16 @@ if str(TOOLS) not in sys.path:
 from tools._heldout_cli import trained_folds  # noqa: E402
 from tools._step_cli import StepParser, add_run_dir_argument, write_record  # noqa: E402
 
-# Scripts of tools/ that are not steps: the entry, the documentation generator, and the
-# per-model training scripts (training goes through the entry).
-_NOT_STEPS = {"run_experiment.py", "generate_llms_txt.py"}
+# Only the runner, docs generation and the two phase-specific workflows are outside
+# the step interface. New model choices belong in the experiment configuration.
+_NOT_STEPS = {
+    "run_experiment.py",
+    "generate_llms_txt.py",
+    "train_multitask_differential_bpnet.py",
+    "train_chrombpnet_multitask_differential.py",
+}
 STEP_TOOLS = sorted(
-    path
-    for path in TOOLS.glob("[!_]*.py")
-    if path.name not in _NOT_STEPS and not path.name.startswith("train_")
+    path for path in TOOLS.glob("[!_]*.py") if path.name not in _NOT_STEPS
 )
 # The tools that read a trained run take its directory as --run-dir.
 RUN_TOOLS = [

@@ -4,10 +4,8 @@
 # This notebook demonstrates how to score the predicted effect of genomic
 # variants using a trained BPNet model and cerberus's variant scoring pipeline.
 #
-# **Prerequisites:** Train the BPNet model first:
-# ```bash
-# bash examples/chip_ar_mdapca2b_bpnet.sh
-# ```
+# This demo uses the bundled BPNet checkpoint. For a new fit, see the
+# Notebook checkpoint example in docs/usage.md and update checkpoint_dir below.
 
 # %%
 import sys

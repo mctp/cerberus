@@ -1,6 +1,3 @@
-import sys
-from pathlib import Path
-
 import pytest
 import torch
 import torch.nn.functional as F
@@ -8,12 +5,6 @@ import torch.nn.functional as F
 from cerberus.config import ModelConfig
 from cerberus.loss import BPAITACPoissonNLLLoss
 from cerberus.output import ProfileCountOutput, get_log_count_params
-
-# train_chrombpnet_multitask.py imports its sibling ``_pseudocount_cli`` helper
-# the way a script would, so the trainer-CLI tests need ``tools/`` on sys.path.
-_TOOLS_DIR = Path(__file__).resolve().parents[2] / "tools"
-if str(_TOOLS_DIR) not in sys.path:
-    sys.path.insert(0, str(_TOOLS_DIR))
 
 
 def test_bpaitac_poisson_nll_matches_reconstructed_log_rates():
@@ -94,51 +85,3 @@ def test_bpaitac_poisson_nll_uses_raw_log_counts_for_prediction():
 
     assert includes_pseudocount is False
     assert pseudocount == 0.0
-
-
-def test_multitask_trainer_exposes_bpaitac_pnll_loss(monkeypatch):
-    from tools.train_chrombpnet_multitask import get_args
-
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        [
-            "train_chrombpnet_multitask.py",
-            "--targets-json",
-            "targets.json",
-            "--output-dir",
-            "out",
-            "--pretrained-bias",
-            "bias.pt",
-            "--loss",
-            "bpaitac-pnll",
-        ],
-    )
-
-    args = get_args()
-
-    assert args.loss == "bpaitac-pnll"
-
-
-def test_multitask_trainer_exposes_poisson_multinomial_loss(monkeypatch):
-    from tools.train_chrombpnet_multitask import get_args
-
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        [
-            "train_chrombpnet_multitask.py",
-            "--targets-json",
-            "targets.json",
-            "--output-dir",
-            "out",
-            "--pretrained-bias",
-            "bias.pt",
-            "--loss",
-            "poisson-multinomial",
-        ],
-    )
-
-    args = get_args()
-
-    assert args.loss == "poisson-multinomial"

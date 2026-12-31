@@ -256,7 +256,7 @@ class TrainConfig(BaseModel):
         learning_rate: Base learning rate.
         weight_decay: Weight decay for the optimizer.
         patience: Early-stopping patience (epochs without improvement).
-        optimizer: Optimizer name (``'adam'``, ``'adamw'``, ``'sgd'``).
+        optimizer: Optimizer name from timm or ``muon_adamw``.
         scheduler_type: Learning-rate scheduler name (``'default'`` to disable).
         scheduler_args: Scheduler-specific keyword arguments.
         filter_bias_and_bn: Exclude bias and batch-norm parameters from

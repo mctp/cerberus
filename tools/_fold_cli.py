@@ -1,4 +1,4 @@
-"""Shared CLI helper for the fold-partition flag family across train_* tools.
+"""Fold selection shared by scATAC normalization and differential BPNet.
 
 ``chrom_partition`` (the default) splits whole chromosomes into ``k`` folds.
 ``bed_partition`` reads a 4-column BED(.gz) of ``chrom/start/end/fold`` labels,
@@ -17,8 +17,6 @@ FOLD_TYPES = ("chrom_partition", "bed_partition")
 
 def add_fold_cli_args(
     parser: argparse.ArgumentParser | argparse._ArgumentGroup,
-    *,
-    default_num_folds: int = 5,
 ) -> None:
     """Register the shared split and partition flags."""
     parser.add_argument("--test-fold", type=int, default=0, help="Test fold")
@@ -35,7 +33,7 @@ def add_fold_cli_args(
             "--fold-bed/--num-folds for region-level folds such as Borzoi."
         ),
     )
-    parser.add_argument("--num-folds", type=int, default=default_num_folds)
+    parser.add_argument("--num-folds", type=int, default=5)
     parser.add_argument(
         "--fold-bed",
         type=str,

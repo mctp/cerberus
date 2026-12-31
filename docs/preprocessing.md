@@ -1,11 +1,9 @@
 # Preprocessing BAM/BED for Cerberus
 
-Cerberus training tools (`tools/train_bpnet.py`, `tools/train_pomeranian.py`) expect:
-
-- A signal file in BigWig format (`--bigwig`)
-- A training-interval file in BED or narrowPeak format (`--peaks`)
-
-This repository includes a preprocessing helper script that converts BAM + BED inputs into those files using `bamCoverage`.
+Training uses BigWig signal tracks in `data_config.targets` and BED or
+narrowPeak regions in `sampler_config.sampler_args.intervals_path`.
+The preprocessing script converts BAM and BED inputs into those files
+using `bamCoverage`.
 
 ## Script
 
@@ -40,33 +38,21 @@ Outputs:
 
 ## Use Outputs for Training
 
-BPNet:
+Use the BigWig and BED from preprocessing with the [single-task recipe](usage.md#single-task-training).
+Set `model_config.backbone` to choose the model.
 
 ```bash
-python tools/train_bpnet.py \
-  --bigwig data/ENCODE_FOXA1_K562/encode_foxa1_k562_encsr819lhg.counts.bw \
-  --peaks data/ENCODE_FOXA1_K562/encode_foxa1_k562_encsr819lhg.peaks.bed.gz \
-  --fasta data/genome/hg38/hg38.fa \
-  --blacklist data/genome/hg38/blacklist.bed \
-  --gaps data/genome/hg38/gaps.bed \
-  --output-dir data/models/chip_foxa1_k562_encode_bpnet
+cfg=examples/configs
+prefix=data/ENCODE_FOXA1_K562/encode_foxa1_k562_encsr819lhg
+python tools/run_experiment.py "$cfg"/{data,sampler,model,train,run}.yaml \
+    --set genome_config.fasta_path=data/genome/hg38/hg38.fa \
+    --set genome_config.exclude_intervals.blacklist=data/genome/hg38/blacklist.bed \
+    --set genome_config.exclude_intervals.gaps=data/genome/hg38/gaps.bed \
+    --set data_config.targets.signal="$prefix.counts.bw" \
+    --set sampler_config.sampler_args.intervals_path="$prefix.peaks.bed.gz" \
+    --set model_config.task_structure=single --set model_config.backbone=bpnet \
+    --set run.dir=runs/foxa1_bpnet
 ```
-
-Pomeranian:
-
-```bash
-python tools/train_pomeranian.py \
-  --bigwig data/ENCODE_FOXA1_K562/encode_foxa1_k562_encsr819lhg.counts.bw \
-  --peaks data/ENCODE_FOXA1_K562/encode_foxa1_k562_encsr819lhg.peaks.bed.gz \
-  --fasta data/genome/hg38/hg38.fa \
-  --blacklist data/genome/hg38/blacklist.bed \
-  --gaps data/genome/hg38/gaps.bed \
-  --output-dir data/models/chip_foxa1_k562_encode_pomeranian
-```
-
-## Full Example Pipeline Script
-
-Use `examples/chip_foxa1_k562_encode_bpnet_pomeranian.sh` to run preprocessing and both trainings end-to-end.
 
 ## Notes
 
@@ -181,16 +167,16 @@ BigWig `sum` over that window (`--signal-stat`).
 The anchor weights are fitted on the peaks of the training folds only
 (`--fit-peaks train`, the default). The weights become part of the training
 targets, so fitting them on validation or test peaks would let held-out signal
-set the scale of the targets. The fold arguments are the ones the `train_*`
-tools take, with the same defaults:
+set the scale of the targets. Match the normalization options below to
+`genome_config` in the training YAML.
 
-| Flag | Default | Meaning |
+| Normalization flag | Default | Training key under `genome_config` |
 |---|---|---|
-| `--fold-type` | `chrom_partition` | `chrom_partition` or `bed_partition` |
-| `--num-folds` | 5 | Number of folds |
-| `--fold-bed` | none | Fold BED for `bed_partition` (for example `cerberus.fold_bed_path("human")`) |
-| `--test-fold` / `--val-fold` | 0 / next after test | Held-out folds. Validation wraps to 0. |
-| `--species` | `human` | Sets the standard chromosomes the folds are built on |
+| `--fold-type` | `chrom_partition` | `fold_type` |
+| `--num-folds` | 5 | `fold_args.k` |
+| `--fold-bed` | none | `fold_args.path` for `bed_partition` |
+| `--test-fold` / `--val-fold` | 0 / next after test | `fold_args.test_fold` / `fold_args.val_fold` |
+| `--species` | `human` | `species` |
 
 Pass the split the model will be trained with. Folds are built with
 `cerberus.genome.create_genome_folds` on the species' standard chromosomes
@@ -347,8 +333,8 @@ target_scale = mean(library_size[group] for group in groups) / 1e6
 
 The tool does not write a second set of BigWigs for this. It records
 `target_scale` in `normalization_metadata.json` and logs it. Training takes the
-value as `data_config.target_scale` (`--target-scale` in the `train_*` tools),
-where the `Scale` transform multiplies the targets as they are loaded.
+value from `data_config.target_scale`. The `Scale` transform multiplies the
+targets as they are loaded.
 One constant for all groups keeps their relative normalisation. `target_scale`
 is `null` when `--input-scale cpm` is used and the library sizes are unknown.
 
@@ -432,8 +418,7 @@ run:
   YAML copies, including saved training configurations. Use the new
   `data_config.yaml` or rerun `prepare_multitask` with the current
   `targets.json`. Use separate directories to keep two fits available.
-  Explicit `--set data_config.target_scale=...` or `--target-scale` overrides
-  remain valid for the current fit.
+  Use `--set data_config.target_scale=...` to override only the scale.
 - Before replacing tracks, the tool removes the previous completion record
   and `data_config.yaml`. Even a copied configuration that references this
   record will fail training checks during an interrupted overwrite.
@@ -479,11 +464,9 @@ Outputs per group:
 
 Use `data_config.yaml` directly with the runner when the sampling regions
 are already configured. If you also want to prepare regions, pass the
-generated `targets.json` to `prepare_multitask`. The multi-task ChromBPNet,
-parallel differential ChromBPNet and Dalmatian scripts read the same JSON.
-All four paths check the tracks against the linked YAML and use its
-`target_scale` when known, `target_fit` and `target_fit_id` for both fit modes.
-An explicit `--target-scale` on these trainers overrides only the scale.
+generated `targets.json` to `prepare_multitask`. This checks the tracks against
+the linked YAML and carries forward `target_fit`, `target_fit_id` and
+`target_scale` when known.
 A single train-fitted set is still restricted to the recorded split.
 With `--fit-peaks all` there is no split restriction.
 
@@ -518,7 +501,7 @@ python tools/prepare_multitask.py --targets-json targets.json --output runs/demo
 
 The fragment sets `data_config.targets` and `sampler_config.sampler_args.intervals_path`.
 Spaces become underscores before names are checked and sorted. The example
-produces channels `A0` and `A_B`. All multi-task trainers use the same
+produces channels `A0` and `A_B`. `prepare_multitask` uses the same
 consensus rule as bulk ATAC and scATAC preprocessing in `tools/_tracks_cli.py`.
 
 - **Per-task peaks.** The union includes regions unique to one task. Duplicate,

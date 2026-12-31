@@ -1,4 +1,4 @@
-# Local inputs used by examples/chip_prox1_tc32_*.sh.
+# Single-target input. Use with model_config.task_structure=single.
 data_config:
   targets:
     signal: tmp/SI_38975_TC32_DMSO_PROX1.bw

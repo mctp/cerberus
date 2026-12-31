@@ -18,12 +18,12 @@ _TOOLS_DIR = Path(__file__).resolve().parents[2] / "tools"
 if str(_TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(_TOOLS_DIR))
 
-from tools._chrombpnet_cli import export_accessibility_checkpoints  # noqa: E402
 from tools.train_chrombpnet_multitask_differential import (  # noqa: E402
     _find_model_pt,
     _find_phase1_fold_dir,
     _freeze_accessibility_except_count_dense,
     _unwrap_compiled,
+    export_accessibility_checkpoints,
 )
 
 # ---------------------------------------------------------------------------
@@ -139,6 +139,9 @@ def test_export_accessibility_checkpoints_writes_chrombpnet_wo_bias(tmp_path: Pa
         "bias_logcount_offset": torch.tensor(0.0),
     }
     torch.save(full_state_dict, fold_dir / "model.pt")
+    other_fold = tmp_path / "fold_1"
+    other_fold.mkdir()
+    torch.save(full_state_dict, other_fold / "model.pt")
 
     export_accessibility_checkpoints([fold_dir])
 
@@ -146,6 +149,7 @@ def test_export_accessibility_checkpoints_writes_chrombpnet_wo_bias(tmp_path: Pa
     assert out.exists()
     acc_sd = torch.load(out, map_location="cpu", weights_only=True)
     assert set(acc_sd.keys()) == {"x"}
+    assert not (other_fold / "chrombpnet_wo_bias.pt").exists()
 
 
 @pytest.mark.integration

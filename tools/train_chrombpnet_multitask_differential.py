@@ -4,7 +4,7 @@
 The ChromBPNet analogue of ``tools/train_multitask_differential_bpnet.py``:
 
 1. Start from an already-trained :class:`cerberus.models.MultitaskChromBPNet`
-   phase-1 model produced by ``tools/train_chrombpnet_multitask.py``.
+   phase-1 model.
 2. Reload the accessibility branch as trainable.
 3. Reload the shared bias branch as frozen.
 4. Fine-tune with :class:`cerberus.loss.DifferentialCountLoss`, which
@@ -33,9 +33,6 @@ from pprint import pformat
 
 import pytorch_lightning as pl
 import torch
-from _chrombpnet_cli import (
-    export_accessibility_checkpoints,
-)
 from _differential_cli import check_phase_split, phase2_objective, phase2_precision
 from lightning_fabric.utilities.rank_zero import rank_zero_only
 
@@ -50,6 +47,7 @@ from cerberus.config import (
     TrainConfig,
 )
 from cerberus.model_ensemble import load_fold_config
+from cerberus.pretrained import extract_prefix
 from cerberus.train import fold_pairs, resolve_folds, train_single
 
 logger = logging.getLogger(__name__)
@@ -359,7 +357,6 @@ def _train_fold(
             "min_lr": args.min_lr,
         },
         adam_eps=1e-7,
-        gradient_clip_val=None,
     )
 
     accelerator = args.accelerator
@@ -399,6 +396,17 @@ def _train_fold(
         seed=args.seed,
         **precision_kwargs,
     )
+
+
+def export_accessibility_checkpoints(folds: list[Path]) -> None:
+    """Save the accessibility branch next to each full model.pt."""
+    for fold in folds:
+        model_pt = fold / "model.pt"
+        state_dict = torch.load(model_pt, map_location="cpu", weights_only=True)
+        acc_sd = extract_prefix(state_dict, "accessibility_model")
+        out_path = model_pt.with_name("chrombpnet_wo_bias.pt")
+        torch.save(acc_sd, out_path)
+        logger.info("Saved accessibility-only checkpoint to %s", out_path)
 
 
 def main() -> None:

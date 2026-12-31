@@ -16,11 +16,9 @@ The normalization has two stages:
    anchor level.  With ``--anchor-set shared``, every group is instead averaged
    over the same peaks: those that are anchors in all groups.
 
-The weights are fitted on training peaks only.  The fold arguments are the ones
-the ``train_*`` tools take (``--fold-type``, ``--num-folds``, ``--fold-bed``,
-``--val-fold``, ``--test-fold``, ``--species``) with the same defaults, so the
-peaks of the validation and test folds never enter the fit.  Pass the split
-the model will be trained with.  ``--fit-peaks all`` uses every peak given.
+Fit the weights on training peaks only. Match the species, fold type and
+partition arguments to the experiment's ``genome_config`` so validation and
+test peaks stay out of the fit. ``--fit-peaks all`` uses every peak given.
 
 The output BigWigs are on the CPM scale.  ``normalization_metadata.json``
 records ``target_scale`` (mean library size / 1e6), which puts the targets back
@@ -36,8 +34,6 @@ and nothing is copied by hand (``docs/experiment_components.md``)::
         "$cfg/inputs/hg38.yaml" path/to/pseudobulk_cpm_constitutive/data_config.yaml \\
         --set sampler_config.sampler_args.intervals_path=path/to/pseudobulk/bulk_merge.narrowPeak.bed.gz \\
         --set run.dir=runs/normalized
-
-The ``train_*`` tools take the same value as ``--target-scale``.
 
 Output layout:
     output_dir/
@@ -1271,9 +1267,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     logger.info("Wrote summary: %s", output_dir / "normalization_summary.tsv")
     if target_scale is not None:
         logger.info(
-            "Output BigWigs are on the CPM scale; train with target_scale %.6f "
-            "(mean library size / 1e6) for count-like targets: %s holds it, and the "
-            "train_* tools take it as --target-scale",
+            "Wrote data_config.target_scale=%.6f to %s for training on CPM tracks",
             target_scale,
             output_dir / _DATA_CONFIG_NAME,
         )

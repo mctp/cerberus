@@ -29,10 +29,9 @@ As a step of the evaluate stage of the run that is reported
 - **Which regions.** Held-out metrics and contrasts need the same target windows,
   including repeated draws. Without both fingerprints, only the raw scores are shown.
 - **Which folds.** Those both runs trained, unless ``--fold`` names one.
-- **The component.** The configuration of a run is its ``train.yaml`` (what was asked); for a
-  run trained by a `tools/train_*.py` it is the ``hparams.yaml`` of the fold (what was
-  built). Two runs recorded different ways are compared on what they have in common, and the
-  tool says so.
+- **The component.** Use the requested configuration in ``train.yaml``, or the
+  fold's resolved ``hparams.yaml`` when the run has no training record. When the
+  records differ in format, the tool reports which settings it can compare.
 - **Output.** A table on standard output, and the whole comparison as JSON with ``--output``.
 """
 

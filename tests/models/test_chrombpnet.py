@@ -695,7 +695,7 @@ def test_chrombpnet_shared_bias_builds_singleton_bias_branch():
     )
     assert model.shared_bias is True
     assert model.accessibility_model.n_output_channels == 3
-    # The single-channel bias contract: tools/train_chrombpnet_bias.py exports
+    # The single-channel bias contract: single-task BPNet pretraining exports
     # a one-channel checkpoint and downstream loaders broadcast that one
     # channel across multi-task accessibility outputs.
     assert model.bias_model.n_output_channels == 1

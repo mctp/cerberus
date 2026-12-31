@@ -73,8 +73,7 @@ An implementation of the BPNet architecture (Avsec et al., 2021) for base-resolu
 *   **Binning**: Optional output binning via average pooling (`output_bin_size > 1`).
 *   **Variants**:
     *   **BPNet** (Default): Canonical dimensions (2114bp → 1000bp), 64 filters, `profile_kernel_size=75`.
-    *   **ChromBPNet accessibility-sized standalone BPNet**: A bias-free baseline that pairs the canonical ChromBPNet accessibility branch (filters=512, 8 dilated layers) with the standalone BPNet trainer. Useful for ablating the bias-correction step on the same architecture, or for training when a paired bias model is unavailable. Configure with `--filters 512 --n-layers 8 --conv-kernel-size 21 --dil-kernel-size 3 --profile-kernel-size 75 --residual-architecture residual_post-activation_conv`.
-    *   **BPNet1024**: Tuned for 2112bp → 1024bp with no center-cropping; 77 filters, `profile_kernel_size=49`. Receptive-field shrinkage is exactly 1088bp (20 + 1020 + 48).
+    *   **ChromBPNet accessibility-sized standalone BPNet** uses the same accessibility architecture, without the bias branch. In `model.yaml`, select `backbone: bpnet` and `bias: none`. Under `backbone_args.bpnet`, set `filters: 512`, `n_dilated_layers: 8`, `conv_kernel_size: 21`, `dil_kernel_size: 3`, `profile_kernel_size: 75` and `residual_architecture: residual_post-activation_conv`.
 
 ### Recommended Training Settings
 
@@ -90,7 +89,7 @@ BPNet has no normalization layers in its default configuration, so weight decay 
 | Scheduler | `default` (constant) |
 
 #### Stable Training Mode
-For improved training stability with AdamW and cosine LR scheduling, enable `weight_norm=True` and `activation="gelu"` via the `--stable` flag or model arguments. These changes are **fully compatible with DeepLIFT/DeepSHAP via captum**:
+For improved training stability with AdamW and cosine LR scheduling, enable `weight_norm=True` and `activation="gelu"` using the [Stable BPNet recipe](training_settings.md#stable-bpnet). These changes are **fully compatible with DeepLIFT/DeepSHAP via captum**:
 
 - **Weight normalization** (`weight_norm=True`): Reparameterizes Conv1d weights as `weight = weight_g / ‖weight_v‖ × weight_v`. This is applied at the parameter level, not the activation level — captum's DeepLIFT still treats Conv1d as a linear passthrough. The decoupling of magnitude and direction stabilises gradient norms across the deep dilated tower and enables effective AdamW weight decay.
 - **GELU activation** (`activation="gelu"`): Smooth gradients at zero prevent dying neurons in deep dilated stacks and work better with the low-LR phase of cosine schedules. captum has a registered rule for GELU.
@@ -106,11 +105,6 @@ For improved training stability with AdamW and cosine LR scheduling, enable `wei
 | Scheduler | `cosine` |
 | Warmup epochs | `5` |
 | Min LR | `1e-5` |
-
-From the training script:
-```bash
-python tools/train_bpnet.py --stable --bigwig signal.bw --peaks peaks.bed --output-dir models/my_model
-```
 
 From Python:
 ```python
@@ -132,11 +126,8 @@ The `residual_architecture` parameter controls the residual block formulation in
 | `residual_pre-activation_conv` (default) | `x + conv(act(x))` | BasePairNet/bpnet-refactor pre-activation style. Initial conv is *not* activated before the tower; a final ReLU is applied after the tower. |
 | `activated_residual_pre-activation_conv` | `act(x) + conv(act(x))` | bpnet-refactor post-activation style. Both the residual and conv branch are activated. Final ReLU after the tower. |
 
-The default is `residual_pre-activation_conv`. To override it from the training script:
-```bash
-python tools/train_bpnet.py --residual-architecture residual_pre-activation_conv \
-    --bigwig signal.bw --peaks peaks.bed --output-dir models/my_model
-```
+The Python constructor defaults to `residual_pre-activation_conv`. To set it
+explicitly in `model.yaml`, use `model_config.backbone_args.bpnet.residual_architecture`.
 
 ### Loss: BPNetLoss
 
@@ -243,11 +234,10 @@ common scaling of every observed condition for a region.
 `cosine_weight=0` uses the original class and preserves the prior training
 configuration exactly.
 
-The multi-task ChromBPNet trainer exposes this as `--cosine-weight` for the
-default `multinomial-mse` loss. Because profile MNLL and adaptive weighted
-count MSE can be hundreds of loss units while cosine distance is bounded,
-the coefficient should be calibrated from gradient magnitudes or a controlled
-validation pilot rather than assumed to be 1.
+In `model.yaml`, select `objective: cosine` and set `loss_args.cosine_weight`.
+Estimate the weight from gradient magnitudes or a controlled validation pilot
+because the cosine distance is bounded while the profile and count losses can
+be hundreds of units.
 
 `MultitaskBPNetDynamicCosineLoss` instead weights cosine distance by the
 current weighted count error. With `A = alpha * log_count_MSE` and
@@ -258,13 +248,11 @@ L = beta * profile_MNLL + count_anchor_weight * A
     + dynamic_cosine_scale * A * D
 ```
 
-The trainer selects this loss with `--dynamic-cosine-scale VALUE`. The default
-`--count-anchor-weight 1` gives `P + A + VALUE*A*D`; setting the anchor to zero
-gives the DeepPBMC-style product `P + VALUE*A*D` while retaining independent
-profile supervision. The count-derived cosine coefficient is not detached, so
-the product differentiates through both count MSE and cosine distance.
-`--dynamic-cosine-scale` is mutually exclusive with `--cosine-weight` and the
-one-versus-rest differential objective.
+Use the [class-path model form](configuration.md#saved-runs-and-custom-python-classes)
+to select this loss. With the default `count_anchor_weight=1`, it adds the
+dynamic cosine term to the profile and count losses. Setting it to zero
+gives the DeepPBMC-style product while retaining independent profile
+supervision. Gradients flow through both count MSE and cosine distance.
 
 CREsted 1.4's `CosineMSELogLoss` similarly combines log-scale MSE with
 cross-output cosine similarity. Its coefficient is dynamic—clipped between
@@ -277,43 +265,33 @@ scales.
 For a count-only architecture ablation, `MultitaskBPNetCosineMSELogLoss`
 applies CREsted's exact dynamic cosine + log-MSE objective to a BPNet or
 ChromBPNet model's reconstructed per-task mean counts and ignores profile
-logits. The multi-task trainer selects it with
-`--loss crested-cosine-mse`. Its default `--crested-max-weight 100` matches
-the released specificity fine-tuning checkpoint; use `1` explicitly for
-CREsted-style base training.
+logits. Use the class-path model form with `loss_args.max_weight` set to 100
+for the released specificity fine-tuning setting or 1 for CREsted-style base
+training.
 
 To isolate count-head parameterization without removing profile supervision,
 `MultitaskChromBPNet(accessibility_count_mode="softplus_mean",
 bias_count_mode="profile_only")` interprets each accessibility count-head
 scalar as a direct positive mean via softplus. It converts that mean to
 `log(mean * output_len + count_pseudocount)` only to preserve the existing
-profile/count loss, metric, and prediction interfaces. The multitask trainer
-exposes this as `--accessibility-count-mode softplus_mean`; its default
-`log_counts` mode is unchanged.
+profile/count loss, metric, and prediction interfaces. Set these options in
+`model_args` in the class-path model form. The default accessibility count
+mode is `log_counts`.
 
-Controlled DeepPBMC-style architecture ablations can be applied only to the
-accessibility branch while the frozen bias/profile correction remains intact.
-`BPNet` accepts separate stem and tower activations, optional BatchNorm after
-the stem and each dilated convolution, and separate stem/residual dropout.
-The multitask trainer exposes these as
-`--accessibility-stem-activation`, `--accessibility-tower-activation`,
-`--accessibility-batch-norm`, `--accessibility-stem-dropout`, and
-`--accessibility-dropout`. `--accessibility-l2` adds an explicit
-convolution-kernel L2 term over only the accessibility stem and dilated tower;
-it does not regularize the profile/count heads or use optimizer-wide weight
-decay. Every option defaults to the original ChromBPNet behavior.
+For accessibility architecture ablations, `BPNet` accepts separate stem and
+tower activations, optional batch normalization after the stem and each
+dilated convolution, and separate stem and residual dropout. Set these in
+`model_args.accessibility_args`. Use `model_args.accessibility_l2` for a
+convolution-kernel L2 term over the accessibility stem and dilated tower.
 
-`DataConfig(reverse_complement_mode="paired")` explicitly presents a forward
-and reverse-complement example for every training region, instead of sampling
-one random orientation. Validation/test sets and interval manifests remain
-unduplicated. The multitask trainer selects this contract with
-`--reverse-complement-mode paired`; its default is `random`.
+Set `data_config.reverse_complement_mode: paired` to present both
+orientations for every training region. The default is `random`, and
+validation and test sets each keep one example per region.
 
-For hardware-matched reruns on fewer devices, the same trainer accepts
-`--accumulate-grad-batches`; for example, batch size 128 with two accumulated
-batches preserves the effective batch of a two-device, 128-per-device run.
-`--val-batch-size` can pin validation memory use independently when a larger
-single-device training batch is used.
+Set `run.train.accumulate_grad_batches` to match the effective training batch
+on fewer devices. For example, accumulate two batches of 128 on one
+device to match two devices with batches of 128 each. Set
+`run.train.val_batch_size` separately to control validation memory.
 
 ### Usage
 
@@ -398,7 +376,10 @@ For differential *attribution* on the fine-tuned model, pair it with `Attributio
 - **`MultitaskBPNetJointDifferentialLoss`** (`cerberus.models.MultitaskBPNetJointDifferentialLoss`) — `MultitaskBPNetLoss` plus a delta-log-count MSE term between `cond_a_idx` and `cond_b_idx`. The delta term defaults to the same weight as the absolute count term (`alpha`); override via `delta_weight`. It uses two distinct pseudocounts: `count_pseudocount` for the absolute count loss and `delta_count_pseudocount` for the differential term (defaulting to `count_pseudocount` when unset).
 - **`JointBPNetMetricCollection`** (`cerberus.models.JointBPNetMetricCollection`) — reports the absolute `BPNetMetricCollection` metrics together with the three differential metrics from `DifferentialBPNetMetricCollection`.
 
-The end-to-end trainer is `tools/train_chrombpnet_multitask_differential_parallel.py` (the from-scratch counterpart to the phase-2-only `train_chrombpnet_multitask_differential.py`).
+Select these classes as `loss_cls` and `metrics_cls` in the
+[class-path model form](configuration.md#saved-runs-and-custom-python-classes).
+Set both `cond_a_idx` and `cond_b_idx` in `loss_args` and `metrics_args` using the
+sorted target channel order.
 
 ### Soft cross-condition classification objective
 
@@ -429,22 +410,10 @@ the unchanged absolute count MSE continues to determine the common count
 scale. `classification_weight` is relative to `alpha`; setting it to zero is
 exactly equivalent to `MultitaskBPNetLoss`.
 
-The multitask ChromBPNet trainer selects this loss with:
-
-```bash
-python tools/train_chrombpnet_multitask.py \
-    --targets-json targets.json \
-    --pretrained-bias bias.pt \
-    --peaks consensus_peaks.bed \
-    --softmax-kl-weight 0.1 \
-    --softmax-temperature 1 \
-    --output-dir models/softmax_kl
-```
-
-The softmax-KL objective is supported with `--loss multinomial-mse` and is
-mutually exclusive with fixed/dynamic cosine and one-versus-rest Huber
-objectives. Its raw and temperature-scaled components are logged as
-`softmax_kl_loss` and `temperature_scaled_softmax_kl_loss`.
+Select `objective: softmax_kl` and set `loss_args.classification_weight`
+and `loss_args.temperature` in `model.yaml`. The raw and temperature-scaled
+components are logged as `softmax_kl_loss` and
+`temperature_scaled_softmax_kl_loss`.
 
 ### N-task one-versus-rest differential objective
 
@@ -720,31 +689,10 @@ Default configuration: 12 filters, 105bp RF, ~9.3K params.
 | Loss | `MSEMultinomialLoss` (`count_weight="adaptive"`) |
 | Sampler | `negative_peak` (background regions only) |
 
-### Training Tool
-
-Use `tools/train_biasnet.py` for command-line training:
-
-```bash
-# Train on negative peaks (default — bias-only training)
-python tools/train_biasnet.py \
-    --bigwig path/to/signal.bw \
-    --peaks path/to/peaks.narrowPeak \
-    --output-dir models/my_bias_model
-
-# Train on peaks + background (like Pomeranian)
-python tools/train_biasnet.py \
-    --bigwig path/to/signal.bw \
-    --peaks path/to/peaks.narrowPeak \
-    --output-dir models/my_bias_model \
-    --sampler-type peak
-
-# Cosine schedule with warmup
-python tools/train_biasnet.py \
-    --bigwig path/to/signal.bw \
-    --peaks path/to/peaks.narrowPeak \
-    --output-dir models/my_bias_model \
-    --scheduler-type cosine --warmup-epochs 10
-```
+See the [BiasNet training recipe](training_settings.md#biasnet) for
+background-only training. To include peaks, set `sampler_config.sampler_type: peak`.
+For cosine scheduling, set `train_config.scheduler_type: cosine` and
+`train_config.scheduler_args.warmup_epochs`.
 
 ### Usage
 ```python
@@ -897,68 +845,20 @@ out = model(torch.randn(2, 4, 2112))
 # out.signal_logits, out.signal_log_counts -- signal component
 ```
 
-### Training Tool
+### Training
 
-Use `tools/train_dalmatian.py` for command-line training:
-
-```bash
-# Bulk pseudobulk (all cell types merged)
-python tools/train_dalmatian.py \
-    --bigwig "tests/data/scatac_kidney_pseudobulk/bulk.bw" \
-    --peaks "tests/data/scatac_kidney_pseudobulk/bulk_merge.narrowPeak.bed.gz" \
-    --output-dir models/kidney_dalmatian
-
-# Or use the example script
-bash examples/scatac_kidney_dalmatian.sh
-```
-
-### Multi-Task Training
-
-Use `tools/train_dalmatian_multitask.py` for multi-task training on multiple BigWig targets (e.g. scATAC-seq cell-type pseudobulk). Targets are specified via a JSON file:
-
-```json
-{
-  "cell_type_1": {"bigwig": "path/to/ct1.bw", "peaks": "path/to/ct1.bed"},
-  "cell_type_2": {"bigwig": "path/to/ct2.bw", "peaks": "path/to/ct2.bed"}
-}
-```
-
-The [shared consensus](preprocessing.md#multi-task-bigwigs-and-peak-sets)
-merges overlapping peaks across tasks. Pass `--peaks shared.bed` to use
-an existing region set unchanged.
-
-```bash
-python tools/train_dalmatian_multitask.py \
-    --targets-json targets.json \
-    --shared-bias \
-    --pretrained-bias bias_model.pt --freeze-bias \
-    --bias-weight 0.0 \
-    --output-dir models/multitask
-
-# Or use the example script
-bash examples/scatac_kidney_dalmatian_multitask.sh
-```
+Use the [Dalmatian recipe](training_settings.md#dalmatian) for a single target.
+For multiple targets, use [multitask training](usage.md#multitask-training)
+with `model_config.backbone: dalmatian` and the same window, bin and
+background sampling settings. Set `model_config.backbone_args.dalmatian.shared_bias: true` to broadcast a
+single bias channel over all targets. Use [the shared peak preparation step](preprocessing.md#multi-task-bigwigs-and-peak-sets)
+or set `sampler_config.sampler_args.intervals_path` to an existing shared BED.
 
 ### Pretrained Bias Loading
 
-Load a pre-trained BiasNet to skip bias re-training. This is equivalent to ChromBPNet's two-stage approach (freeze bias, train signal) but in a single training run:
-
-```bash
-# Frozen pre-trained bias (ChromBPNet-equivalent)
-python tools/train_dalmatian.py \
-    --bigwig signal.bw --peaks peaks.bed \
-    --pretrained-bias pretrained/biasnet/atac_k562.pt \
-    --freeze-bias \
-    --output-dir models/dalmatian_frozen_bias
-
-# Warm-start bias (fine-tune both sub-models)
-python tools/train_dalmatian.py \
-    --bigwig signal.bw --peaks peaks.bed \
-    --pretrained-bias pretrained/biasnet/atac_k562.pt \
-    --output-dir models/dalmatian_finetuned
-```
-
-The pretrained weight loading system is generic — any training tool supports `--pretrained` for whole-model warm-starting (e.g., `python tools/train_pomeranian.py --pretrained model.pt ...`).
+Use the [Dalmatian YAML example](configuration.md#task-structure-bias-and-weights)
+to load a standalone BiasNet and freeze the branch. Set `source: null` to
+read the entire checkpoint and `target: bias_model` to load it into the branch.
 
 Internally, pretrained configs use `source` and `target` fields to support flexible weight mapping:
 
@@ -1171,11 +1071,11 @@ Bias-factorized ATAC model composed of two `BPNet` sub-networks following the ch
 ### Key Features
 
 - **Accessibility branch** (`accessibility_model`): large `BPNet` — `filters=512`, `n_dilated_layers=8`. Learns regulatory grammar.
-- **Bias branch** (`bias_model`): smaller `BPNet` — `filters=128`, `n_dilated_layers=4`. Captures Tn5 enzymatic sequence preference; typically loaded pre-trained on background regions and frozen during stage-2 training (via `ModelConfig.freeze`). Train the bias-branch checkpoint with `tools/train_chrombpnet_bias.py` (sampler defaults to `negative_peak` so the model fits on background regions).
+- **Bias branch** (`bias_model`): smaller `BPNet` — `filters=128`, `n_dilated_layers=4`. Captures Tn5 enzymatic sequence preference; typically loaded pre-trained on background regions and frozen during stage-2 training (via `ModelConfig.freeze`). Train the branch with the [ChromBPNet bias pretraining recipe](training_settings.md#chrombpnet-bias-pretraining).
 - **Profile combination**: raw logit addition (`acc.logits + bias.logits`).
 - **Count combination** (`bias_count_mode`): controls how the bias branch contributes to count predictions.
     - `"profile_and_counts"` (default, reference behaviour): `torch.logaddexp(acc.log_counts, bias.log_counts + bias_logcount_offset)` — numerically stable form of `log(exp(acc) + exp(bias_offset))`.
-    - `"profile_only"`: bias contributes only to profile logits; the final log-counts come entirely from the accessibility branch. Matches bpAI-TAC's treatment of Tn5 bias as a local profile-shape effect rather than a count signal. `bias_logcount_offset` becomes a no-op in this mode; the trainer logs a warning and skips offset estimation if `--adjust-bias-logcounts` is also set.
+    - `"profile_only"`: bias contributes only to profile logits; the final log-counts come entirely from the accessibility branch. Matches bpAI-TAC's treatment of Tn5 bias as a local profile-shape effect rather than a count signal. Leave `bias_logcount_offset` unset in this mode.
 - **`bias_logcount_offset`**: non-trainable scalar buffer added to the bias branch's log-count predictions before `logaddexp` combination (only when `bias_count_mode="profile_and_counts"`). Mirrors the chrombpnet-pytorch bias-count calibration step. Update in place via `model.bias_logcount_offset.fill_(value)`.
 - **`accessibility_log_counts(x)`**: the accessibility branch's per-task log counts alone (after the `accessibility_count_mode` conversion), so attributions can exclude the Tn5 bias branch (see [`LogCountsReadout`](interpret.md#what-is-attributed)).
 - **`accessibility_log_counts_from_raw(raw_counts)`** converts an existing accessibility head output to log totals. Joint evaluation uses it to read the same branch without a second forward pass.
@@ -1320,25 +1220,14 @@ model_config = ModelConfig(
 )
 ```
 
-### Training tools
+### Training
 
-The ChromBPNet workflow ships as two scripts that share the architecture defaults from `_ACCESSIBILITY_DEFAULTS` / `_BIAS_DEFAULTS` on the model module.
-
-**Stage 1 — bias-branch BPNet** (`tools/train_chrombpnet_bias.py`).  Trains the small BPNet on non-peak background regions (`--sampler-type negative_peak` by default, `--background-ratio 1.0`).  Defaults match the reference bias-branch shape (`--filters 128 --n-layers 4`, `--count-pseudocount 1.0`, `--target-scale 1.0`).  The exported `model.pt` is loaded into `ChromBPNet.bias_model` in stage 2.  See `examples/scatac_kidney_chrombpnet_bias.sh`.
-
-**Stage 2 — full ChromBPNet** (`tools/train_chrombpnet.py`).  Loads the stage-1 bias checkpoint via `--pretrained-bias`, freezes the bias subtree by default through `ModelConfig.freeze=[FreezeSpec(pattern="bias_model", eval_mode=True)]` (use `--no-freeze-bias` to keep both branches trainable), optionally runs `--adjust-bias-logcounts` to calibrate the scalar `ChromBPNet.bias_logcount_offset` on non-peak training regions, then trains the full model on peaks.  On rank 0 the post-training pass exports an accessibility-only `chrombpnet_wo_bias.pt` next to each `model.pt`, plots training curves, and runs a held-out prediction evaluation on the test fold:
-
-```bash
-python tools/train_chrombpnet.py \
-    --bigwig signal.bw --peaks peaks.bed.gz \
-    --pretrained-bias models/bias/single-fold/fold_0/model.pt \
-    --adjust-bias-logcounts \
-    --output-dir models/chrombpnet
-```
-
-See `examples/scatac_kidney_chrombpnet.sh` for the complete invocation.
-
-CLI naming note: the stage-1 trainer's `--filters` / `--n-layers` / etc. configure the *bias* model, while the stage-2 trainer's `--filters` / `--n-layers` configure the *accessibility* model and the bias-branch flags are prefixed `--bias-filters` / `--bias-layers` / etc.  Custom stage-1 architecture must be mirrored under the prefixed names in stage 2 or the loaded bias `state_dict` will mismatch shapes.
+Use the [bias branch recipe](usage.md#calibrate-a-pretrained-bias-branch) to
+train a BPNet on background regions and load the resulting `model.pt` as
+`model_config.bias_weights`. Select `backbone: bpnet` for ChromBPNet and
+`bias: frozen` to keep the bias parameters fixed. Match the pretrained bias
+architecture in `bias_args`. To score the trained model, add an
+[evaluation configuration](prediction.md#condition-specific-ablation).
 
 ### MultitaskChromBPNet
 
@@ -1378,7 +1267,10 @@ model_config = ModelConfig(
 )
 ```
 
-Stage-1 bias checkpoints from `tools/train_chrombpnet_bias.py` (one output channel: `"signal"`) load directly into `bias_model` via `load_pretrained_weights(..., PretrainedConfig(target="bias_model"))` — the one-channel `state_dict` shape is identical and the broadcast happens at forward time, not at load time. Freeze the loaded bias subtree with `ModelConfig.freeze=[FreezeSpec(pattern="bias_model", eval_mode=True)]` to match the stage-2 ChromBPNet recipe.
+Use `bias: frozen` and point `bias_weights` at the single-channel checkpoint
+from [bias pretraining](training_settings.md#chrombpnet-bias-pretraining).
+The bias branch broadcasts its output across tasks during the forward pass.
+See the [complete training example](usage.md#calibrate-a-pretrained-bias-branch).
 
 ### References
 

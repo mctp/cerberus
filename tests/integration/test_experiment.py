@@ -720,6 +720,24 @@ def test_swap_matrix_single_task_keeps_the_bias_branch():
     assert torch.isfinite(loss_fn(outputs, torch.rand(2, 1, OUTPUT_LEN)))
 
 
+def test_swap_matrix_joint_chrombpnet_objective(tiny: dict[str, Any]):
+    """One YAML fit can supervise both absolute counts and a pairwise difference."""
+    raw = load_experiment([tiny["config"]])
+    pair = {"cond_a_idx": 0, "cond_b_idx": 1}
+    raw["model_config"] = {
+        **model_block("bpnet", "profile_and_counts"),
+        "loss_cls": "cerberus.models.bpnet.MultitaskBPNetJointDifferentialLoss",
+        "loss_args": {"alpha": 1.0, **pair},
+        "metrics_cls": "cerberus.models.bpnet.JointBPNetMetricCollection",
+        "metrics_args": pair,
+    }
+    config = experiment_config(raw)
+    assert components.unmapped(raw) == []
+    assert torch.isfinite(
+        _one_step(config.model_config_.model_dump(), config.data_config)
+    )
+
+
 @pytest.mark.parametrize("task_structure", TASK_STRUCTURES)
 def test_swap_matrix_resolves_noise_floor_per_fold(task_structure):
     from unittest.mock import Mock

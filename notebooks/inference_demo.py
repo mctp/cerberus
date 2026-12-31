@@ -21,9 +21,7 @@ project_root = get_project_root()
 checkpoint_path = project_root / "tests/data/models/chip_ar_mdapca2b_bpnet/multi-fold"
 if not checkpoint_path.exists():
     print(f"Skipping: checkpoint directory not found: {checkpoint_path}")
-    print(
-        "Run 'bash examples/chip_ar_mdapca2b_bpnet.sh' with a multi-fold setup to generate it."
-    )
+    print("See docs/usage.md under Notebook checkpoint to train the BPNet ensemble.")
     import sys
 
     sys.exit(0)

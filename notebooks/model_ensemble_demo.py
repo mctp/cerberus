@@ -2,7 +2,7 @@
 # # Model Ensemble & Prediction Demo
 #
 # This notebook demonstrates how to load a trained model using `ModelEnsemble` and run predictions.
-# We use a pre-trained BPNet model (single-fold) located in `tests/data/models`.
+# We use a multi-fold BPNet ensemble located in `tests/data/models`.
 
 # %%
 import os
@@ -10,17 +10,16 @@ from pathlib import Path
 
 import torch
 
-from cerberus.config import DataConfig, GenomeConfig, ModelConfig
 from cerberus.dataset import CerberusDataset
-from cerberus.genome import create_genome_config
 from cerberus.interval import Interval
 from cerberus.model_ensemble import ModelEnsemble
 from cerberus.samplers import IntervalSampler
+from cerberus.utils import resolve_device
 
 # %% [markdown]
 # ## 1. Setup Configuration
 #
-# We need to recreate the configuration used during training to correctly instantiate the model architecture and data pipeline.
+# Use the run directory created by the Notebook checkpoint example in docs/usage.md.
 
 # %%
 # Define paths (relative to project root)
@@ -29,79 +28,21 @@ DATA_DIR = Path("tests/data")
 MODEL_DIR = Path("tests/data/models/chip_ar_mdapca2b_bpnet/multi-fold")
 if not MODEL_DIR.exists():
     print(f"Skipping: checkpoint directory not found: {MODEL_DIR}")
-    print(
-        "Run 'bash examples/chip_ar_mdapca2b_bpnet.sh' with a multi-fold setup to generate it."
-    )
+    print("See docs/usage.md under Notebook checkpoint to train the BPNet ensemble.")
     import sys
 
     sys.exit(0)
 
-# 1. Genome Config
-# We use the same genome config as training
-genome_config: GenomeConfig = create_genome_config(
-    name="hg38",
-    fasta_path=DATA_DIR / "genome/hg38/hg38.fa",
-    species="human",
-    fold_type="chrom_partition",
-    fold_args={"k": 5, "val_fold": 1, "test_fold": 0},
-    exclude_intervals={
-        "blacklist": DATA_DIR / "genome/hg38/blacklist.bed",
-        "gaps": DATA_DIR / "genome/hg38/gaps.bed",
-    },
-)
-
-# 2. Data Config
-# Matches training: 2114bp input -> 1000bp output
-data_config = DataConfig(
-    inputs={},
-    targets={"signal": DATA_DIR / "dataset/mdapca2b_ar/mdapca2b-ar.bigwig"},
-    input_len=2114,
-    output_len=1000,
-    output_bin_size=1,
-    encoding="ACGT",
-    max_jitter=0,  # Ignored during prediction (is_train=False)
-    log_transform=False,
-    reverse_complement=False,  # Ignored during prediction
-    target_scale=1.0,
-    use_sequence=True,
-)
-
-# 3. Model Config
-# Matches training architecture
-model_config = ModelConfig(
-    name="BPNet",
-    model_cls="cerberus.models.bpnet.BPNet",
-    loss_cls="cerberus.models.bpnet.BPNetLoss",
-    loss_args={"alpha": 1.0},
-    metrics_cls="cerberus.models.bpnet.BPNetMetricCollection",
-    metrics_args={},
-    model_args={
-        "input_channels": ["A", "C", "G", "T"],
-        "output_channels": ["signal"],
-        "filters": 64,
-        "n_dilated_layers": 8,
-    },
-)
-
 # %% [markdown]
 # ## 2. Load Model Ensemble
 #
-# We initialize `ModelEnsemble` pointing to the directory containing the checkpoint.
-# Since this is a single-fold model, it will be loaded under the key "single".
+# Each fold saves the data and model configuration used to fit its weights.
 
 # %%
-from cerberus.utils import resolve_device
-
 device = resolve_device()
-print(f"Using device: {device}")
-
-ensemble = ModelEnsemble(
-    checkpoint_path=MODEL_DIR,
-    model_config=model_config,
-    data_config=data_config,
-    genome_config=genome_config,
-    device=device,
-)
+ensemble = ModelEnsemble(MODEL_DIR, device=device)
+genome_config = ensemble.cerberus_config.genome_config
+data_config = ensemble.cerberus_config.data_config
 
 print(f"Loaded models: {list(ensemble.keys())}")
 

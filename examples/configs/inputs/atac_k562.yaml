@@ -1,4 +1,4 @@
-# Local inputs used by examples/atac_k562_*.sh.
+# Single-target input. Use with model_config.task_structure=single.
 data_config:
   targets:
     signal: tests/data/k562_chrombpnet/unstranded.bw

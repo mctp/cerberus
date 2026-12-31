@@ -202,7 +202,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=42,
         help=(
             "Random seed for datamodule sampling. "
-            "Use the same value as training script --seed (default: 42)."
+            "Match the top-level training seed (default: 42)."
         ),
     )
 

@@ -435,64 +435,41 @@ Ensuring reproducibility in training runs involves two levels of randomness cont
 
 ## Examples
 
-The `examples/` directory contains ready-to-run shell scripts covering all model × dataset combinations. Each script defines dataset-specific variables at the top and forwards any extra arguments to the underlying tool.
-
-| Script | Model | Dataset |
-|---|---|---|
-| `examples/chip_ar_mdapca2b_bpnet.sh` | BPNet | MDA-PCA-2b AR (auto-downloaded) |
-| `examples/chip_ar_mdapca2b_pomeranian.sh` | Pomeranian | MDA-PCA-2b AR (auto-downloaded) |
-| `examples/chip_ar_mdapca2b_gopher.sh` | Gopher | MDA-PCA-2b AR (auto-downloaded) |
-| `examples/chip_prox1_tc32_bpnet.sh` | BPNet | TC32 PROX1 (local paths) |
-| `examples/chip_prox1_tc32_pomeranian.sh` | Pomeranian | TC32 PROX1 (local paths) |
-| `examples/chip_prox1_tc32_gopher.sh` | Gopher | TC32 PROX1 (local paths) |
-| `examples/scatac_kidney_pseudobulk.sh` | — | Kidney scATAC-seq pseudobulk BigWigs + peaks |
-| `examples/scatac_kidney_dalmatian.sh` | Dalmatian | Kidney scATAC-seq pseudobulk (bulk, all cell types) |
-
-```bash
-# Run single-fold training (default)
-bash examples/chip_ar_mdapca2b_bpnet.sh
-
-# Run multi-fold cross-validation
-bash examples/chip_ar_mdapca2b_pomeranian.sh --multi
-
-# Use PomeranianK5 variant
-bash examples/chip_ar_mdapca2b_pomeranian.sh --k5
-```
+Start with [the shared configuration files](#shared-training-files) in
+`examples/configs/`. The [training settings reference](training_settings.md)
+has runnable configurations for the historical single-task settings, including
+BPNet1024, Pomeranian K5, and bias pretraining. Add
+[`evaluate_contrasts.yaml`](prediction.md#condition-specific-ablation) for
+standard and contrast scores on held-out regions.
 
 The `notebooks/` directory contains lower-level walkthroughs:
 
 *   `notebooks/cerberus_basics.py`: A step-by-step walkthrough of the library components (Configuration, Samplers, Datasets, Transforms).
 *   `notebooks/baseline_cnn_train.py`: A complete training example using the `GlobalProfileCNN` model to predict BigWig tracks from DNA sequence.
 
-## The model-specific training scripts
+### Notebook checkpoint
 
-The entry at the top of this page runs an experiment from one configuration, and it is the
-path to use. The model-specific scripts in `tools/` came first: one per model, each with its
-own flags, and they still work for quick training on custom data. All accept any BigWig
-signal and BED/narrowPeak file and share the same CLI structure. What a configuration gives
-that they do not: the record of what was asked (`<stage>.yaml`), the component comparison
-(`cerberus.components`, `tools/compare_runs.py`), the preprocess, evaluate and interpret
-stages around training, and the checks the entry runs before anything starts.
+The ensemble and inference demos use a five-fold BPNet run. With the hg38
+and MDA-PCA-2b files in place, create it from the repository root.
+
+```bash
+cfg=examples/configs
+python tools/run_experiment.py "$cfg"/{data,sampler,model,train,run}.yaml \
+    "$cfg"/inputs/{hg38,chip_ar_mdapca2b}.yaml \
+    --set model_config.task_structure=single --set model_config.backbone=bpnet \
+    --set model_config.backbone_args.bpnet.filters=64 --set run.multi=true \
+    --set run.dir=tests/data/models/chip_ar_mdapca2b_bpnet/multi-fold
+```
+
+The variant scoring demo uses the bundled BPNet checkpoint. Set its
+`checkpoint_dir` to the run above to score with your own ensemble.
+
+## Training folds
 
 ### Selecting and resuming folds
 
 `cerberus.fold_pairs(k)` returns the test and validation indices used by
 `run.multi`. With three folds these are `(0, 1)`, `(1, 2)` and `(2, 0)`.
-ChromBPNet computes its optional bias offset on the negative training
-regions of each split. Each differential trainer reads the matching
-Phase 1 checkpoint for that split. A single `--phase1-model` cannot be
-shared across a multi-fold run.
-
-Differential BPNet checks the weights it will actually use. With
-`--skip-phase1` it checks Phase 1 before fitting Phase 2. With
-`--skip-phase2 --interpret` it checks Phase 2 before interpretation.
-Every requested test fold, validation fold and partition must match before
-the first fold runs. Multi-fold reuse requires metadata for every model.
-A standalone single-fold model without metadata requires both condition
-names and the original architecture settings. Its split cannot be verified.
-The tool warns about this before using the weights.
-Older hparams can identify partition settings but cannot prove the
-original contents of a BED that was subsequently replaced.
 
 Use `--set run.train.resume=true` to continue from the newest `last.ckpt`
 of each interrupted fold. A fresh fold can start from scratch. A completed
@@ -557,225 +534,17 @@ later stages. The runner still checks the task names, run settings and seed.
 
 ### Choosing the fold partition
 
-Every `tools/train_*.py` script that builds its folds from the command line
-takes the same fold-partition flags, with the same names and defaults as
-`tools/scatac_normalize_pseudobulk.py`: the single-task tools (`train_bpnet.py`,
-`train_asap.py`, `train_gopher.py`, `train_biasnet.py`, `train_dalmatian.py`,
-`train_pomeranian.py`, `train_chrombpnet.py`, `train_chrombpnet_bias.py`) and the
-multi-task ones (`train_chrombpnet_multitask.py`, `train_dalmatian_multitask.py`,
-`train_multitask_differential_bpnet.py`,
-`train_chrombpnet_multitask_differential_parallel.py`). These tools share
-`tools/_fold_cli.py`. `train_chrombpnet_multitask_differential.py` reads its
-folds from the Phase 1 run it fine-tunes.
+Use `genome_config.fold_type=bed_partition` and the four-column fold BED
+in `genome_config.fold_args.path` for a region-level split such as Borzoi.
+For example, set `genome_config.fold_args={k: 8, path: sequences_human.bed.gz,
+test_fold: 4, val_fold: 3}`. Set both fold indices for a single run, or
+omit `val_fold` to validate on the next fold, wrapping to 0. With more
+than one fold, validation and test must differ.
 
-| Flag | Default | Meaning |
-|---|---|---|
-| `--fold-type` | `chrom_partition` | `chrom_partition` (whole chromosomes) or `bed_partition` (region-level) |
-| `--num-folds` | 5 | Number of folds |
-| `--fold-bed` | none | 4-column fold BED for `bed_partition` (e.g. `cerberus.fold_bed_path("human")`) |
-| `--test-fold` / `--val-fold` | 0 / next after test | Held-out folds. Validation wraps to 0. |
-
-Training and training-only normalization use `cerberus.resolve_folds`. With three folds, `--test-fold 1`
-selects validation fold 2. Passing `--val-fold 0` explicitly selects fold 0.
-With more than one fold, equal test and validation indices are rejected
-before training or interpretation. Multi-fold mode rotates all pairs.
-Phase 2 plots read only the log version that published the fold's weights.
-Shared post-training files are written by global rank zero.
-
-Region-level folds (AlphaGenome FOLD_1, Borzoi) need `bed_partition`:
-
-```bash
-python tools/train_chrombpnet_multitask.py \
-    --targets-json targets.json \
-    --pretrained-bias models/chrombpnet_bias/single-fold/fold_0/model.pt \
-    --fold-type bed_partition --fold-bed sequences_human.bed.gz \
-    --num-folds 8 --val-fold 3 --test-fold 4 \
-    --output-dir models/chrombpnet_multitask
-```
-
-Pass the same fold arguments to the normalizer and the trainer. After a
-normalization overwrite, use the new [training fragment](preprocessing.md)
-or rerun `prepare_multitask`. A saved training configuration keeps the
-original fit ID. Changing the target scale does not change that ID.
-
-A single-fold run trains with `--test-fold` and `--val-fold` held out. With
-`--multi` the tool trains one model per fold (`--num-folds` of them), each with
-its own test and validation fold, so the two flags do not choose the folds that
-are trained.
-
-*   `tools/train_bpnet.py`: Train a BPNet model.
-    ```bash
-    # Standard BPNet (2114bp -> 1000bp, canonical chrombpnet-pytorch settings)
-    python tools/train_bpnet.py --bigwig signal.bw --peaks regions.bed --output-dir models/my_bpnet
-
-    # BPNet1024 variant (2112bp -> 1024bp, comparable I/O to Pomeranian)
-    python tools/train_bpnet.py --bigwig signal.bw --peaks regions.bed --output-dir models/my_bpnet --1024
-
-    # Standalone ChromBPNet accessibility-sized BPNet
-    python tools/train_bpnet.py --bigwig signal.bw --peaks regions.bed --output-dir models/my_bpnet \
-        --filters 512 --n-layers 8 --conv-kernel-size 21 --dil-kernel-size 3 \
-        --profile-kernel-size 75 --residual-architecture residual_post-activation_conv
-
-    # Multi-fold cross-validation
-    python tools/train_bpnet.py --bigwig signal.bw --peaks regions.bed --output-dir models/my_bpnet --multi
-    ```
-
-*   `tools/train_pomeranian.py`: Train a Pomeranian model (2112bp → 1024bp).
-    ```bash
-    # Default Pomeranian (Kernel=9)
-    python tools/train_pomeranian.py --bigwig signal.bw --peaks regions.bed --output-dir models/my_pomeranian
-
-    # PomeranianK5 variant (Kernel=5)
-    python tools/train_pomeranian.py --bigwig signal.bw --peaks regions.bed --output-dir models/my_pomeranian --k5
-
-    # Customized training
-    python tools/train_pomeranian.py --bigwig signal.bw --peaks regions.bed --output-dir models/my_pomeranian \
-        --learning-rate 0.001 --patience 15 --background-ratio 2.0
-    ```
-
-*   `tools/train_gopher.py`: Train a Gopher (GlobalProfileCNN) model (2048bp → 1024bp at 4bp resolution).
-    ```bash
-    # Standard Gopher
-    python tools/train_gopher.py --bigwig signal.bw --peaks regions.bed --output-dir models/my_gopher
-
-    # Custom bottleneck size
-    python tools/train_gopher.py --bigwig signal.bw --peaks regions.bed --output-dir models/my_gopher \
-        --bottleneck-channels 16
-
-    # Multi-fold cross-validation
-    python tools/train_gopher.py --bigwig signal.bw --peaks regions.bed --output-dir models/my_gopher --multi
-    ```
-
-*   `tools/train_dalmatian.py`: Train a Dalmatian model (2112bp → 1024bp, bias-factorized).
-    ```bash
-    # Default Dalmatian (MSE base loss)
-    python tools/train_dalmatian.py --bigwig signal.bw --peaks regions.bed --output-dir models/my_dalmatian
-
-    # Poisson base loss
-    python tools/train_dalmatian.py --bigwig signal.bw --peaks regions.bed --output-dir models/my_dalmatian --base-loss poisson
-
-    # Customized training
-    python tools/train_dalmatian.py --bigwig signal.bw --peaks regions.bed --output-dir models/my_dalmatian \
-        --signal-filters 128 --bias-weight 2.0
-    ```
-
-*   `tools/train_asap.py`: Train an ASAP (ConvNeXtDCNN) model (2048bp → 512 bins at 4bp resolution).
-    ```bash
-    python tools/train_asap.py --bigwig signal.bw --peaks regions.bed --output-dir models/my_asap
-
-    python tools/train_asap.py --bigwig signal.bw --peaks regions.bed --output-dir models/my_asap --multi
-    ```
-
-*   `tools/train_biasnet.py`: Train a standalone BiasNet (lightweight Conv1d + ReLU stack, fully DeepLIFT/DeepSHAP compatible) on non-peak regions for Tn5 enzymatic bias modelling.
-    ```bash
-    python tools/train_biasnet.py --bigwig signal.bw --peaks regions.bed --output-dir models/my_bias_model
-    ```
-
-*   `tools/train_dalmatian_multitask.py`: Train a multi-task Dalmatian on multiple BigWig targets via a `targets.json` mapping channel names to `{bigwig, peaks}` pairs (e.g. cell-type pseudobulk tracks). `--shared-bias` gives BiasNet a single sequence-bias channel shared across all targets.
-    ```bash
-    python tools/train_dalmatian_multitask.py \
-        --targets-json targets.json --peaks merged_peaks.bed \
-        --output-dir models/multitask --shared-bias \
-        --pretrained-bias bias_model.pt --freeze-bias
-    ```
-
-*   `tools/train_chrombpnet_bias.py`: ChromBPNet stage 1 — train the small BPNet bias branch on non-peak background regions. See [ChromBPNet](models.md#chrombpnet) for the architecture and reference-equivalent settings.
-    ```bash
-    python tools/train_chrombpnet_bias.py --bigwig signal.bw --peaks regions.bed --output-dir models/chrombpnet_bias
-    ```
-
-*   `tools/train_chrombpnet.py` loads and freezes the stage-1 bias checkpoint. `--adjust-bias-logcounts` uses the same training-fold estimator as `bias_logcount_offset: adaptive`. `--adjust-bias-max-batches` limits the pass. Training exports an accessibility-only `chrombpnet_wo_bias.pt` next to each `model.pt`.
-    ```bash
-    python tools/train_chrombpnet.py \
-        --bigwig signal.bw --peaks regions.bed \
-        --pretrained-bias models/chrombpnet_bias/single-fold/fold_0/model.pt \
-        --adjust-bias-logcounts --output-dir models/chrombpnet
-    ```
-
-*   `tools/train_chrombpnet_multitask.py`: Multi-task ChromBPNet stage 2 — loads a single-channel ChromBPNet bias checkpoint and broadcasts it across N task-specific accessibility heads via [MultitaskChromBPNet](models.md#multitaskchrombpnet). Per-task BigWig and peak paths come from `targets.json`. The [multi-task input step](preprocessing.md#multi-task-bigwigs-and-peak-sets) merges peaks once for sampling. Pass `--peaks` to reuse a shared BED.
-    ```bash
-    python tools/train_chrombpnet_multitask.py \
-        --targets-json targets.json \
-        --pretrained-bias models/chrombpnet_bias/single-fold/fold_0/model.pt \
-        --output-dir models/chrombpnet_multitask
-    ```
-    Architecture/training-contract ablations are independent flags: use
-    `--accessibility-batch-norm --accessibility-stem-activation gelu` for the
-    normalization/stem-activation condition,
-    `--accessibility-stem-dropout 0.1 --accessibility-dropout 0.1 --accessibility-l2 1e-5`
-    for dropout plus convolution-only L2, or
-    `--reverse-complement-mode paired` for explicit two-strand presentation.
-    Run those conditions separately when attributing an effect.
-    With the default multinomial-MSE objective, add
-    `--cosine-weight VALUE` to supervise the direction of the per-task linear
-    count vector. A value of zero preserves the original objective exactly;
-    positive values select `MultitaskBPNetCosineLoss` and log
-    `train_cosine_loss` / `val_cosine_loss`.
-    To couple direction supervision to the current weighted count error, use
-    `--dynamic-cosine-scale VALUE`. With the default
-    `--count-anchor-weight 1`, this trains
-    `profile + alpha*count_MSE + VALUE*alpha*count_MSE*(1-cosine)`.
-    Set `--count-anchor-weight 0` for the DeepPBMC-style product
-    `profile + VALUE*alpha*count_MSE*(1-cosine)`. These dynamic options select
-    `MultitaskBPNetDynamicCosineLoss` and log the weighted count loss, dynamic
-    cosine coefficient, and weighted dynamic cosine term separately.
-    The cosine term reads linear counts back through `exp(log_counts)`,
-    whose exponent is capped at `MAX_COUNT_LOG_EXPONENT = 30` so that a
-    count head overshooting early in training cannot overflow float32 into
-    NaN. Pass `--gradient-clip-val VALUE` to additionally cap the gradient
-    norm; omitting it leaves gradients unclipped, which is the default
-    contract.
-    For Method 1, pass `--one-vs-rest-differential` together with a relative
-    `--differential-weight` (and optionally
-    `--differential-huber-delta`). This preserves the absolute objective,
-    computes OVR contrasts within the loss, and leaves the model output and
-    `model.pt` schema unchanged. OVR evaluation and attribution do not require
-    this training option.
-    To train a soft condition-classification target instead, pass
-    `--softmax-kl-weight VALUE` and optionally
-    `--softmax-temperature TEMPERATURE`. This keeps the same absolute
-    profile/count objective and applies KL divergence between softmax-normalized
-    observed and predicted log-counts across tasks. Temperature one learns the
-    pseudocount-adjusted condition proportions directly. The KL weight is
-    relative to `alpha`, and this objective is mutually exclusive with cosine
-    and one-versus-rest auxiliary losses.
-    To remove profile supervision and use CREsted's exact peak-regression
-    objective on the model's mean-count predictions, pass
-    `--loss crested-cosine-mse --crested-max-weight VALUE`. The default `100`
-    matches CREsted-style specificity fine-tuning; use `1` for base training.
-
-*   `tools/train_chrombpnet_multitask_differential.py`: Phase-2 differential fine-tuning for an existing multi-task ChromBPNet. Reloads the phase-1 accessibility branch as trainable, keeps the bias frozen, and supervises the `delta_count_pseudocount`-shrunk predicted log fold-change between `cond_b` and `cond_a` against the inline-derived per-peak target log fold-change, using `DifferentialCountLoss`. Pseudocount is derived from training data by default (data-driven noise floor); override with `--phase2-pseudocount-override`.
-    ```bash
-    python tools/train_chrombpnet_multitask_differential.py \
-        --phase1-checkpoint-dir models/chrombpnet_multitask/single-fold \
-        --cond-a-idx 0 --cond-b-idx 1 \
-        --output-dir models/chrombpnet_multitask_diff
-    ```
-
-*   `tools/train_chrombpnet_multitask_differential_parallel.py`: From-scratch multi-task ChromBPNet training that keeps the absolute per-channel profile/count objective and adds a parallel differential log-count term (via `MultitaskBPNetJointDifferentialLoss` / `JointBPNetMetricCollection`). The counterpart to the phase-2-only `train_chrombpnet_multitask_differential.py`.
-
-*   `tools/train_multitask_differential_bpnet.py`: Two-phase shared-trunk training for two-condition differential accessibility. See the [Two-phase multitask-differential training](#two-phase-multitask-differential-training) section below for the workflow.
-    ```bash
-    python tools/train_multitask_differential_bpnet.py \
-        --bigwig-a LNCAP.rpm.bw --peaks-a LNCAP-macs2.bed.gz \
-        --bigwig-b 22Rv1.rpm.bw --peaks-b 22Rv1-macs2.bed.gz \
-        --name-a LNCAP --name-b 22Rv1 \
-        --output-dir models/foxa1_differential --stable --interpret
-    ```
-
-All tools support `--multi` (cross-validation), `--seed` (sampler seed), `--precision` (`bf16`/`mps`/`full`), `--accelerator`, `--devices`, and `--fasta`/`--blacklist`/`--gaps` for custom genome references. Key default differences reflect each model's canonical training recipe:
-
-| Flag | `train_bpnet.py` | `train_pomeranian.py` | `train_dalmatian.py` | `train_gopher.py` | `train_asap.py` |
-|---|---|---|---|---|---|
-| `--optimizer` | `adam` | `adamw` | `adamw` | `adamw` | `adamw` |
-| `--learning-rate` | `1e-3` | `5e-4` | `1e-3` | `1e-3` | `1e-3` |
-| `--weight-decay` | `0.0` | `0.01` | `1e-4` | `0.01` | `0.01` |
-| `--scheduler-type` | `default` (constant) | `cosine` | `default` (constant) | `cosine` | `cosine` |
-| `--precision` | `full` | `bf16` | `bf16` | `bf16` | `bf16` |
-| `--input-len` | `2114` | `2112` | `2112` | `2048` | `2048` |
-| `--output-len` | `1000` | `1024` | `1024` | `1024` | `2048` |
-| `--output-bin-size` | `1` | `1` | `1` | `4` | `4` |
-| Loss | `adaptive` (BPNetLoss) | `adaptive` (BPNetLoss) | `mse` (DalmatianLoss) | — (ProfilePoissonNLLLoss) | — (ProfilePoissonNLLLoss) |
+Pass the same partition and split to the normalizer and the trainer. After
+overwriting a normalization, use its new [training fragment](preprocessing.md)
+or rerun `prepare_multitask`. A saved training configuration keeps the original
+fit ID. Changing the target scale does not change that ID.
 
 ## Two-phase multitask-differential training
 
@@ -1211,7 +980,7 @@ The delta reductions are required for **nonlinear** attribution (DeepLIFT / Deep
 
 Notes:
 
-1. Use the same `--seed` as training for comparable sampler behavior (`tools/train_*.py` defaults to `42`).
+1. Match `--seed` to the top-level training `seed` (default `42`) for comparable sampling.
 2. For `peak` samplers, the script defaults to positive intervals only (`IntervalSampler` source).
 3. Attribution method is configurable via `--attribution-method`:
    - `integrated_gradients` (default, requires `captum`)

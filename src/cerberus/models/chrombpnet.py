@@ -486,7 +486,6 @@ class MultitaskChromBPNet(ChromBPNet):
     profile + count losses) and with
     :class:`cerberus.loss.DifferentialCountLoss` for differential
     fine-tuning across two of the task channels (see
-    ``tools/train_chrombpnet_multitask.py`` and
     ``tools/train_chrombpnet_multitask_differential.py``).
 
     Args:
@@ -548,7 +547,7 @@ class MultitaskChromBPNet(ChromBPNet):
 
         # A one-channel bias model has identical state-dict shapes with either
         # count mode, but predict_total_count=True documents the stage-1 bias
-        # workflow and matches tools/train_chrombpnet_bias.py.
+        # workflow.
         caller_bias_count_mode = bias_kw.pop("predict_total_count", None)
         if caller_bias_count_mode is not None and caller_bias_count_mode is not True:
             logger.warning(
