@@ -1,13 +1,16 @@
+i'm following agent.md
+
+Start the first user-facing message of each task in this repository with the exact line above.
+
 # AGENTS.md
 
 ## Coding Principles
 
 ### Simplicity
-- Prefer the simplest correct implementation.
+- Prefer the simplest correct implementation over a more general one.
 - Keep the common path short, direct, and readable.
 - Every branch, abstraction, and dependency must justify its complexity.
 - Do not design for hypothetical future requirements.
-- When refactoring, actively remove unnecessary complexity.
 
 ### Avoid Over-Defensive Programming
 - Validate external inputs once at the system boundary.
@@ -40,10 +43,12 @@
 ### Refactoring
 - Preserve intended behavior and public contracts unless explicitly
   requested otherwise.
-- Fix complexity at its source instead of adding another layer around it.
-- Remove obsolete code, redundant checks, and unnecessary abstractions
-  within the scope of the change.
-- Prefer a smaller, clearer implementation over a more general one.
+- Simplify at the source. Delete obsolete code, consolidate duplicate
+  logic, and reuse existing implementations before adding code.
+- Add substantial new code, helper modules, or compatibility layers only
+  when a concrete requirement justifies the added complexity.
+- Assess complexity across the whole repository, including new files.
+  Moving complexity elsewhere does not count as simplification.
 
 ### Before Completing a Change
 Review the implementation and ask:
@@ -126,6 +131,10 @@ After completing each task, always:
 - **Convention A**: `version` in `pyproject.toml` always matches the latest released version in `CHANGELOG.md`. Do **not** bump it ahead of the changelog.
 - Between releases, new changes accumulate under `## [Unreleased]` in `CHANGELOG.md`. The version in `pyproject.toml` stays unchanged.
 - At release time, in a single commit: rename `[Unreleased]` to `[X.Y.Z] - YYYY-MM-DD`, add a fresh empty `[Unreleased]` above it, and update `version` in `pyproject.toml` to match.
+
+## Commit Messages (Every Commit)
+
+- Summarize the changes included in each commit in its commit message.
 
 ## Commit Checklist (Every Commit That Adds or Changes Public API)
 
