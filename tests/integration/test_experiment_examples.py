@@ -58,7 +58,11 @@ STAGE_FILES = [
 # A stage file that replaces one of those: the same stage, another route through it. It is
 # not composed with them (two routes through preprocess would both run), and is checked on
 # its own in test_an_alternative_stage_file_is_a_valid_stage.
-ALTERNATIVE_STAGE_FILES = ["preprocess_bulk_atac.yaml", "preprocess_tracks.yaml"]
+ALTERNATIVE_STAGE_FILES = [
+    "preprocess_bulk_atac.yaml",
+    "preprocess_tracks.yaml",
+    "evaluate_contrasts.yaml",
+]
 
 
 @pytest.mark.parametrize(
@@ -238,6 +242,15 @@ def _refused_by_the_tools(steps: dict[str, dict[str, Any]]) -> dict[str, str]:
     )
     assert unchecked == []
     return problems
+
+
+def test_offline_workflow_map_includes_the_paired_ablation_commands():
+    """Directly opening the map must not require a Markdown viewer."""
+    docs = EXAMPLES.parents[1] / "docs"
+    prediction = (docs / "prediction.md").read_text()
+    guide = prediction.split("### Condition-specific ablation", 1)[1]
+    commands = guide.split("```bash\n", 1)[1].split("```", 1)[0].strip()
+    assert commands in (docs / "workflow_map.html").read_text()
 
 
 def test_example_stages_compose_into_tool_commands():

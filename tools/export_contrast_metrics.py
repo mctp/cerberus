@@ -54,12 +54,14 @@ import pytorch_lightning as pl
 import torch
 from _heldout_cli import (
     add_score_arguments,
+    scored_regions,
     scoring_fold,
     standard_metrics,
     trained_folds,
 )
 from _readout_cli import add_basis_arguments, add_quantity_arguments, named_quantity
 from _step_cli import StepParser, add_run_dir_argument, write_record
+from torch.utils.data import DataLoader
 
 import cerberus
 from cerberus import ContrastBasis
@@ -222,6 +224,11 @@ def basis_metrics(
     """
     predicted_rows = basis.project(predicted)
     observed_rows = basis.project_log(observed)
+    if basis.kind == "one_vs_rest":
+        # A shared level cancels exactly. Summing float32 log counts can
+        # otherwise turn rounding noise into a perfect correlation.
+        predicted_rows[np.ptp(predicted, axis=1) == 0] = 0
+        observed_rows[np.ptp(observed, axis=1) == 0] = 0
     rows = {
         name: {
             "pearson": correlation(predicted_rows[:, k], observed_rows[:, k]),
@@ -240,7 +247,9 @@ def basis_metrics(
     }
 
 
-def across_task_metrics(predicted: np.ndarray, observed: np.ndarray) -> dict[str, Any]:
+def across_task_metrics(
+    predicted: np.ndarray, observed: np.ndarray, *, loader: DataLoader | None = None
+) -> dict[str, Any]:
     """Per region, the correlation of predicted and observed log counts across tasks.
 
     Args:
@@ -250,7 +259,8 @@ def across_task_metrics(predicted: np.ndarray, observed: np.ndarray) -> dict[str
     Returns:
         For Pearson and Spearman: the mean and the median over the regions where both sides
         vary across tasks, and their number. Empty with fewer than three tasks, where a
-        correlation across tasks is 1 or -1 by construction.
+        correlation across tasks is 1 or -1 by construction. With a loader, identify
+        excluded windows so comparisons can verify which regions contributed.
     """
     if predicted.shape[1] < 3:
         return {}
@@ -262,12 +272,17 @@ def across_task_metrics(predicted: np.ndarray, observed: np.ndarray) -> dict[str
                 for p, o in zip(predicted, observed, strict=True)
             ]
         )
-        values = values[np.isfinite(values)]
+        valid = np.isfinite(values)
+        values = values[valid]
         summary[metric] = {
             "mean": float(values.mean()) if len(values) else float("nan"),
             "median": float(np.median(values)) if len(values) else float("nan"),
             "n_regions": int(len(values)),
         }
+        if loader is not None and not valid.all():
+            summary[metric]["excluded_region_fingerprint"] = scored_regions(
+                loader, ~valid
+            )["region_fingerprint"]
     return summary
 
 
@@ -352,7 +367,7 @@ def score_fold(
             key: basis_metrics(basis, predicted, observed)
             for key, basis in bases.items()
         },
-        "across_tasks": across_task_metrics(predicted, np.log(observed)),
+        "across_tasks": across_task_metrics(predicted, np.log(observed), loader=loader),
     }
     logger.info(
         "Fold %d, %s fold, %d regions: %s",

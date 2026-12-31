@@ -341,6 +341,56 @@ def test_the_rows_of_a_contrast_basis_are_numbers_not_loci():
     }
 
 
+@pytest.mark.parametrize("support", ["same", "different", "unknown", "all"])
+def test_contrast_aggregates_need_the_same_defined_rows_and_windows(
+    tmp_path: Path, support: str
+):
+    runs = [_run(tmp_path, k, rows=[0.1], config=_CONFIG) for k in ("a", "b")]
+    for i, run in enumerate(runs):
+        different = i and support == "different"
+        across: dict[str, Any] = {
+            "mean": 0.5 + i * 0.2,
+            "median": 0.4,
+            "n_regions": 4 if support == "all" else 3,
+        }
+        if support in ("same", "different"):
+            across["excluded_region_fingerprint"] = "y" if different else "x"
+        basis = {
+            "mean": {"pearson": 0.6 if different else 0.5, "spearman": 0.5},
+            "rows": {
+                "a": {"pearson": 0.6, "spearman": 0.5},
+                "b": {"pearson": None if different else 0.4, "spearman": 0.5},
+            },
+        }
+        fold = {
+            "n_regions": 4,
+            "region_fingerprint": "same",
+            "basis_definitions": {"absolute": {"names": ["a", "b"]}},
+            "bases": {"absolute": basis},
+            "across_tasks": {"pearson": across},
+        }
+        (run / "evaluate/scores.json").write_text(
+            json.dumps({"run_dir": str(run), "folds": {"0": fold}})
+        )
+    args = build_parser().parse_args(
+        ["--run-dir", str(runs[0]), "--against", str(runs[1])]
+    )
+    report = compare(runs[0], runs[1], args)
+    cell = report["results"]["evaluate/scores.json"]["0"]
+    scores = cell["numbers"]
+    assert scores["bases.absolute.rows.a.pearson"]["difference"] == 0
+    assert scores["bases.absolute.mean.spearman"]["difference"] == 0
+    assert scores["bases.absolute.mean.pearson"]["difference"] == (
+        None if support == "different" else 0
+    )
+    for stat in ("mean", "median"):
+        score = scores[f"across_tasks.pearson.{stat}"]
+        assert (score["difference"] is None) == (support in ("different", "unknown"))
+    if support in ("different", "unknown"):
+        assert "across_tasks.pearson.mean" in cell["withheld"]
+        assert "Difference withheld" in "\n".join(table(report))
+
+
 def test_an_estimate_whose_interval_is_null_is_still_one_number():
     """A bootstrap over loci that are all non-finite writes null bounds; the cell still
     collapses, so the metric lines up with the same metric of the other run."""

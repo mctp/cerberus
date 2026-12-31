@@ -6,6 +6,11 @@ Attentive multi-headed and highly trained companion to sequence-to-function deep
 
 Cerberus is a PyTorch-based framework for genomic sequence-to-function (S2F) model training. It implements efficient data loading infrastructure for handling genomic intervals, DNA sequences (FASTA), and functional signal tracks (BigWig/BigBed). The library provides composable sampling strategies—including sliding windows and weighted multi-source mixing—and on-the-fly data transformations such as jittering and reverse-complement augmentation. By abstracting these components into a unified pipeline, Cerberus facilitates the training of deep learning models with complex input/output architectures on large-scale genomic datasets.
 
+For multitask chromatin accessibility models, Cerberus can test how a training
+choice changes predicted differences between cell types on the same held-out
+regions. Follow the [paired ablation example](docs/prediction.md#condition-specific-ablation)
+to score a task against the others and interpret that contrast.
+
 Start with the **[workflow map](docs/workflow_map.html)** to see where each
 component fits. Then check the [architecture plan](docs/experiment_components.md)
 for compatibility rules and [Core Components](docs/components.md) for Python API examples.

@@ -1,0 +1,14 @@
+# Give both arms the same independent BED, even when the training sampler changes.
+# Use a model with one log count per task. Set the same branch in interpretation.
+evaluate:
+  scores:
+    tool: export_contrast_metrics
+    run-dir: ${run.dir}
+    split: test
+    seed: ${seed}
+    regions: /path/to/fixed_peaks.bed
+    quantity: log_counts
+    branch: total
+    basis: [absolute, one_vs_rest, pairwise]
+    metrics-output: ${run.dir}/evaluate/test_metrics.json
+    output: ${run.dir}/evaluate/test_contrast_metrics.json

@@ -106,6 +106,23 @@ aside .intro {font-size:13px;color:var(--muted);padding:0 0 13px;margin-bottom:1
 .files a:hover {text-decoration:underline}
 .files a b {font-weight:650;display:inline-block;max-width:100%}
 .relation {position:absolute;transform:translateX(-50%);white-space:nowrap;font-size:.96em;font-weight:680;color:var(--muted)}
+.node .transfer {font:500 .87em/1.3 system-ui,sans-serif;letter-spacing:0;color:var(--c);margin-top:.14em}
+.links {display:grid;gap:5px}
+.links button {border-left:3px solid var(--c);padding:5px 9px;text-align:left;background:var(--paper);border-radius:0 5px 5px 0;font-size:13px;font-weight:600}
+.links button.choice {border-left-style:dashed}
+.links button:hover {color:var(--link);box-shadow:0 0 0 1px var(--line)}
+.links small {display:block;color:var(--muted);font-size:12px;font-weight:450;overflow-wrap:anywhere}
+#guide {display:block;margin-top:8px;color:var(--link);font-size:13px;font-weight:600}
+#guide:hover {text-decoration:underline}
+#paired {width:min(740px,94vw);max-height:90dvh;padding:clamp(16px,3vw,28px);border:1px solid var(--line);
+  border-radius:12px;color:var(--ink);background:var(--paper);overflow-wrap:anywhere}
+#paired::backdrop {background:#0c203763}
+#paired form {float:right;margin-left:10px}
+#paired button {padding:4px 10px;border:1px solid var(--line);border-radius:6px;color:var(--link)}
+#paired h2 {font-size:20px;line-height:1.3}
+#paired p {margin-top:12px}
+#paired pre {padding:14px;background:var(--surface);border:1px solid var(--line);border-radius:7px;
+  font:12.5px/1.5 ui-monospace,monospace;white-space:pre-wrap}
 .pills {flex-wrap:wrap;gap:6px}
 .pills button {font-size:12px;padding:5px 8px;border-radius:6px;background:var(--paper);border:1px solid var(--line);font-weight:560}
 .pills button:hover {color:var(--link);border-color:var(--link)}
@@ -203,6 +220,35 @@ aside .intro {font-size:13px;color:var(--muted);padding:0 0 13px;margin-bottom:1
     <div id="info" aria-live="polite"></div>
   </aside>
 </main>
+<dialog id="paired" aria-labelledby="paired-title">
+  <form method="dialog"><button>Close</button></form>
+  <div class="eyebrow">Paired ablation example</div>
+  <h2 id="paired-title">Does differential loss improve cell-type specificity?</h2>
+  <p>Train BPNet twice with the same tracks, split, seed and test regions.
+    Change only the one-vs-rest loss weight from <strong>0</strong> to <strong>1</strong>.</p>
+  <p>Set the paths in <code>examples/configs/inputs/hg38.yaml</code> and
+    <code>atac_multitask.yaml</code>. Replace <code>/data/fixed_peaks.bed</code> below.
+    Run these commands in Bash from the repository root.</p>
+  <pre>cfg=examples/configs
+python tools/run_experiment.py "$cfg"/{data,sampler,model,train,run}.yaml \
+    "$cfg"/inputs/{hg38,atac_multitask}.yaml "$cfg/evaluate_contrasts.yaml" \
+    --set evaluate.scores.regions=/data/fixed_peaks.bed \
+    --set model_config.backbone=bpnet --set model_config.objective=one_vs_rest \
+    --set model_config.loss_args.differential_weight=0.0 \
+    --set train_config.checkpoint_monitor=val_pearson_log_counts \
+    --set train_config.checkpoint_mode=max --set run.dir=runs/ovr_off
+
+python tools/run_experiment.py runs/ovr_off/train.yaml \
+    --set model_config.loss_args.differential_weight=1.0 --set run.dir=runs/ovr_on
+
+python tools/compare_runs.py --run-dir runs/ovr_on --against runs/ovr_off \
+    --output runs/ovr_on/evaluate/comparison.json</pre>
+  <p>In <code>comparison.json</code>, check for <code>single component: objective</code>.
+    A positive difference in <code>bases.one_vs_rest.mean.pearson</code> means the
+    average correlation improved with the loss enabled. Check each cell type and
+    repeat with other paired seeds before drawing a conclusion.</p>
+  <p id="more" hidden><a href="prediction/#condition-specific-ablation">Read the full scoring guide ↗</a></p>
+</dialog>
 <noscript>Enable JavaScript to explore the map or follow the Architecture plan link above.</noscript>
 <script>
 'use strict';
@@ -210,7 +256,11 @@ const get = id => document.getElementById(id);
 const route = get('route'), viewport = get('viewport'), canvas = get('canvas'), branches = get('branches');
 const inspect = get('inspect'), info = get('info'), search = get('search'), matches = get('matches');
 const local = location.protocol === 'file:' || location.pathname.endsWith('/docs/workflow_map.html');
-if (!local) get('plan').href = 'experiment_components/';
+const paired = get('paired');
+if (!local) {
+  get('plan').href = 'experiment_components/';
+  get('more').hidden = false;
+}
 
 // Topics drive search, the map and the inspector. Article IDs preserve existing deep links.
 function topic(name, article, summary, scripts, presets = '', tests = '') {
@@ -221,11 +271,11 @@ function topic(name, article, summary, scripts, presets = '', tests = '') {
   return {name, article, summary, files, yaml, checks};
 }
 const nodes = {
-  entry: topic('Cerberus','configuration','One runner reads your YAML files, applies overrides and runs the selected stages. Choose a workflow to trace its files, or select any branch to find its implementation.','tools/run_experiment.py experiment.py','run','integration/test_experiment'),
+  entry: topic('Cerberus','configuration','One runner reads your YAML files, applies overrides and runs the selected stages. Select a component to see what it receives and supplies. Trace an ablation to compare two training choices on the same test regions.','tools/run_experiment.py experiment.py','run','integration/test_experiment'),
   protocol: topic('Data & protocol','splits','The genome, regions, tasks and scales define the benchmark. Keep them fixed when comparing models.','config.py genome.py samplers.py','data sampler inputs/hg38 inputs/atac_k562 inputs/atac_multitask','integration/test_experiment'),
   bulk: topic('Bulk ATAC','sources','Turn aligned reads into grouped Tn5 insertion tracks. Use the returned group summaries for normalization.','tools/bulk_insertions.py tools/_tracks_cli.py tools/preprocess_bam_bed_for_cerberus.sh','preprocess_bulk_atac','preprocessing/test_bulk_insertions'),
-  single: topic('Single-cell ATAC','sources','Group scATAC fragments by cell metadata and write pseudobulk tracks. Optionally call and merge peaks.','tools/scatac_pseudobulk.py tools/_tracks_cli.py','preprocess_scatac','preprocessing/test_scatac_pseudobulk'),
-  norm: topic('Normalize tracks','normalization','Training fits use the original summit or midpoint for anchors and Gini. targets.json links to data_config.yaml for scale, split and fit ID. Training and scoring check the fit ID and each selected track.','tools/scatac_normalize_pseudobulk.py interval.py config.py','preprocess_scatac preprocess_bulk_atac','preprocessing/test_scatac_normalize_pseudobulk'),
+  single: topic('Single-cell ATAC','sources','Group scATAC fragments by cell metadata and write pseudobulk tracks. Optionally call and merge peaks. Without a group summary, normalization estimates library size from the raw BigWig sum.','tools/scatac_pseudobulk.py tools/_tracks_cli.py','preprocess_scatac','preprocessing/test_scatac_pseudobulk'),
+  norm: topic('Normalize tracks','normalization','Training fits use the original summit or midpoint for anchors and Gini. targets.json links to data_config.yaml for scale, split and fit ID. Training and scoring check the fit ID and each selected track. Supply sampling intervals separately.','tools/scatac_normalize_pseudobulk.py interval.py config.py','preprocess_scatac preprocess_bulk_atac','preprocessing/test_scatac_normalize_pseudobulk'),
   folds: topic('Genome & folds','splits','Use chromosome partitions or a BED. Validation defaults to the next fold. Training and normalization accept another distinct validation fold. Each split has its own training noise floor.','genome.py train.py tools/_fold_cli.py exclude.py tools/train_multitask_differential_bpnet.py tools/train_chrombpnet_multitask_differential.py tools/_differential_cli.py','data inputs/hg38','data/test_bed_partition_folds'),
   sampler: topic('Region sampler','splits','Choose peak, peak_fixed_background, negative_peak, complexity_matched, interval, sliding_window or random sampling. Keep the same regions when comparing models.','samplers.py datamodule.py','sampler','samplers/test_create_sampler'),
   tracks: topic('Tracks & windows','targets','Sorted task names set channel order. Supply one shared BED unchanged, or merge per-task peaks into a consensus. Each window centers on the median summit when known, otherwise the midpoint.','signal.py sequence.py config.py tools/prepare_multitask.py tools/_multitask_inputs.py tools/_tracks_cli.py samplers.py','data inputs/atac_multitask preprocess_tracks','integration/test_experiment training/test_train_chrombpnet_multitask'),
@@ -257,13 +307,14 @@ const nodes = {
   evaluate: topic('Evaluate','scores','Verify normalized tracks and choose regions independently of the score. Run standard and contrast metrics separately or together on each held-out fold.','tools/_heldout_cli.py tools/export_metrics.py','evaluate_metrics evaluate_tracks','integration/test_experiment'),
   curves: topic('Training curves','scores','Read the Lightning metrics.csv logs to plot the available loss and correlation curves. A saved model alone does not contain the history.','tools/plot_training_results.py'),
   pred: topic('Peak predictions','predictions','Export predicted and observed log counts for a supplied peak file and the chosen folds. This tool requires a single target.','tools/export_predictions.py output.py','','prediction/test_export_predictions_logic'),
+  regions: topic('Evaluation regions','evaluation-regions','Both score exporters take --regions BED. The saved split and exclusions still apply. This replaces the training sampler for scoring without changing target tracks. Compare actual window fingerprints, including repeats.','tools/_heldout_cli.py','evaluate_contrasts evaluate_metrics','integration/test_experiment_evaluation prediction/test_compare_runs'),
   metrics: topic('Held-out metrics','scores','Score the configured loss and metrics. Use the original sampler or supply --regions BED to select test or validation windows without added background.','tools/export_metrics.py tools/_heldout_cli.py module.py','evaluate_metrics','integration/test_experiment'),
-  contrasts: topic('Task contrasts','scores','Choose log-count contrasts on any held-out region set. Add --metrics-output to write standard scores in the same forward pass. --branch selects total or accessibility for contrasts.','tools/export_contrast_metrics.py tools/_heldout_cli.py contrast.py quantity.py','evaluate_metrics','prediction/test_export_contrast_metrics'),
+  contrasts: topic('Task contrasts','scores','Read one log count per task. Score absolute levels, one task against the rest or pairs on a fixed --regions BED. Use --metrics-output for standard scores in the same pass. Match --branch in interpretation.','tools/export_contrast_metrics.py tools/_heldout_cli.py contrast.py quantity.py','evaluate_contrasts evaluate_metrics','prediction/test_export_contrast_metrics integration/test_experiment'),
   bigwig: topic('Prediction tracks','predictions','Write a BigWig for a selected channel and region. The model must supply a spatial prediction.','tools/export_bigwig.py predict_bigwig.py tools/_tracks_cli.py','evaluate_tracks','prediction/test_export_bigwig'),
   variants: topic('Variant effects','edits','Score reference and alternate alleles using a VCF or a variant table. Select folds for the genomic region.','tools/score_variants.py predict_variants.py variants.py','','prediction/test_predict_variants'),
   insertion: topic('Motif insertion','edits','Measure responses to supplied motifs on original or shuffled sequence backgrounds. Motif discovery is a separate analysis.','tools/score_motif_insertions.py','','interpretation/test_score_motif_insertions'),
   edit: topic('Edit panel','edits','Evaluate occlusion and single-base edits on held-out loci. The panel reads log_counts with absolute or one_vs_rest contrasts.','tools/score_edit_panel.py tools/_loci_cli.py interpret/edit_panel.py interpret/stats.py','evaluate_metrics','interpretation/test_score_edit_panel'),
-  compare: topic('Compare runs','compare','Pair existing results by relative file path and shared fold. Check target windows, track revisions and partitions. A different loss still allows differences for unchanged metrics. Keep raw scores where a comparison is unsafe.','tools/compare_runs.py components.py interpret/stats.py','evaluate_metrics','prediction/test_compare_runs config/test_components'),
+  compare: topic('Compare runs','compare','Pair reports by relative path and fold. Check the component label and the scored windows, tracks and readout. An ablation can change the training BED while scoring a common BED. Compare means only over matching rows or windows.','tools/compare_runs.py components.py interpret/stats.py','evaluate_contrasts evaluate_metrics','prediction/test_compare_runs config/test_components'),
 
   interpret: topic('Interpret','quantity','Choose a value, task contrast and estimator for a compatible trained model. You can interpret a run without first running evaluation.','interpret/readout.py interpret/backend.py tools/_readout_cli.py','interpret_tfmodisco','interpretation/test_quantity prediction/test_contrast'),
   quantity: topic('Quantity & branch','quantity','Select log_counts, profile_window_sum, pred_count_window_sum or profile_shape. Choose total or a supported accessibility branch. Match branch settings across analyses.','quantity.py tools/_readout_cli.py','interpret_tfmodisco','interpretation/test_quantity'),
@@ -282,7 +333,7 @@ const groups = [
   ['core','core','config tools data validation run resume'],
   ['train','train','trunk film bias init loss recipe fit'],
   ['outputs','output','profile logcount scalar rates factor'],
-  ['evaluate','evaluate','curves metrics contrasts pred bigwig variants insertion edit compare'],
+  ['evaluate','evaluate','curves regions metrics contrasts pred bigwig variants insertion edit compare'],
   ['interpret','interpret','quantity basis attr qc motifs attrtrack ism tpcav']
 ];
 const parent = {entry:null}, children = {entry:[]}, color = {entry:'train'};
@@ -318,21 +369,22 @@ function addRoute(id, group, title, note, rows) {
 const prepare = 'Preprocess & train', training = 'Training choices';
 const scoring = 'Evaluate a saved run', reading = 'Interpret a saved run';
 const save = ['run','model.pt + hparams.yaml'];
+const scTracks = ['single','BigWigs + consensus peaks','config','tools'];
 const exportMaps = ['attr','ohe.npz + shap.npz','quantity basis','folds'];
 const discover = ['motifs','modisco_results.h5'];
 addRoute('end-to-end',prepare,'scATAC to metrics & motifs',
-  'Preprocess fragments and cell labels first. Pass the resulting data_config.yaml to the training command. Metrics and attribution each read the saved run. TF-MoDISco uses the attribution maps and sequences.',[
-    ['single','group tracks + peaks','config','tools'],
+  'Pass normalized targets through run.handoff.preprocess and set the sampler BED separately. Metrics and attribution each read the saved run. Only the sequence and attribution arrays feed TF-MoDISco.',[
+    scTracks,
     ['norm','data_config.yaml','folds','tracks'],
     ['fit','trained folds','data sampler','trunk loss recipe'],
     ['run','model.pt + hparams.yaml','','>metrics'],
     ['attr','ohe.npz + shap.npz','quantity','basis'],discover
   ]);
 for (const [source,title,note] of [
-  ['bulk','Bulk ATAC to trained model','Pool aligned reads by sample. Add the generated data_config.yaml to the training invocation. The bulk example runs preprocessing separately.'],
-  ['single','scATAC to trained model','Group fragments by cell type with --set run.stages=preprocess. In a second invocation, pass the generated data_config.yaml after the shared training files and use --set run.stages=train.']
+  ['bulk','Bulk ATAC to trained model','Pool aligned reads by sample. Run the bulk example with run.stages=preprocess. Pass tracks_normalized/data_config.yaml and the consensus peak BED to training.'],
+  ['single','scATAC to trained model','Group fragments by cell type. The scATAC example passes data_config.yaml through run.handoff.preprocess. Also set sampler_config.sampler_args.intervals_path to the consensus peaks.']
 ]) addRoute(source,prepare,title,note,[
-  [source,'tracks + group_summary.tsv','config','tools'],
+  source === 'single' ? scTracks : ['bulk','tracks + group_summary.tsv','config','tools'],
   ['norm','data_config.yaml','folds','tracks'],
   ['fit','trained folds','data sampler','trunk loss recipe'],save
 ]);
@@ -340,6 +392,15 @@ addRoute('tracks',prepare,'Existing tracks to trained model',
   'Supply target tracks directly with their genome, regions and scale. Training still needs a model, a compatible objective and a recipe.',[
     ['tracks','targets + windows','config','folds'],['data','batches','sampler'],
     ['fit','trained folds','trunk validation','loss recipe'],save
+  ]);
+addRoute('ablation',prepare,'Condition-specific ablation',
+  'Run steps 1–5 for each arm with a fixed test BED. The guide supplies targets and a BED directly in atac_multitask.yaml in place of step 1. Change one training choice. Step 6 reads both reports using --against to name the baseline. Attribution independently reads the saved model. Use the same branch and contrast row.',[
+    ['tracks','inputs/tracks.yaml'],
+    ['data','batches','sampler'],
+    ['fit','trained folds','trunk film','loss recipe'],
+    ['run','model.pt + hparams.yaml','','>attr'],
+    ['contrasts','2 × test_contrast_metrics.json','folds regions','quantity basis'],
+    ['compare','comparison.json','config']
   ]);
 addRoute('bias',training,'Train a Tn5 bias model',
   'Select single-task BPNet with negative_peak sampling and reuse bias_args for the BPNet architecture. Use its weights to initialize a matching bias branch in a separate run.',[
@@ -377,9 +438,9 @@ function fromRun(id, group, title, note, last, input = 'model.pt + hparams.yaml'
 fromRun('curves',scoring,'Plot training curves','Read training logs directly. This does not rerun the model.',[
   ['curves','curve plots (.png)']],'metrics.csv');
 fromRun('metrics',scoring,'Score held-out regions','Rebuild the data split and score each fold with the configured metrics and loss.',[
-  ['metrics','test_metrics.json','folds data','loss']]);
+  ['metrics','test_metrics.json','folds data','loss regions']]);
 fromRun('contrasts',scoring,'Score task contrasts','Compare predicted and observed log counts. Choose the basis and make the branch explicit when comparing with interpretation results.',[
-  ['contrasts','test_contrast_metrics.json','folds tracks','quantity basis']]);
+  ['contrasts','test_contrast_metrics.json','folds tracks regions','quantity basis']]);
 fromRun('predictions',scoring,'Export peak predictions','Supply a peak file and a single-target run to obtain a table of predicted and observed counts.',[
   ['pred','TSV + metrics JSON','folds','tracks']]);
 fromRun('bigwig',scoring,'Export prediction BigWig','Choose a region and channel of a spatial model. A log-count-only model cannot supply the profile for this track.',[
@@ -391,7 +452,7 @@ fromRun('insertion',scoring,'Score motif insertions','Supply intervals and motif
 fromRun('edits',scoring,'Score an edit panel','Use the same loci across runs. The panel reads log_counts with absolute or one_vs_rest task contrasts.',[
   ['edit','edit_panel.json','folds tracks','quantity basis']]);
 fromRun('compare',scoring,'Compare two runs','Here both runs supply matching metrics files. Other matching JSON results can also be compared. Check the protocol, fold, readout and loci before interpreting differences.',[
-  ['metrics','test_metrics.json','folds','loss'],['compare','comparison.json','protocol','config']],'two saved runs');
+  ['metrics','test_metrics.json','folds','loss'],['compare','comparison.json','config']]);
 fromRun('maps',reading,'Export attributions','Choose the readout, task contrast and attribution method. The arrays feed motif discovery or projection onto genomic coordinates.',[
   ['attr','NPZ files + intervals.tsv','quantity basis','folds']]);
 fromRun('motifs',reading,'Discover motifs','Export one-hot sequences and contributions. TF-MoDISco reads these two arrays directly. A separate evaluation step is optional.',[
@@ -430,6 +491,7 @@ function scriptsFor(key) {
   const sources = nodes[key].files;
   const trunk = {film:'pomeranian',alpha:'alphagenome',deep:'deeppbmc',rates:'gopher',dalmatian:'dalmatian'};
   let first;
+  if (key === 'tracks' && workflow === 'ablation') first = 'prepare_multitask.py';
   if (key === 'trunk' && trunk[workflow]) first = trunk[workflow]+'.py';
   if (key === 'init' && workflow === 'alpha') first = 'alphagenome.py';
   if (key === 'bias' && workflow === 'bias') first = 'bpnet.py';
@@ -438,7 +500,7 @@ function scriptsFor(key) {
   if (!first) return sources;
   return sources.slice().sort((a,b) => Number(basename(b) === first)-Number(basename(a) === first));
 }
-function node(key, cls, x, y, number = null) {
+function node(key, cls, x, y, number = null, edge = null) {
   const item = nodes[key];
   const files = scriptsFor(key);
   const el = make('button',item.name,'node ' + cls);
@@ -451,6 +513,11 @@ function node(key, cls, x, y, number = null) {
   if (names.checked && (!children[key] || key === 'entry')) {
     const model = outputModels[key];
     el.append(make('small',basename(files[0]) + (model && full ? ' · ' + model : '')));
+  }
+  if (edge) {
+    const direction = edge.to === selected ? 'From' : 'To';
+    el.append(make('span',edge.label,'transfer'));
+    el.title = direction+' '+item.name+' · '+edge.label+'\n'+el.title;
   }
   canvas.append(el);
   const w = el.offsetWidth, h = el.offsetHeight;
@@ -607,40 +674,65 @@ function routeTree() {
   return y + 7.3*font;
 }
 
-// Read both directions of every workflow edge. The second set describes
-// model composition and readout choices that happen inside a step.
-const incoming = {}, outgoing = {};
-for (const key of leafKeys) {
-  incoming[key] = new Set();
-  outgoing[key] = new Set();
+// Use the same directed edges for the diagram and inspector. Main steps and
+// parallel consumers carry the producer's result. Side inputs describe choices.
+const supplies = {
+  config:'YAML + overrides', tools:'CLI flags + validation', folds:'test and validation split',
+  regions:'--regions BED', tracks:'targets + peak windows', sampler:'intervals + background', data:'sequence + target batches',
+  trunk:'backbone + arguments', film:'heads or conditioning', bias:'bias model + count mode',
+  init:'initial weights + freeze rules', loss:'objective + metrics', recipe:'optimizer, schedule + seed',
+  validation:'compatible output type', quantity:'output + branch', basis:'named task weights',
+  profile:'profile logits + log counts', logcount:'per-task log counts', scalar:'linear signal',
+  rates:'binned log rates', factor:'total, bias + signal'
+};
+const edges = [];
+function link(from,to,label,route = null,choice = false) {
+  edges.push({from,to,label,route,choice});
 }
-function link(source, target) {
-  if (children[source] || children[target]) return;
-  incoming[target].add(source);
-  outgoing[source].add(target);
-}
-for (const {steps} of Object.values(routes)) {
-  steps.forEach(({key,left,right},i) => {
-    if (i) link(steps[i-1].key,key);
-    for (const branch of [...left,...right]) {
-      if (branch.output) link(key,branch.key);
-      else link(branch.key,key);
+for (const route of Object.values(routes)) {
+  route.steps.forEach(({key,file,left,right},i) => {
+    if (key === 'single' || key === 'bulk') link(key,'sampler','consensus BED → intervals_path',route);
+    const next = route.steps[i+1];
+    if (next) link(key,next.key,file,route);
+    for (const b of [...left,...right]) {
+      if (b.output) link(key,b.key,file,route);
+      else if (key === 'compare' && b.key === 'config') link('config',key,'train.yaml or hparams.yaml',route,true);
+      else link(b.key,key,supplies[b.key],route,true);
     }
   });
 }
-for (const [source,targets] of [
-  ['trunk','film profile logcount scalar rates factor'],
-  ['film','profile'], ['bias','profile factor'], ['profile','quantity bigwig'],
-  ['logcount','quantity'], ['factor','quantity'], ['tracks','data'],
-  ['sampler','data'], ['folds','data'], ['config','tools'], ['tools','single bulk'],
-  ['contrasts','compare'], ['edit','compare'], ['qc','compare']
-]) for (const target of targets.split(' ')) link(source,target);
+// Dependencies within a step and additional consumers of saved files.
+for (const [from,targets,label] of [
+  ['trunk','film','shared trunk'],
+  ['trunk','profile logcount scalar rates factor','forward return type'],
+  ['film','profile','task-conditioned outputs'], ['bias','profile','combined prediction'],
+  ['bias','factor','internal BiasNet'], ['profile','quantity','profile or log counts'],
+  ['profile','bigwig','spatial predictions'], ['logcount','quantity','log_counts only'],
+  ['factor','quantity','total branch only'], ['folds','data','split membership'],
+  ['config','tools','step names + flags']
+]) for (const to of targets.split(' ')) link(from,to,label,null,true);
+link('fit','resume','last.ckpt');
+link('run','init','model.pt for a new fit');
+link('edit','compare','edit_panel.json');
+link('qc','compare','attribution_checks.json');
+
+function neighbors(scope = null) {
+  const incoming = new Map(), outgoing = new Map();
+  for (const edge of edges) {
+    if (scope && edge.route !== scope) continue;
+    // Across workflows prefer the general input over a route-specific example.
+    if (edge.to === selected && (edge.choice || !incoming.has(edge.from))) incoming.set(edge.from,edge);
+    if (edge.from === selected && (edge.choice || !outgoing.has(edge.to))) outgoing.set(edge.to,edge);
+  }
+  return [incoming,outgoing];
+}
 
 function connections() {
   const family = children[selected];
-  const left = family ? (parent[selected] ? [parent[selected]] : []) : leafKeys.filter(key => incoming[selected].has(key));
-  const right = family || leafKeys.filter(key => outgoing[selected].has(key));
-  const pitch = font*(names.checked ? 3.35 : 2.8);
+  const [inputs,uses] = neighbors();
+  const left = family ? (parent[selected] ? [parent[selected]] : []) : [...inputs.keys()];
+  const right = family || [...uses.keys()];
+  const pitch = font*((names.checked ? 3.35 : 2.8) + (family ? 0 : 1.4));
   const length = Math.max(left.length,right.length);
   const cy = compact ? font*4.1 : Math.max(font*11, font*4 + length*pitch/2);
   const center = node(selected,'step',width/2,cy);
@@ -652,20 +744,28 @@ function connections() {
     const west = side === left;
     const heading = family ? (west ? 'Part of' : 'Components') : (west ? 'Inputs & choices' : 'Used by');
     const title = make('span',heading,'relation');
-    const x = compact ? elbow : width*(west ? .27 : .73);
+    const x = compact ? elbow : width*(west ? .31 : .69);
     title.style.left = (compact ? width/2 : x + (west ? -4 : 4)*font)+'px';
     title.style.top = (compact ? y : cy-side.length*pitch/2-font*2.1)+'px';
     canvas.append(title);
-    if (compact) y += 3.25*font;
+    if (compact) y += (family ? 3.25 : 4.2)*font;
     side.forEach((key,i) => {
+      const edge = family ? null : (west ? inputs : uses).get(key);
+      const hue = tint(key);
       if (compact) {
-        node(key,'leaf right',x,y);
-        stroke('M'+rail+' '+(y-12)+' q0 12 12 12 H'+x,tint(key),1.6,false,.8);
+        node(key,'leaf right',x,y,null,edge);
+        stroke('M'+rail+' '+(y-12)+' q0 12 12 12 H'+(x-5),hue,1.6,edge?.choice,.8);
+        if (edge) arrow(west ? x-14 : x-5,y,west ? -1 : 1,0,hue);
         y += pitch;
       } else {
         const end = cy+(i-(side.length-1)/2)*pitch;
-        node(key,'leaf '+(west ? 'left' : 'right'),x,end);
-        branch(west ? center.l : center.r,cy,x,end,key);
+        node(key,'leaf '+(west ? 'left' : 'right'),x,end,null,edge);
+        const start = west ? center.l : center.r;
+        if (edge) {
+          const mid = (start+x)/2;
+          stroke('M'+start+' '+cy+' C'+mid+' '+cy+' '+mid+' '+end+' '+(x+(west ? 5 : -5))+' '+end,hue,1.7,edge.choice,.85);
+          arrow(west ? x+14 : x-5,end,1,0,hue);
+        } else branch(start,cy,x,end,key);
       }
     });
     y += font*.9;
@@ -678,9 +778,9 @@ function draw() {
   const legend = get('legend');
   const focus = workflow === 'links';
   legend.replaceChildren(make('strong',current ? current.title : focus ? nodes[selected].name : 'Explore by component'));
-  if (focus) {
-    legend.append(make('span','Select a neighbor to explore its connections across workflows.'));
-  } else if (current && !full) {
+  if (focus && children[selected]) {
+    legend.append(make('span','Select a component to see what it receives and supplies.'));
+  } else if (focus || (current && !full)) {
     for (const [type,text] of [['arrow','File or result'],['dash','Inputs & choices']]) {
       const item = make('span',text);
       item.prepend(make('i','',type));
@@ -727,15 +827,17 @@ function files(title, paths) {
   }
   info.append(make('h3',title),list);
 }
-function neighbors() {
-  const found = new Set();
-  current.steps.forEach(({key,left,right},i) => {
-    const near = [...left,...right].map(b => b.key);
-    if (key === selected) {
-      for (const k of [current.steps[i-1]?.key,current.steps[i+1]?.key,...near]) if (k) found.add(k);
-    } else if (near.includes(selected)) found.add(key);
-  });
-  return [...found];
+function showEdges(title,links,incoming) {
+  if (!links.size) return;
+  const list = make('div','','links');
+  for (const [key,edge] of links) {
+    const button = make('button',(incoming ? 'From ' : 'To ')+nodes[key].name,edge.choice ? 'choice' : '');
+    button.style.setProperty('--c',tint(key));
+    button.append(make('small',edge.label));
+    button.onclick = () => choose(key,true);
+    list.append(button);
+  }
+  info.append(make('h3',title),list);
 }
 function panel() {
   const item = nodes[selected];
@@ -764,7 +866,21 @@ function panel() {
     };
     info.append(nearby);
   }
-  const suggestions = selected === 'entry' ? ['end-to-end','film','compare','motifs'] :
+  if (workflow === 'ablation' || ['entry','contrasts','compare'].includes(selected)) {
+    const guide = make('button','View paired ablation example');
+    guide.id = 'guide';
+    guide.setAttribute('aria-haspopup','dialog');
+    guide.onclick = () => paired.showModal();
+    info.append(guide);
+  }
+  if (!children[selected]) {
+    const [inputs,uses] = neighbors(current?.keys.includes(selected) ? current : null);
+    showEdges('Inputs & choices',inputs,true);
+    showEdges('Used by',uses,false);
+    const last = current?.steps.at(-1);
+    if (last?.key === selected) info.append(make('h3','Result'),make('code',last.file));
+  }
+  const suggestions = selected === 'entry' ? ['ablation','end-to-end','film','compare','motifs'] :
     Object.keys(routes).filter(id => id !== workflow && routes[id].keys.some(k => k === selected || parent[k] === selected));
   function showRoutes(ids,title) {
     if (!ids.length) return;
@@ -780,15 +896,15 @@ function panel() {
   files('Source files',scriptsFor(selected));
   files('Example configurations',item.yaml);
   files('Tests',item.checks);
-  const related = children[selected] || (current ? neighbors() : [...new Set([...incoming[selected],...outgoing[selected]])]);
-  if (related.length) {
+  const related = children[selected];
+  if (related) {
     const list = make('div','','pills');
     for (const key of related) {
       const button = make('button',nodes[key].name);
       button.onclick = () => choose(key,true);
       list.append(button);
     }
-    info.append(make('h3',children[selected] ? 'Components' : 'Connected components'),list);
+    info.append(make('h3','Components'),list);
   }
   if (selected !== 'entry') showRoutes(suggestions,current ? 'Other workflows' : 'Trace a workflow');
   inspect.scrollTop = 0;
@@ -915,7 +1031,7 @@ search.oninput = find;
 search.onfocus = find;
 get('lookup').onsubmit = e => {e.preventDefault();matches.querySelector('button')?.click()};
 document.addEventListener('keydown',e => {
-  if (e.key === 'Escape') {matches.hidden = true;closePanel()}
+  if (e.key === 'Escape' && !paired.open) {matches.hidden = true;closePanel()}
   if (e.key === 'ArrowDown' && e.target === search && !matches.hidden) {
     e.preventDefault();
     matches.querySelector('button')?.focus();
@@ -923,7 +1039,7 @@ document.addEventListener('keydown',e => {
 });
 document.addEventListener('pointerdown',e => {
   if (!e.target.closest('#lookup')) matches.hidden = true;
-  if (!inspect.contains(e.target)) closePanel();
+  if (!paired.open && !inspect.contains(e.target)) closePanel();
 });
 window.addEventListener('popstate',restore);
 let previousWidth = viewport.clientWidth;

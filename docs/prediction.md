@@ -405,10 +405,83 @@ evaluate:
   "n_regions", "region_fingerprint", "quantity", "pseudocount", "bases": {"<basis>": {"kind", "rows": {"<row>":
   {"pearson", "spearman"}}, "mean": {...}}}, "across_tasks": {"pearson": {"mean", "median",
   "n_regions"}, "spearman": {...}}}}}`. A row that is constant on either side has no
-  correlation: it is written as `null` and left out of the mean. The default path is
-  `<run>/<split>_contrast_metrics.json`.
+  correlation and is written as `null` and left out of the mean. When all tasks
+  share a value at a locus, the one-vs-rest contrasts there are exactly zero.
+  A predictor that assigns a shared level to every task at every locus has
+  undefined one-vs-rest correlations, even if it predicts absolute levels well.
+  The default path is `<run>/<split>_contrast_metrics.json`.
 - **Limit.** Log counts only. Counts in a window of the profile are not scored: the
   log-count contract does not define their pseudocount yet.
+
+### Condition-specific ablation
+
+Does adding a differential loss help predict which cell type is more accessible
+at the same locus? Start with the [ablation route](workflow_map.html#ablation/contrasts).
+Use one named target track per condition, one log count per target, and one
+fixed BED of candidate regions for both runs. The holdout here tests new genomic
+regions for known conditions. It does not test transfer to unseen conditions.
+
+Set the paths in `examples/configs/inputs/{hg38,atac_multitask}.yaml` and
+replace `/data/fixed_peaks.bed` below. Run from the repository root in Bash.
+The first run sets the weight of the one-vs-rest term to zero. Replay its
+saved configuration with a new directory and change only that weight.
+Both runs select the checkpoint with the same validation metric.
+
+```bash
+cfg=examples/configs
+python tools/run_experiment.py "$cfg"/{data,sampler,model,train,run}.yaml \
+    "$cfg"/inputs/{hg38,atac_multitask}.yaml "$cfg/evaluate_contrasts.yaml" \
+    --set evaluate.scores.regions=/data/fixed_peaks.bed \
+    --set model_config.backbone=bpnet --set model_config.objective=one_vs_rest \
+    --set model_config.loss_args.differential_weight=0.0 \
+    --set train_config.checkpoint_monitor=val_pearson_log_counts \
+    --set train_config.checkpoint_mode=max --set run.dir=runs/ovr_off
+
+python tools/run_experiment.py runs/ovr_off/train.yaml \
+    --set model_config.loss_args.differential_weight=1.0 --set run.dir=runs/ovr_on
+
+python tools/compare_runs.py --run-dir runs/ovr_on --against runs/ovr_off \
+    --output runs/ovr_on/evaluate/comparison.json
+```
+
+Expect `single component: objective`. Check the changed key, the resolved
+`hparams.yaml` files and the actual score reports. A label describes recorded
+settings. It cannot establish that an option was active or exclude unrecorded
+changes. The contrast report in each run is `evaluate/test_contrast_metrics.json`.
+Each comparable difference is the reported run minus the baseline.
+
+| Question | What to read in the comparison table |
+|---|---|
+| Did absolute prediction improve? | `bases.absolute.rows.B_cell.pearson` across regions. Shared signal can dominate this score. |
+| Did specificity improve? | `bases.one_vs_rest.rows.B_cell_vs_rest.pearson` uses the B-cell log count minus the mean log count of the other tasks. Check each task as well as `bases.one_vs_rest.mean.pearson`. |
+| Did a particular pair improve? | `bases.pairwise.rows.B_cell_minus_T_cell.spearman` tests ranking of the signed log-count difference across regions. With two tasks the one-vs-rest rows repeat the same contrast up to sign. |
+| Does each region have the right pattern across tasks? | `across_tasks.pearson.mean` and `across_tasks.pearson.n_regions` for three or more tasks. Constant vectors have no correlation. |
+
+Keep the split, tracks, scale, pseudocount, branch, basis, validation rule and
+evaluation windows fixed. Repeat each comparison with the same seed in each
+arm, then repeat on other splits. Inspect per-seed and per-fold differences.
+A change in the training loss makes its own loss values unsuitable for ranking
+models. A null difference means the comparison was withheld.
+
+**Change the training regions.** Use different training BEDs with identical
+validation and test entries. Change `sampler_config.sampler_args.intervals_path`
+while keeping `evaluate.scores.regions` fixed. Check the saved intervals and
+hold adaptive loss weights fixed if the question concerns only sampling.
+The label will flag a protocol difference. Checkpoint selection can also change
+when a training sampler changes the validation background.
+
+**Change the targets.** Changing the counting convention, normalization or
+grouping can also change the observed answers. A common BED fixes locations
+only. These exporters read the run's own targets. A comparison across different
+targets needs a common reference and compatible prediction units first.
+
+**Interpret the contrast.** Read the saved fold independently with
+`export_tfmodisco_inputs`. For this example use `--quantity log_counts --branch total
+--basis one_vs_rest --basis-row B_cell_vs_rest`. Pass the same BED with
+`--intervals-path` and `--intervals-as-simple-sampler`, then check `intervals.tsv`
+and `attribution_meta.json`. A subset of attributed loci need not cover every
+scored window. With an external bias model, attribution defaults to the
+accessibility branch while contrast scoring defaults to total.
 
 ### Edit Panel (`tools/score_edit_panel.py`)
 Asks whether a task-specific prediction rests on sequence that an attribution finds. On
@@ -525,8 +598,14 @@ evaluate:
   Even equal counts cannot establish a match. A missing fingerprint in
   either report also withholds the difference. Re-export the affected
   scores with the original inputs to compare them. Other folds and files
-  remain eligible. The nested `across_tasks` counts describe defined
-  correlations, so they can vary between models on identical regions.
+  remain eligible.
+- **Undefined correlations.** A basis mean needs the same set of defined
+  rows for that metric in both runs. For `across_tasks`, the exporter records an
+  `excluded_region_fingerprint` per metric when it drops constant windows.
+  The mean and median need the same included windows. For older reports
+  with partial coverage, repeat scoring to identify the exclusions.
+  Affected aggregates appear in `withheld` with a null difference.
+  Comparable individual rows remain available.
 - **The paired difference.** Where both runs wrote per-locus rows (the edit panel, the
   attribution checks), the difference is taken on the loci both scored and averaged with a
   95% interval from resampling 1-Mb genomic blocks. A locus whose value a tool could not

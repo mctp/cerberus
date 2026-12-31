@@ -299,6 +299,38 @@ def numbers(fold: Mapping[str, Any], prefix: str = "") -> dict[str, float]:
     return flat
 
 
+def _unmatched_aggregates(a: Mapping[str, Any], b: Mapping[str, Any]) -> set[str]:
+    """Find means and medians calculated over different or unverified subsets."""
+    withheld = set()
+    for name, basis in a["bases"].items():
+        if not isinstance(basis, dict) or "rows" not in basis:
+            continue
+        other = b["bases"][name]
+        for metric in basis["mean"]:
+            if any(
+                (row[metric] is None) != (other["rows"][key][metric] is None)
+                for key, row in basis["rows"].items()
+            ):
+                withheld.add(f"bases.{name}.mean.{metric}")
+
+    for metric, left in a.get("across_tasks", {}).items():
+        right = b["across_tasks"][metric]
+        if left["n_regions"] == right["n_regions"] == a["n_regions"]:
+            continue
+        # The full window multisets already match. Compare their omissions,
+        # which can differ even when the two valid counts agree.
+        excluded = left.get("excluded_region_fingerprint")
+        if (
+            left["n_regions"] != right["n_regions"]
+            or not excluded
+            or excluded != right.get("excluded_region_fingerprint")
+        ):
+            withheld.update(
+                f"across_tasks.{metric}.{stat}" for stat in ("mean", "median")
+            )
+    return withheld
+
+
 def paired(
     rows_a: Sequence[Mapping[str, Any]], rows_b: Sequence[Mapping[str, Any]]
 ) -> dict[str, dict[str, float]]:
@@ -405,6 +437,8 @@ def compare(run_dir: Path, against: Path, args: argparse.Namespace) -> dict[str,
                     withheld |= scores - (left & right)
                 if "metrics_config" in mismatch:
                     withheld |= scores & (left | right)
+            if not mismatch and "bases" in a and "bases" in b:
+                withheld = _unmatched_aggregates(a, b).intersection(shared)
             cell: dict[str, Any] = {
                 "numbers": {
                     key: {
@@ -421,6 +455,8 @@ def compare(run_dir: Path, against: Path, args: argparse.Namespace) -> dict[str,
                 cell["measured_differently"] = mismatch
                 if len(withheld) != len(shared):
                     cell["withheld"] = sorted(withheld)
+            elif withheld:
+                cell["withheld"] = sorted(withheld)
             elif a.get(ROWS) and b.get(ROWS):
                 cell["paired"] = paired(a[ROWS], b[ROWS])
             per_fold[str(fold)] = cell
@@ -476,6 +512,12 @@ def table(comparison: Mapping[str, Any]) -> list[str]:
                         if "unknown" in mismatch["region_fingerprint"]
                         else "The evaluated target windows or their repeat counts differ."
                     )
+            elif "withheld" in cell:
+                lines += [
+                    "",
+                    f"Difference withheld for {', '.join(cell['withheld'])}. "
+                    "The contributing rows or windows differ or are unknown.",
+                ]
             lines += [
                 "",
                 "| metric | run | against | difference | paired difference [95%] |",

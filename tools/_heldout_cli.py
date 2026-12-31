@@ -14,6 +14,8 @@ import argparse
 import hashlib
 import logging
 import math
+from collections.abc import Iterable
+from itertools import compress
 from pathlib import Path
 from typing import Any, cast
 
@@ -163,8 +165,10 @@ def split_loader(
     return loader
 
 
-def scored_regions(loader: DataLoader) -> dict[str, int | str]:
-    """Identify the target windows of a complete test or validation loader.
+def scored_regions(
+    loader: DataLoader, mask: Iterable[bool] | None = None
+) -> dict[str, int | str]:
+    """Identify all target windows or a subset in held-out loader order.
 
     The held-out sampler already holds every draw. Mirror the two deterministic
     center crops (padded to input, then input to target), including odd margins.
@@ -174,9 +178,10 @@ def scored_regions(loader: DataLoader) -> dict[str, int | str]:
     assert dataset.sampler is not None
     data = dataset.data_config
     width = min(data.input_len, data.output_len)
+    intervals = dataset.sampler if mask is None else compress(dataset.sampler, mask)
     rows = sorted(
         interval.center(data.input_len).center(width).to_bed_row()
-        for interval in dataset.sampler
+        for interval in intervals
     )
     digest = hashlib.sha256()
     for row in rows:

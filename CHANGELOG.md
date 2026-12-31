@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Score equal task values as zero one-vs-rest contrasts so floating-point
+  rounding cannot give a shared signal a spurious correlation.
+- Compare contrast means only over matching rows and across-task summaries
+  only over verified matching windows.
 - Selector-based log-count metrics align predicted and observed pseudocounts
   for raw count losses. Stranded BPNet metrics normalize both strands jointly.
   Profile-only bias fits skip count metrics. Dalmatian prediction uses the
@@ -46,6 +50,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   adapter is introduced.
 
 ### Added
+- Trace inputs and consumers in the workflow map. The paired ablation example
+  opens inside the map, including offline, and shows how to score both runs
+  on a fixed BED with `evaluate_contrasts.yaml`.
 - Choose any built-in backbone, task structure, external bias, objective and metrics
   in [`model.yaml`](examples/configs/model.yaml). Objective and metrics default to
   `auto`. Dry runs report the selected classes and reject incompatible combinations,

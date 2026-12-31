@@ -19,6 +19,12 @@ start from a saved run independently.
 | [Evaluate](workflow_map.html#all/evaluate) | Score a saved model on specified regions and splits. | Predictions and reports with the measurement settings |
 | [Interpret](workflow_map.html#all/interpret) | Attribute a specified model readout to the input. | Attribution arrays, intervals and downstream analyses |
 
+For a [condition-specific ablation](prediction.md#condition-specific-ablation),
+follow the [two runs](workflow_map.html#ablation/contrasts) through the same
+steps. The [connections view](workflow_map.html#links/contrasts) shows each
+input and consumer. Solid arrows carry a file or result. Dashed lines show
+dependencies such as the choice of task contrast.
+
 ## The configuration
 
 The training blocks are `genome_config`, `data_config`, `sampler_config`, `model_config`
@@ -156,6 +162,7 @@ interfaces (✓), limited support (◐) and planned features (○).
 | [Training](workflow_map.html#all/train) | ✓ One shared file set supports every task structure. The runner expands the model choices into class paths and arguments. Existing class-path configurations and custom classes remain supported. |
 | [Task structure](workflow_map.html#all/film) | ✓ Select `multitask` heads, `film` conditioning, `single` for one target or `stranded` for two BPNet strands. FiLM and external bias support BPNet, Pomeranian, their variants and Cherimoya. ◐ Independent tasks train as separate runs. ○ Combining them into one multi-output model is planned. |
 | [Readout](workflow_map.html#all/quantity) | ✓ `Quantity` selects the per-task value and branch. `ContrastBasis` combines tasks. ◐ Custom bases are built in Python and passed to steps as saved files. |
+| [Held-out comparisons](workflow_map.html#ablation/compare) | ✓ Compare correlations for per-task log counts and task contrasts on matching windows. ◐ Sampling and preprocessing changes are recorded as protocol changes. Each model is scored against its own target tracks. |
 | [Attribution](workflow_map.html#all/attr) | ◐ Estimators depend on the model and readout. Use the existing [interpretation backends](interpret.md#models-outside-pytorch) for model access. |
 
 ## Rules for changes

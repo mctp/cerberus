@@ -105,6 +105,10 @@ To reproduce an older run, see [training settings by model](training_settings.md
 for windows, sampling, optimizer defaults, variants and command examples.
 Changing the backbone leaves those settings in your control.
 
+To compare two objectives on fixed test regions, use
+[`evaluate_contrasts.yaml`](prediction.md#condition-specific-ablation).
+It exports standard and contrast scores without requiring a previous run.
+
 Add evaluation and interpretation steps once the required inputs exist.
 For example, `evaluate_metrics.yaml` includes a comparison that requires a
 baseline at `runs/pomeranian_nokl`. Set the baseline path to an existing run

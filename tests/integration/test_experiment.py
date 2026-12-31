@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,7 @@ from .experiment_support import (
     TASKS,
     TRUNKS,
     _data_config,
+    _run,
     _write,
     model_block,
 )
@@ -748,3 +750,41 @@ def test_swap_matrix_resolves_noise_floor_per_fold(task_structure):
         assert isinstance(loss, DifferentialCountLoss)
         assert loss.delta_count_pseudocount == 3 * scale
     assert original.loss_args == block["loss_args"]
+
+
+def test_swap_matrix_condition_specific_ablation(tiny: dict[str, Any], tmp_path: Path):
+    """Two fits differ only in the weight of the one-vs-rest term."""
+    from tools import compare_runs
+
+    config = load_experiment([tiny["config"], EXAMPLES / "evaluate_contrasts.yaml"])
+    config["model_config"] = _selection("bpnet", "none", "one_vs_rest", "multitask")
+    config["evaluate"]["scores"].update(
+        regions=str(tiny["root"] / "peaks.bed"), device="cpu"
+    )
+    assert components.unmapped(config) == []
+    inputs = {"config": _write(tmp_path / "experiment.yaml", config)}
+    baseline = _run(
+        inputs,
+        tmp_path / "off",
+        "--set",
+        "model_config.loss_args.differential_weight=0",
+    )
+    trial = _run(inputs, tmp_path / "on")
+    output = tmp_path / "comparison.json"
+    compare_runs.main(
+        ["--run-dir", str(trial), "--against", str(baseline), "--output", str(output)]
+    )
+    comparison = json.loads(output.read_text())["comparisons"][0]
+    assert comparison["components"]["label"] == "single component: objective"
+    scores = comparison["results"]["evaluate/test_contrast_metrics.json"]["0"]
+    assert "measured_differently" not in scores
+    for row in (
+        "absolute.rows.a",
+        "one_vs_rest.rows.a_vs_rest",
+        "pairwise.rows.a_minus_b",
+    ):
+        value = scores["numbers"][f"bases.{row}.pearson"]
+        assert value["difference"] == pytest.approx(value["run"] - value["against"])
+    standard = comparison["results"]["evaluate/test_metrics.json"]["0"]["numbers"]
+    assert standard["metrics.loss"]["difference"] is None
+    assert standard["metrics.pearson_log_counts"]["difference"] is not None

@@ -114,6 +114,20 @@ def test_a_constant_row_has_no_correlation_and_is_left_out_of_the_mean():
     assert np.isnan(nothing["mean"]["spearman"])
 
 
+@pytest.mark.parametrize("shared", ["prediction", "observation", "both"])
+def test_shared_signal_has_no_one_vs_rest_correlation(shared: str):
+    # The shared level changes across loci. In float32 even log(7) can
+    # leave a rounding residual when subtracting the mean of the other tasks.
+    equal = np.repeat(np.arange(1, 11, dtype=np.float32)[:, None], 3, axis=1)
+    varying = equal.copy()
+    varying[:, 1] = equal[::-1, 1]
+    predicted = varying if shared == "observation" else equal
+    observed = varying if shared == "prediction" else equal
+    scores = basis_metrics(ContrastBasis.one_vs_rest(TASKS), np.log(predicted), observed)
+    for row in [*scores["rows"].values(), scores["mean"]]:
+        assert np.isnan(row["pearson"]) and np.isnan(row["spearman"])
+
+
 def test_across_tasks_scores_each_region():
     counts = _counts()
     observed = np.log(counts)
@@ -131,6 +145,30 @@ def test_across_tasks_scores_each_region():
     )
     # With two tasks a correlation across tasks is 1 or -1 by construction.
     assert across_task_metrics(observed[:, :2], observed[:, :2]) == {}
+
+
+def test_undefined_across_task_scores_identify_the_excluded_windows():
+    from unittest.mock import MagicMock
+
+    from cerberus.interval import Interval
+
+    windows = [Interval("chr1", i, i + 10) for i in (10, 30, 50)]
+    observed = np.log(_counts(3))
+    predicted = observed.copy()
+    predicted[0] = 1.0
+
+    def excluded(indices: list[int], predictions: np.ndarray) -> str:
+        loader = MagicMock()
+        loader.dataset.sampler = [windows[i] for i in indices]
+        loader.dataset.data_config.input_len = 10
+        loader.dataset.data_config.output_len = 8
+        summary = across_task_metrics(predictions, observed[indices], loader=loader)
+        assert summary["pearson"]["n_regions"] == 2
+        return summary["pearson"]["excluded_region_fingerprint"]
+
+    first = excluded([0, 1, 2], predicted)
+    assert first == excluded([1, 0, 2], predicted[[1, 0, 2]])
+    assert first != excluded([0, 1, 2], predicted[[1, 0, 2]])
 
 
 # ---------------------------------------------------------------- the values that are scored
