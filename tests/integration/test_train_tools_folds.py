@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from cerberus.config import GenomeConfig
+from cerberus.experiment import experiment_config, load_experiment
 from tools import train_multitask_differential_bpnet as tool
 
 
@@ -128,6 +129,34 @@ def test_phase1_only_does_not_require_a_phase2_model(
     _, calls = _run_tool(["--skip-phase2"], monkeypatch, tmp_path)
     assert len(calls) == 1
     assert not calls[0][1]["model_config"].pretrained
+
+
+def test_reused_phase1_keeps_the_yaml_backbone_and_targets(
+    tiny: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    saved = experiment_config(
+        load_experiment(
+            [tiny["config"]],
+            [
+                "data_config.targets={a: a.bw, b: b.bw}",
+                "data_config.target_scale=0.25",
+                f"data_config.target_fit={tmp_path}/normalization.json",
+                "data_config.target_fit_id=fit1",
+                "model_config={backbone: bpnet, task_structure: multitask, "
+                "backbone_args: {bpnet: {filters: 8, n_dilated_layers: 2, batch_norm: true}}}",
+            ],
+        )
+    )
+    monkeypatch.setattr(tool, "check_phase_split", lambda *args, **kw: saved)
+    _, [(_, call)] = _run_tool(
+        ["--skip-phase1", "--phase1-dir", str(tmp_path)], monkeypatch, tmp_path
+    )
+    assert call["model_config"].model_cls == "cerberus.models.bpnet.BPNet"
+    assert call["model_config"].model_args == saved.model_config_.model_args
+    assert call["data_config"] == saved.data_config
+    with pytest.raises(ValueError, match="Incomplete normalization"):
+        call["data_config"].validate_target_fit(saved.genome_config, (0, 1))
+    assert call["sampler_config"].padded_size == saved.data_config.input_len
 
 
 def test_differential_phases_read_the_checkpoint_of_the_fold_they_trained(

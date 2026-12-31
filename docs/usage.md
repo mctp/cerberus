@@ -577,6 +577,9 @@ the channel order is `[22Rv1, LNCAP]`. Loss, metrics and attribution all
 use channel 0 minus channel 1. In multi-fold mode, interpretation reads
 the test peaks of each model and writes `interpretation/fold_<i>/`.
 
+The optional `--interpret` step requires Captum and TF-MoDISco. If either
+fails, the command exits with an error and keeps the trained checkpoints.
+
 The original DeepLIFT-SHAP reference (`--dls-reference blocks`) permutes
 non-overlapping two-base blocks. Use `--dls-reference dinucleotide` to
 preserve the counts of all adjacent pairs with the shared reference generator.
@@ -589,6 +592,16 @@ training split. `--phase2-pseudocount-quantile` (default `0.10`) and
 `--phase2-pseudocount-samples` (default `2000`) control that estimate.
 `--phase2-pseudocount-override` sets a fixed value in scaled units.
 An explicit `0` skips estimation too.
+
+When reusing saved weights, the BPNet tool checks the test fold, validation fold and
+partition before starting. With `--skip-phase1`, it reads the BPNet class,
+architecture arguments, window sizes and target normalization record from the
+saved configuration. The original target scale carries over unless you supply
+`--target-scale`. This also works with a two-target `backbone: bpnet` run from `run_experiment.py`
+using `task_structure: multitask` and `bias: none`. Supply the corresponding
+tracks and peaks. Multi-fold reuse needs metadata for every model.
+Single-fold reuse of bare weights requires both condition names and the original
+architecture settings, and cannot verify the split.
 
 For `--skip-phase2 --interpret`, the saved Phase 2 model determines its
 architecture, window sizes and default contrast. If A was `LNCAP` and B

@@ -64,10 +64,11 @@ from cerberus.download import download_human_reference
 from cerberus.genome import create_genome_config
 from cerberus.interpret.references import dinucleotide_references
 from cerberus.model_ensemble import fold_log_dir
-from cerberus.models.bpnet import MultitaskBPNet
+from cerberus.models.bpnet import BPNet, MultitaskBPNet
+from cerberus.module import instantiate_model
 from cerberus.pseudocount import resolve_read_coverage_pseudocount
 from cerberus.train import fold_pairs, train_multi, train_single
-from cerberus.utils import get_precision_kwargs
+from cerberus.utils import get_precision_kwargs, resolve_model_class
 
 logger = logging.getLogger(__name__)
 
@@ -172,7 +173,10 @@ def get_args() -> argparse.Namespace:
     grp.add_argument("--input-scale", choices=["raw", "cpm"], default="raw")
     grp.add_argument("--total-reads", type=float,
                      help="Library size for --pseudocount-reads with CPM tracks.")
-    grp.add_argument("--target-scale", type=float, default=1.0)
+    grp.add_argument(
+        "--target-scale", type=float,
+        help="Override the saved target scale (default for new runs: 1.0)",
+    )
     grp.add_argument("--batch-size", type=int, default=64)
     grp.add_argument("--phase1-epochs", type=int, default=50)
     grp.add_argument("--phase1-lr", type=float, default=1e-3)
@@ -281,6 +285,42 @@ def _model_args(args: argparse.Namespace) -> dict:
     }
 
 
+def _peak_inputs(
+    args: argparse.Namespace,
+    peaks: Path,
+    source: CerberusConfig | None = None,
+    *,
+    jitter: int = 0,
+    reverse_complement: bool = True,
+) -> tuple[DataConfig, SamplerConfig]:
+    """Keep sequence windows aligned with the checkpoint across training and attribution."""
+    saved = source.data_config if source else None
+    scale = args.target_scale
+    if scale is None:
+        scale = saved.target_scale if saved else 1.0
+    data = DataConfig(
+        inputs={},
+        targets={args.name_a: args.bigwig_a, args.name_b: args.bigwig_b},
+        input_len=saved.input_len if saved else args.input_len,
+        output_len=saved.output_len if saved else args.output_len,
+        max_jitter=jitter,
+        output_bin_size=saved.output_bin_size if saved else 1,
+        encoding="ACGT",
+        log_transform=False,
+        reverse_complement=reverse_complement,
+        use_sequence=True,
+        target_scale=scale,
+        target_fit=saved.target_fit if saved else None,
+        target_fit_id=saved.target_fit_id if saved else None,
+    )
+    sampler = SamplerConfig(
+        sampler_type="peak",
+        padded_size=data.input_len + 2 * jitter,
+        sampler_args={"intervals_path": str(peaks), "background_ratio": 0.0},
+    )
+    return data, sampler
+
+
 def _reuse_conditions(args: argparse.Namespace, source: CerberusConfig | None) -> None:
     """Recover the trained B minus A direction before using either head."""
     if source is None:
@@ -290,6 +330,8 @@ def _reuse_conditions(args: argparse.Namespace, source: CerberusConfig | None) -
         return
 
     model = source.model_config_
+    if not issubclass(resolve_model_class(model.model_cls, "model_config.model_cls"), BPNet):
+        raise ValueError("Differential BPNet requires a BPNet checkpoint")
     channels = model.model_args["output_channels"]
     if args.skip_phase2:
         if args.name_a is None or args.name_b is None:
@@ -368,7 +410,7 @@ def _find_phase1_checkpoint(phase1_dir: Path, fold: int) -> Path:
 
 
 def run_phase1(args: argparse.Namespace, merged_peaks: Path, output_dir: Path,
-               genome_config: GenomeConfig, data_dir: Path) -> Path:
+               genome_config: GenomeConfig) -> Path:
     """Train Phase 1 MultitaskBPNet.  Returns the fold directory."""
     phase1_dir = output_dir / "phase1"
     if args.multi:
@@ -393,37 +435,7 @@ def run_phase1(args: argparse.Namespace, merged_peaks: Path, output_dir: Path,
         if warmup_epochs == 0:
             warmup_epochs = 5
 
-    input_len = args.input_len
-    output_len = args.output_len
-    max_jitter = args.jitter
-    padded_size = input_len + 2 * max_jitter
-
-    data_config = DataConfig(
-        inputs={},
-        targets={
-            args.name_a: args.bigwig_a,
-            args.name_b: args.bigwig_b,
-        },
-        input_len=input_len,
-        output_len=output_len,
-        max_jitter=max_jitter,
-        output_bin_size=1,
-        encoding="ACGT",
-        log_transform=False,
-        reverse_complement=True,
-        use_sequence=True,
-        target_scale=args.target_scale,
-    )
-
-    sampler_config = SamplerConfig(
-        sampler_type="peak",
-        padded_size=padded_size,
-        sampler_args={
-            "intervals_path": str(merged_peaks),
-            "background_ratio": 0.0,
-        },
-    )
-
+    data_config, sampler_config = _peak_inputs(args, merged_peaks, jitter=args.jitter)
     train_config = TrainConfig(
         batch_size=args.batch_size,
         max_epochs=args.phase1_epochs,
@@ -443,13 +455,13 @@ def run_phase1(args: argparse.Namespace, merged_peaks: Path, output_dir: Path,
         gradient_clip_val=None,
     )
 
-    pseudocount = args.count_pseudocount * args.target_scale
+    pseudocount = args.count_pseudocount * data_config.target_scale
     if args.pseudocount_reads is not None:
         pseudocount = resolve_read_coverage_pseudocount(
             reads_equiv=args.pseudocount_reads,
             read_length=args.read_length,
             bin_size=data_config.output_bin_size,
-            target_scale=args.target_scale,
+            target_scale=data_config.target_scale,
             input_scale=args.input_scale,
             total_reads=args.total_reads,
         )
@@ -551,6 +563,7 @@ def run_phase2(
     merged_peaks: Path,
     output_dir: Path,
     genome_config: GenomeConfig,
+    source: CerberusConfig | None,
 ) -> Path:
     """Fine-tune with DifferentialCountLoss via the standard cerberus pipeline.
 
@@ -568,46 +581,17 @@ def run_phase2(
         phase2_dir = phase2_dir / "single-fold"
     phase2_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. Phase 2 data config: no jitter, peaks only, same bigwigs as Phase 1.
-    data_config = DataConfig(
-        inputs={},
-        targets={
-            args.name_a: args.bigwig_a,
-            args.name_b: args.bigwig_b,
-        },
-        input_len=args.input_len,
-        output_len=args.output_len,
-        max_jitter=0,          # no jitter — stable differential targets
-        output_bin_size=1,
-        encoding="ACGT",
-        log_transform=False,
-        reverse_complement=True,
-        use_sequence=True,
-        target_scale=args.target_scale,
-    )
-    sampler_config = SamplerConfig(
-        sampler_type="peak",
-        padded_size=args.input_len,   # no padding needed (jitter=0)
-        sampler_args={
-            "intervals_path": str(merged_peaks),
-            "background_ratio": 0.0,  # peaks only
-        },
-    )
-
+    data_config, sampler_config = _peak_inputs(args, merged_peaks, source)
     a, b = _condition_indices(args)
 
     # Phase 2 model: same architecture as Phase 1, loaded from the Phase 1
     #    checkpoint via ``pretrained=[PretrainedConfig(...)]``.
     model_config = ModelConfig(
         name="MultitaskBPNet_Phase2",
-        model_cls="cerberus.models.bpnet.MultitaskBPNet",
-        model_args=_model_args(args),
+        model_cls=source.model_config_.model_cls if source else "cerberus.models.bpnet.MultitaskBPNet",
+        model_args=source.model_config_.model_args if source else _model_args(args),
         pretrained=[
-            PretrainedConfig(
-                weights_path=str(phase1_model_path),
-                source=None,
-                target=None,
-            )
+            PretrainedConfig(weights_path=str(phase1_model_path), source=None, target=None)
         ],
         **phase2_objective(
             a,
@@ -718,14 +702,7 @@ def run_interpretation(
     source: CerberusConfig | None = None,
 ) -> None:
     """Compute DeepLIFTSHAP attributions and run TF-MoDISco."""
-    try:
-        from captum.attr import DeepLiftShap
-    except ImportError:
-        logger.error(
-            "captum is not installed. Run: pip install captum\n"
-            "Skipping interpretation."
-        )
-        return
+    from captum.attr import DeepLiftShap
 
     from cerberus.interpret import AttributionTarget
 
@@ -741,17 +718,15 @@ def run_interpretation(
     )
     logger.info("Interpretation device: %s", device)
 
-    # Reuse the saved architecture as well as its channel order.
+    data_config, sampler_config = _peak_inputs(
+        args, merged_peaks, source, reverse_complement=False
+    )
     if source is not None:
-        model_args = source.model_config_.model_args
-        input_len, output_len = (
-            source.data_config.input_len,
-            source.data_config.output_len,
-        )
+        model = instantiate_model(source.model_config_, data_config)
     else:
-        model_args = _model_args(args)
-        input_len, output_len = args.input_len, args.output_len
-    model = MultitaskBPNet(input_len=input_len, output_len=output_len, **model_args)
+        model = MultitaskBPNet(
+            input_len=args.input_len, output_len=args.output_len, **_model_args(args)
+        )
     state_dict = torch.load(phase2_model_path, map_location="cpu")
     model.load_state_dict(state_dict)
     model.eval().to(device)
@@ -768,30 +743,6 @@ def run_interpretation(
     dls = DeepLiftShap(diff_target)
 
     # 4. Load test-set sequences via a CerberusDataModule (test fold)
-    data_config = DataConfig(
-        inputs={},
-        targets={
-            args.name_a: args.bigwig_a,
-            args.name_b: args.bigwig_b,
-        },
-        input_len=input_len,
-        output_len=output_len,
-        max_jitter=0,
-        output_bin_size=1,
-        encoding="ACGT",
-        log_transform=False,
-        reverse_complement=False,  # no RC augmentation for attribution
-        use_sequence=True,
-        target_scale=args.target_scale,
-    )
-    sampler_config = SamplerConfig(
-        sampler_type="peak",
-        padded_size=input_len,
-        sampler_args={
-            "intervals_path": str(merged_peaks),
-            "background_ratio": 0.0,
-        },
-    )
     datamodule = CerberusDataModule(
         genome_config=genome_config,
         data_config=data_config,
@@ -876,11 +827,8 @@ def run_interpretation(
         cmd += ["--meme-db", str(args.meme_db)]
 
     logger.info("Running TF-MoDISco: %s", " ".join(cmd))
-    result = subprocess.run(cmd, check=False)
-    if result.returncode != 0:
-        logger.error("TF-MoDISco exited with code %d", result.returncode)
-    else:
-        logger.info("TF-MoDISco complete. Report at %s", report_dir)
+    subprocess.run(cmd, check=True)
+    logger.info("TF-MoDISco complete. Report at %s", report_dir)
 
 
 # ---------------------------------------------------------------------------
@@ -941,7 +889,7 @@ def main() -> None:
             raise ValueError("--phase1-dir required when --skip-phase1 is set")
         source = Path(args.phase1_dir)
     else:
-        source = run_phase1(args, merged_bed, output_dir, genome_config, data_dir)
+        source = run_phase1(args, merged_bed, output_dir, genome_config)
 
     if args.skip_phase2 and not args.interpret:
         return
@@ -972,7 +920,7 @@ def main() -> None:
             "Fold %d contrast: %s minus %s", fold.test_fold, fold.name_b, fold.name_a
         )
         if not reuse_phase2:
-            path = run_phase2(fold, path, merged_bed, output_dir, genome_config)
+            path = run_phase2(fold, path, merged_bed, output_dir, genome_config, saved)
         if args.interpret and rank_zero_only.rank == 0:
             run_interpretation(
                 fold,
@@ -980,7 +928,7 @@ def main() -> None:
                 merged_bed,
                 output_dir,
                 genome_config,
-                saved if reuse_phase2 else None,
+                saved,
             )
 
     logger.info("=== Pipeline complete. Output: %s ===", output_dir)

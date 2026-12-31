@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Reuse the saved BPNet architecture, window sizes, target scale and
+  normalization record for Phase 2. Report interpretation failures to the
+  calling process.
 - Accept Phase 1 multitask ChromBPNet runs from the shared YAML selector,
   check target names across folds, and keep BatchNorm and dropout in
   evaluation mode when fine-tuning only the count head.

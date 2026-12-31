@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import sys
 from pathlib import Path
 
@@ -14,28 +13,12 @@ _TOOLS_DIR = Path(__file__).resolve().parents[2] / "tools"
 if str(_TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(_TOOLS_DIR))
 
-
-def _load_tool_module():
-    tool_path = _TOOLS_DIR / "train_multitask_differential_bpnet.py"
-    spec = importlib.util.spec_from_file_location(
-        "train_multitask_differential_bpnet", tool_path
-    )
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-# ---------------------------------------------------------------------------
-# _find_phase1_checkpoint
-# ---------------------------------------------------------------------------
+from tools import train_multitask_differential_bpnet as tool  # noqa: E402
 
 
 def test_find_phase1_checkpoint_finds_nested_model_pt(tmp_path: Path):
     """``_find_phase1_checkpoint`` must locate ``model.pt`` inside a fold
     subdir (standard ``train_single`` / ``train_multi`` layout)."""
-    tool = _load_tool_module()
     fold_dir = tmp_path / "fold_0" / "version_0"
     fold_dir.mkdir(parents=True)
     ckpt = fold_dir / "model.pt"
@@ -47,7 +30,6 @@ def test_find_phase1_checkpoint_finds_nested_model_pt(tmp_path: Path):
 def test_find_phase1_checkpoint_reads_the_requested_fold(tmp_path: Path):
     """A ``single-fold`` directory reused for another ``--test-fold`` holds
     several folds; the checkpoint of the fold being trained is the one read."""
-    tool = _load_tool_module()
     for fold in (0, 2, 10):
         (tmp_path / f"fold_{fold}").mkdir()
         (tmp_path / f"fold_{fold}" / "model.pt").write_bytes(b"")
@@ -65,7 +47,6 @@ def test_find_phase1_checkpoint_reads_the_requested_fold(tmp_path: Path):
 def test_find_phase1_checkpoint_takes_a_copied_checkpoint_directory(tmp_path: Path):
     """``--phase1-dir`` may be a directory that holds ``model.pt`` under a name
     that says nothing about folds; a symlink named ``fold_<n>`` keeps its name."""
-    tool = _load_tool_module()
     copied = tmp_path / "best_phase1"
     copied.mkdir()
     (copied / "model.pt").write_bytes(b"")
@@ -78,7 +59,6 @@ def test_find_phase1_checkpoint_takes_a_copied_checkpoint_directory(tmp_path: Pa
 
 
 def test_contrast_follows_names_after_signal_sorting():
-    tool = _load_tool_module()
     args = argparse.Namespace(name_a="LNCAP", name_b="22Rv1")
     assert tool._condition_indices(args) == (1, 0)
     args.name_b = "LNCAP"
@@ -89,16 +69,18 @@ def test_contrast_follows_names_after_signal_sorting():
 def test_phase1_reuse_resolves_names_by_track_and_checks_explicit_labels(
     tmp_path: Path,
 ):
-    from types import SimpleNamespace
+    from cerberus.config import CerberusConfig, DataConfig, ModelConfig
 
-    tool = _load_tool_module()
     a, b = tmp_path / "a.bw", tmp_path / "b.bw"
     args = argparse.Namespace(
         name_a=None, name_b=None, skip_phase2=False, bigwig_a=a, bigwig_b=b
     )
-    saved = SimpleNamespace(
-        model_config_=SimpleNamespace(model_args={"output_channels": ["A", "Z"]}),
-        data_config=SimpleNamespace(targets={"Z": a, "A": b}),
+    saved = CerberusConfig.model_construct(
+        model_config_=ModelConfig.model_construct(
+            model_cls="cerberus.models.bpnet.BPNet",
+            model_args={"output_channels": ["A", "Z"]},
+        ),
+        data_config=DataConfig.model_construct(targets={"Z": a, "A": b}),
     )
     with pytest.raises(ValueError, match="without hparams"):
         tool._reuse_conditions(args, None)
@@ -122,7 +104,6 @@ def test_phase1_reuse_resolves_names_by_track_and_checks_explicit_labels(
 
 def test_find_phase1_checkpoint_raises_if_missing(tmp_path: Path):
     """Clean error when no checkpoint exists under the given directory."""
-    tool = _load_tool_module()
     with pytest.raises(FileNotFoundError, match="No model.pt"):
         tool._find_phase1_checkpoint(tmp_path, 0)
 
@@ -136,7 +117,6 @@ def test_interpretation_reads_the_test_fold_and_reverses_with_condition_order(
     import torch
 
     captum = pytest.importorskip("captum.attr")
-    tool = _load_tool_module()
     argv = [
         "bpnet", "--bigwig-a", "a.bw", "--bigwig-b", "b.bw",
         "--peaks-a", "a.bed", "--peaks-b", "b.bed", "--output-dir", str(tmp_path),
@@ -164,8 +144,8 @@ def test_interpretation_reads_the_test_fold_and_reverses_with_condition_order(
     inputs = torch.nn.functional.one_hot(tokens, 4).transpose(1, 2).float()
     dm.return_value.test_dataloader.return_value = [{"inputs": inputs}]
     monkeypatch.setattr(tool, "CerberusDataModule", dm)
-    monkeypatch.setattr(tool, "subprocess", Mock())
-    tool.subprocess.run.return_value.returncode = 0
+    process = Mock()
+    monkeypatch.setattr(tool, "subprocess", process)
     original = captum.DeepLiftShap.attribute
 
     def score(dls, x, baselines):
@@ -179,6 +159,7 @@ def test_interpretation_reads_the_test_fold_and_reverses_with_condition_order(
         tool.run_interpretation(
             args, checkpoint, tmp_path / "peaks.bed", tmp_path, Mock()
         )
+        assert process.run.call_args.kwargs["check"] is True
         assert dm.call_args.kwargs["test_fold"] == 2
         assert dm.call_args.kwargs["val_fold"] == 0
         with np.load(tmp_path / "interpretation/fold_2/attr.npz") as result:
@@ -195,6 +176,6 @@ def test_plot_phase2_uses_the_published_version(tmp_path: Path):
     metrics = fold / "lightning_logs/version_1/metrics.csv"
     metrics.write_text("step,train_delta_loss,val_delta_loss\n1,0.2,0.4\n")
 
-    _load_tool_module()._plot_phase2_losses(fold, tmp_path / "plots")
+    tool._plot_phase2_losses(fold, tmp_path / "plots")
 
     assert (tmp_path / "plots/phase2_losses.png").stat().st_size > 0
