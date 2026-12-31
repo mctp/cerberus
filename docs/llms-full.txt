@@ -3375,6 +3375,12 @@ Both functions take the same input-length intervals; `observed_log_counts` inter
 
 The two-step interpretation pipeline lives in `tools/export_tfmodisco_inputs.py` (export) and `tools/run_tfmodisco.py` (run + report). Both work against a `ModelEnsemble` checkpoint directory.
 
+To report on an existing HDF5 file, set `modisco-output` to that file and
+use `no-run-motifs: true` with `run-report: true` or
+`run-descriptive-report: true`. The experiment preview requires both
+`ohe-path` and `attr-path` for motif calling and at least one report when
+motif calling is disabled.
+
 ### Export attribution arrays
 
 ```bash

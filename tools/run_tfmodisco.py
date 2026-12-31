@@ -42,6 +42,11 @@ import numpy as np
 
 import cerberus
 
+if __package__:  # Also support python -m tools.run_tfmodisco.
+    from ._step_cli import StepParser
+else:
+    from _step_cli import StepParser
+
 logger = logging.getLogger(__name__)
 
 
@@ -151,8 +156,21 @@ def _run_descriptive_report(
     )
 
 
+def _check_modes(args: argparse.Namespace, written: frozenset[str]) -> None:
+    """Check the selected operation and its inputs during the experiment preview."""
+    if args.run_motifs:
+        if args.ohe_path is None or args.attr_path is None:
+            raise ValueError(
+                "--ohe-path and --attr-path are required when --run-motifs is enabled."
+            )
+    elif not args.run_report and not args.run_descriptive_report:
+        raise ValueError(
+            "Use --no-run-motifs with --run-report or --run-descriptive-report."
+        )
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = StepParser(
         description=(
             "Run TF-MoDISco aggregation from precomputed sequence and attribution NPZ files."
         )
@@ -255,6 +273,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Contribution threshold for trimming descriptive report logos.",
     )
 
+    parser.add_check(_check_modes)
     return parser
 
 
@@ -264,17 +283,7 @@ def main(argv: Sequence[str] | None = None) -> None:
 
     output_h5 = args.modisco_output.resolve()
 
-    if not args.run_motifs and not args.run_report and not args.run_descriptive_report:
-        raise ValueError(
-            "Nothing to do: --no-run-motifs set and neither report mode requested."
-        )
-
     if args.run_motifs:
-        if args.ohe_path is None or args.attr_path is None:
-            raise ValueError(
-                "--ohe-path and --attr-path are required when --run-motifs is enabled."
-            )
-
         ohe_path = args.ohe_path.resolve()
         attr_path = args.attr_path.resolve()
 

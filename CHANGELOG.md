@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Reject TF-MoDISco steps with missing motif inputs or no selected operation
+  during the experiment preview.
 - Reuse the saved BPNet architecture, window sizes, target scale and
   normalization record for Phase 2. Report interpretation failures to the
   calling process.

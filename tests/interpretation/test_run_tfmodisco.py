@@ -26,7 +26,7 @@ from tools.run_tfmodisco import _run_descriptive_report, build_parser  # noqa: E
 
 def test_parser_exposes_descriptive_report_flags():
     parser = build_parser()
-    args = parser.parse_args([])
+    args = parser.parse_args(["--ohe-path", "ohe.npz", "--attr-path", "attr.npz"])
     # Default off; opt-in via --run-descriptive-report.
     assert args.run_descriptive_report is False
     # Tomtom-lite defaults to True (avoids requiring system MEME Suite).
@@ -37,16 +37,24 @@ def test_parser_exposes_descriptive_report_flags():
     assert args.descriptive_report_trim_threshold == 0.3
 
 
-def test_parser_run_descriptive_report_enables_flag():
-    parser = build_parser()
-    args = parser.parse_args(["--run-descriptive-report"])
-    assert args.run_descriptive_report is True
+@pytest.mark.parametrize("flags", [[], ["--ohe-path", "ohe.npz"], ["--no-run-motifs"]])
+def test_parser_rejects_incomplete_motif_steps(flags: list[str]):
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(flags)
 
 
-def test_parser_descriptive_report_no_tomtom_lite():
+def test_reports_can_run_without_motif_inputs():
     parser = build_parser()
-    args = parser.parse_args(["--no-descriptive-report-tomtom-lite"])
-    assert args.descriptive_report_tomtom_lite is False
+    assert parser.parse_args(["--no-run-motifs", "--run-report"]).run_report
+    args = parser.parse_args(
+        [
+            "--no-run-motifs",
+            "--run-descriptive-report",
+            "--no-descriptive-report-tomtom-lite",
+        ]
+    )
+    assert args.run_descriptive_report
+    assert not args.descriptive_report_tomtom_lite
 
 
 # ---------------------------------------------------------------------------
@@ -57,12 +65,14 @@ def test_parser_descriptive_report_no_tomtom_lite():
 
 
 def test_run_descriptive_report_raises_actionable_error_without_modisco(
-    monkeypatch, tmp_path: Path,
+    monkeypatch,
+    tmp_path: Path,
 ):
     """If ``modiscolite.descriptive_report`` is not importable, the helper
     raises a RuntimeError naming the right PyPI package (``modisco``, not
     the historical ``modisco-lite``)."""
     import builtins
+
     real_import = builtins.__import__
 
     def fake_import(name, *args, **kwargs):
@@ -120,15 +130,17 @@ def test_run_descriptive_report_smoke_with_real_modisco(tmp_path: Path):
         n_examples=10,
         trim_threshold=0.3,
     ):
-        seen.update(dict(
-            modisco_h5=modisco_h5,
-            out_dir=out_dir,
-            meme_motif_db=meme_motif_db,
-            top_n_matches=top_n_matches,
-            ttl=ttl,
-            n_examples=n_examples,
-            trim_threshold=trim_threshold,
-        ))
+        seen.update(
+            dict(
+                modisco_h5=modisco_h5,
+                out_dir=out_dir,
+                meme_motif_db=meme_motif_db,
+                top_n_matches=top_n_matches,
+                ttl=ttl,
+                n_examples=n_examples,
+                trim_threshold=trim_threshold,
+            )
+        )
 
     original = descriptive_report.generate_descriptive_report
     descriptive_report.generate_descriptive_report = fake_generate
