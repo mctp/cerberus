@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Accept Phase 1 multitask ChromBPNet runs from the shared YAML selector,
+  check target names across folds, and keep BatchNorm and dropout in
+  evaluation mode when fine-tuning only the count head.
 - Score equal task values as zero one-vs-rest contrasts so floating-point
   rounding cannot give a shared signal a spurious correlation.
 - Compare contrast means only over matching rows and across-task summaries

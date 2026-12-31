@@ -548,6 +548,18 @@ fit ID. Changing the target scale does not change that ID.
 
 ## Two-phase multitask-differential training
 
+For a ChromBPNet model already trained on absolute signal, use
+`tools/train_chrombpnet_multitask_differential.py` with
+`--phase1-checkpoint-dir`, `--output-dir`, `--cond-a-idx` and
+`--cond-b-idx`. It reuses each fold's partition and weights, keeps the bias
+branch frozen, and fits a differential count objective. Use a Phase 1
+`MultitaskChromBPNet` from `model_config.task_structure=multitask` with
+`model_config.bias=frozen` or `trainable`. Use `--accessibility-count-head-only` when
+the accessibility branch has a direct `count_dense` head. This keeps the rest of
+the branch in evaluation mode, including BatchNorm and dropout. With `--multi`,
+provide a Phase 1 checkpoint for each fold with the same target names so the
+condition indices select the same contrast.
+
 `tools/train_multitask_differential_bpnet.py` trains a [MultitaskBPNet](models.md#multitaskbpnet) on two conditions in two phases, following the recipe from bpAI-TAC (Chandra et al. 2025) and Naqvi et al. 2025:
 
 - **Phase 1 — multi-task absolute model.** Jointly trains a shared BPNet trunk on condition A and condition B with `MultitaskBPNetLoss` (per-condition profile + count heads). The trunk learns sequence features that matter for *both* conditions, not the confound of separately-trained solo models.

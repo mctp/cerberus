@@ -9,10 +9,13 @@ DataModule.
 from __future__ import annotations
 
 import sys
+from argparse import Namespace
 from pathlib import Path
 
 import pytest
 import torch
+
+from cerberus.experiment import dump_experiment, experiment_config, load_experiment
 
 _TOOLS_DIR = Path(__file__).resolve().parents[2] / "tools"
 if str(_TOOLS_DIR) not in sys.path:
@@ -22,7 +25,7 @@ from tools.train_chrombpnet_multitask_differential import (  # noqa: E402
     _find_model_pt,
     _find_phase1_fold_dir,
     _freeze_accessibility_except_count_dense,
-    _unwrap_compiled,
+    _phase1,
     export_accessibility_checkpoints,
 )
 
@@ -67,6 +70,41 @@ def test_find_model_pt_raises_when_absent(tmp_path: Path):
         _find_model_pt(tmp_path)
 
 
+@pytest.mark.parametrize("bias", ["trainable", "none"])
+def test_phase1_checks_the_model_class_resolved_from_a_selector(
+    tmp_path: Path, bias: str
+):
+    examples = _TOOLS_DIR.parent / "examples/configs"
+    raw = load_experiment(
+        [examples / f"{block}.yaml" for block in ("data", "sampler", "model", "train")],
+        [
+            "genome_config={name: hg38, fasta_path: hg38.fa, exclude_intervals: {}, "
+            "allowed_chroms: [chr1], chrom_sizes: {chr1: 10000}, "
+            "fold_type: chrom_partition, fold_args: {k: 3, test_fold: 0, val_fold: 1}}",
+            "data_config.targets={a: a.bw, b: b.bw}",
+            f"model_config.bias={bias}",
+        ],
+    )
+    config = experiment_config(raw)
+    record = config.model_dump(mode="json", by_alias=True)
+    if bias == "none":
+        record["model_config"]["name"] = "MultitaskChromBPNet"
+    else:
+        assert "ChromBPNet" not in record["model_config"]["name"]
+    folder = tmp_path / "fold_0"
+    folder.mkdir()
+    (folder / "hparams.yaml").write_text(dump_experiment(record))
+    checkpoint = folder / "model.pt"
+    checkpoint.touch()
+    args = Namespace(phase1_checkpoint_dir=tmp_path, phase1_model=None, multi=False)
+
+    if bias == "none":
+        with pytest.raises(ValueError, match=r"requires a MultitaskChromBPNet.*Pomeranian"):
+            _phase1(args, 0)
+    else:
+        assert _phase1(args, 0) == (config, checkpoint.resolve())
+
+
 # ---------------------------------------------------------------------------
 # count-head-only freezing
 # ---------------------------------------------------------------------------
@@ -92,12 +130,6 @@ class _CompiledLike(torch.nn.Module):
         self._orig_mod = original
 
 
-def test_unwrap_compiled_returns_original_module():
-    model = _ChromBPNetLike()
-    wrapped = _CompiledLike(model)
-    assert _unwrap_compiled(wrapped) is model
-
-
 def test_freeze_accessibility_except_count_dense_leaves_only_count_head_trainable():
     model = _ChromBPNetLike()
 
@@ -105,6 +137,8 @@ def test_freeze_accessibility_except_count_dense_leaves_only_count_head_trainabl
 
     assert not model.accessibility_model.trunk.weight.requires_grad
     assert not model.accessibility_model.trunk.bias.requires_grad
+    assert not model.accessibility_model.trunk.training
+    assert model.accessibility_model.count_dense.training
     assert model.accessibility_model.count_dense.weight.requires_grad
     assert model.accessibility_model.count_dense.bias.requires_grad
     assert model.bias_model.weight.requires_grad
@@ -167,6 +201,8 @@ def test_phase2_uses_matching_models_and_preserves_zero(monkeypatch, tmp_path):
         (folder / "hparams.yaml").touch()
         (folder / "model.pt").touch()
 
+    names = ["B", "B", "B"]
+
     def configuration(path, *, expected_genome: object = None):
         i = int(path.name[-1])
         return SimpleNamespace(
@@ -178,7 +214,9 @@ def test_phase2_uses_matching_models_and_preserves_zero(monkeypatch, tmp_path):
                 model_cls="cerberus.models.MultitaskChromBPNet",
                 model_args={},
             ),
-            data_config=DataConfig.model_construct(input_len=256),
+            data_config=DataConfig.model_construct(
+                input_len=256, targets={"A": Path("a.bw"), names[i]: Path("b.bw")}
+            ),
         )
 
     calls = []
@@ -211,9 +249,14 @@ def test_phase2_uses_matching_models_and_preserves_zero(monkeypatch, tmp_path):
         for settings in (config.loss_args, config.metrics_args):
             assert (settings["cond_a_idx"], settings["cond_b_idx"]) == (1, 0)
         assert [spec.pattern for spec in config.freeze] == ["bias_model"]
-        assert {str(p.weights_path) for p in config.pretrained} == {
-            str(tmp_path / f"fold_{i}/model.pt")
-        }
+        (weights,) = config.pretrained
+        assert weights.weights_path == str(tmp_path / f"fold_{i}/model.pt")
+        assert weights.source is weights.target is None
+    names[2] = "C"
+    with pytest.raises(ValueError, match="target names"):
+        tool.main()
+    assert len(calls) == 3
+    names[2] = "B"
     monkeypatch.setattr(
         sys, "argv", [*argv, "--phase1-fold", "2", "--phase2-pseudocount-override", "0"]
     )

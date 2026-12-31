@@ -47,72 +47,34 @@ from cerberus.config import (
     TrainConfig,
 )
 from cerberus.model_ensemble import load_fold_config
+from cerberus.models.chrombpnet import MultitaskChromBPNet
 from cerberus.pretrained import extract_prefix
 from cerberus.train import fold_pairs, resolve_folds, train_single
+from cerberus.utils import resolve_model_class
 
 logger = logging.getLogger(__name__)
 
 
-def _unwrap_compiled(model: torch.nn.Module) -> torch.nn.Module:
-    """Return the original module if ``torch.compile`` wrapped the model."""
-    return getattr(model, "_orig_mod", model)
-
-
 def _freeze_accessibility_except_count_dense(model: torch.nn.Module) -> None:
-    """Freeze the accessibility branch except its count head."""
-    root = _unwrap_compiled(model)
-    accessibility_model = getattr(root, "accessibility_model", None)
-    if accessibility_model is None:
-        raise AttributeError("Model does not expose an accessibility_model branch")
-
-    for param in accessibility_model.parameters():
-        param.requires_grad_(False)
-
-    count_dense = getattr(accessibility_model, "count_dense", None)
-    if count_dense is None:
-        raise AttributeError("accessibility_model does not expose count_dense")
-    for param in count_dense.parameters():
-        param.requires_grad_(True)
+    """Keep the trunk's BatchNorm statistics and dropout fixed during fine-tuning."""
+    root = getattr(model, "_orig_mod", model)
+    branch = root.get_submodule("accessibility_model")
+    branch.requires_grad_(False).eval()
+    branch.get_submodule("count_dense").requires_grad_(True).train()
 
 
 class AccessibilityCountHeadOnly(pl.Callback):
-    """Keep only ``accessibility_model.count_dense`` trainable in phase 2.
-
-    Freezing a branch *except* one head is the inverse of what ``FreezeSpec``
-    expresses (static subtree freezing only — see ``docs/configuration.md``), so
-    it lives in a callback. Re-applied at ``setup`` and ``on_fit_start``.
-    """
-
-    def __init__(self) -> None:
-        self._logged = False
-
-    def _apply(self, pl_module: pl.LightningModule) -> None:
-        _freeze_accessibility_except_count_dense(pl_module.model)
-        if not self._logged:
-            trainable = [
-                name
-                for name, param in _unwrap_compiled(pl_module.model).named_parameters()
-                if param.requires_grad
-            ]
-            logger.info(
-                "Phase-2 count-head-only mode enabled; trainable parameters: %s",
-                trainable,
-            )
-            self._logged = True
+    """Freeze all but one head before Lightning builds the optimizer."""
 
     def setup(
         self,
         trainer: pl.Trainer,
         pl_module: pl.LightningModule,
-        stage: str | None = None,
+        stage: str,
     ) -> None:
-        if stage in (None, "fit"):
-            self._apply(pl_module)
-
-    def on_fit_start(self, trainer: pl.Trainer, pl_module: pl.LightningModule) -> None:
-        self._apply(pl_module)
-
-
+        if stage == "fit":
+            _freeze_accessibility_except_count_dense(pl_module.model)
+            logger.info("Fine-tuning only accessibility_model.count_dense")
 
 
 def _find_phase1_fold_dir(checkpoint_dir: Path, fold: int) -> Path:
@@ -266,10 +228,11 @@ def _phase1(
         raise ValueError(
             f"Phase 1 split in {phase1_fold_dir} does not match test={fold}"
         )
-    if "ChromBPNet" not in cfg.model_config_.name:
+    model_cls = resolve_model_class(cfg.model_config_.model_cls, "model_config.model_cls")
+    if not issubclass(model_cls, MultitaskChromBPNet):
         raise ValueError(
-            "This tool expects a ChromBPNet phase-1 model; "
-            f"got model_config.name={cfg.model_config_.name!r}"
+            "Phase 1 requires a MultitaskChromBPNet. "
+            f"Got model_config.model_cls={cfg.model_config_.model_cls!r}"
         )
 
     logger.info("Phase-1 fold: %s", phase1_fold_dir)
@@ -308,9 +271,6 @@ def _train_fold(
         },
     )
 
-    # Phase-2 ModelConfig: same architecture as phase 1, swap loss + metrics
-    # to the differential pair, freeze bias_model via FreezeSpec (the
-    # PretrainedConfig.freeze field was removed in the marcin freeze refactor).
     model_name = f"{cfg.model_config_.name}_Differential"
     if args.accessibility_count_head_only:
         model_name = f"{model_name}_AccessibilityCountHeadOnly"
@@ -318,18 +278,9 @@ def _train_fold(
     model_config = ModelConfig(
         name=model_name,
         model_cls=cfg.model_config_.model_cls,
-        model_args=dict(cfg.model_config_.model_args),
+        model_args=cfg.model_config_.model_args,
         pretrained=[
-            PretrainedConfig(
-                weights_path=str(phase1_model),
-                source="accessibility_model",
-                target="accessibility_model",
-            ),
-            PretrainedConfig(
-                weights_path=str(phase1_model),
-                source="bias_model",
-                target="bias_model",
-            ),
+            PretrainedConfig(weights_path=str(phase1_model), source=None, target=None)
         ],
         freeze=[FreezeSpec(pattern="bias_model", eval_mode=True)],
         **phase2_objective(
@@ -424,6 +375,8 @@ def main() -> None:
             _phase1(args, test, cfg.genome_config) for test, _ in pairs[1:]
         ]
         for (test, val), (source, path) in zip(pairs, sources, strict=True):
+            if source.data_config.targets.keys() != cfg.data_config.targets.keys():
+                raise ValueError(f"Phase 1 target names differ across folds in {path}")
             genome = source.genome_config
             if genome.fold_args["k"] != len(pairs) or resolve_folds(genome) != (
                 test,
