@@ -12,7 +12,8 @@ regions. Follow the [paired ablation example](docs/prediction.md#condition-speci
 to score a task against the others and interpret that contrast.
 
 Start with the **[workflow map](docs/workflow_map.html)** to see where each
-component fits. Then check the [architecture plan](docs/experiment_components.md)
+component fits. Open the HTML file in a browser and select **Config explorer**
+to find YAML keys, defaults and CLI overrides. Check the [architecture plan](docs/experiment_components.md)
 for compatibility rules and [Core Components](docs/components.md) for Python API examples.
 
 ## Installation

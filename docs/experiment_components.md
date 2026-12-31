@@ -27,6 +27,12 @@ dependencies such as the choice of task contrast.
 
 ## The configuration
 
+Use the [Config explorer](workflow_map.html?config) to move between a component,
+its settings and the files that set them. Selecting a component's example opens
+the embedded YAML, including offline. The explorer reads a generated index
+of the configuration models, example files, step parsers and comparison rules.
+The runner remains the authority on which combinations can execute.
+
 The training blocks are `genome_config`, `data_config`, `sampler_config`, `model_config`
 and `train_config`. The [short model form](configuration.md#model-configuration) in
 `examples/configs/model.yaml` expands to the same `ModelConfig` schema used by

@@ -2,6 +2,9 @@
 
 ## Shared training files
 
+Use [Config explorer](workflow_map.html?config) to see which settings belong
+to each component, compare defaults with the files below and build a CLI override.
+
 Use the same files in [`examples/configs/`](https://github.com/mctp/cerberus/tree/main/examples/configs)
 for single-task and multitask training. Run the commands below in Bash from the
 repository root. The shorthand `"$cfg"/{data,sampler,model,train,run}.yaml`
@@ -34,6 +37,26 @@ combine their targets. To replace existing targets in one step, use
 The runner reads existing files. Relative paths start at the working directory.
 For a JSON mapping of task names to tracks and peak sets, use [`preprocess_tracks.yaml`](preprocessing.md#multi-task-bigwigs-and-peak-sets)
 in place of the dataset file.
+
+### Use one YAML file
+
+After setting your local input paths, save the merged configuration once.
+Use an unused filename for the redirect and check that the preview succeeds.
+The file includes the model selectors and comments showing the chosen classes.
+
+```bash
+cfg=examples/configs
+python tools/run_experiment.py "$cfg"/{data,sampler,model,train,run}.yaml \
+    "$cfg"/inputs/{hg38,atac_multitask}.yaml --dry-run > experiment.yaml
+python tools/run_experiment.py experiment.yaml \
+    --set model_config.backbone=bpnet --set run.dir=runs/bpnet
+```
+
+For a paired study, include the evaluation file when creating the baseline
+and reuse its saved `train.yaml` as shown in the
+[scoring guide](prediction.md#condition-specific-ablation).
+
+### Optional example downloads
 
 To populate the example paths for the human reference and one dataset, use
 the corresponding download helpers. The reference download is large. Skip it

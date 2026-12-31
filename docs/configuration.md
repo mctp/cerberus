@@ -4,6 +4,20 @@ Start with the [shared YAML files](usage.md#shared-training-files) in
 `examples/configs/`. Set your reference and dataset paths in `inputs/`.
 Supply one target for `single` or at least two for `multitask`.
 
+Open the [Config explorer](workflow_map.html?config) or select **View settings**
+on a workflow component. Search for a key, tool, or comparison category.
+Expand a row to see when it applies, edit the value for `--set`, or open
+the YAML file that sets it. **Paired ablations** provides Bash examples
+for differential loss, reverse complements, learning rate, FiLM and background sampling.
+
+**If omitted** gives the framework or parser default. **Example YAML** shows
+what the shipped files actually supply. For example,
+[learning rate](workflow_map.html?config=train_config.learning_rate) is
+required by `TrainConfig`. The example sets it to `0.001`. The same distinction
+applies to the full class-path model and the short selector form. Use one
+form per block. Step names such as `scores` are chosen in your YAML. Keep
+the tool's flag spelling, including hyphens.
+
 | To change | Training block | File |
 |---|---|---|
 | [Model and objective](#model-configuration) | `model_config` | `model.yaml` |

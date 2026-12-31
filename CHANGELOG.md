@@ -58,9 +58,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   adapter is introduced.
 
 ### Added
-- Trace inputs and consumers in the workflow map. The paired ablation example
-  opens inside the map, including offline, and shows how to score both runs
-  on a fixed BED with `evaluate_contrasts.yaml`.
+- Trace workflow connections, open embedded YAML files and browse settings
+  by component in the offline workflow map. Compare defaults with example
+  values, copy CLI overrides and explore five paired ablations on a fixed BED.
 - Choose any built-in backbone, task structure, external bias, objective and metrics
   in [`model.yaml`](examples/configs/model.yaml). Objective and metrics default to
   `auto`. Dry runs report the selected classes and reject incompatible combinations,

@@ -8,7 +8,8 @@ Cerberus is a PyTorch-based framework for genomic sequence-to-function (S2F) mod
 
 1. Open the **[workflow map](workflow_map.html)**. Choose a workflow or search
    for a component to see its inputs, outputs, consumers and source files.
-   Select **View paired ablation example** for commands you can read offline.
+   Open [Config explorer](workflow_map.html?config) to find a setting, see its
+   default, inspect the example files or copy a paired ablation command.
    The [scoring guide](prediction.md#condition-specific-ablation) explains
    how to compare predictions across tasks.
 2. Read the [architecture plan](experiment_components.md) to see how stages

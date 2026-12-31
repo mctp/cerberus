@@ -421,11 +421,23 @@ Use one named target track per condition, one log count per target, and one
 fixed BED of candidate regions for both runs. The holdout here tests new genomic
 regions for known conditions. It does not test transfer to unseen conditions.
 
+To change a different setting, open [Config explorer](workflow_map.html?config)
+and select **Paired ablations**. Check that the setting is active in both
+runs. For example, [differential_weight](workflow_map.html?config=model_config.loss_args.differential_weight)
+only reaches the loss with `objective=one_vs_rest`. A change to an inactive
+option can still appear in the comparison of the requested configurations.
+Background sampling changes the protocol and may affect validation. Use
+the same independent evaluation BED throughout.
+
 Set the paths in `examples/configs/inputs/{hg38,atac_multitask}.yaml` and
 replace `/data/fixed_peaks.bed` below. Run from the repository root in Bash.
 The first run sets the weight of the one-vs-rest term to zero. Replay its
 saved configuration with a new directory and change only that weight.
 Both runs select the checkpoint with the same validation metric.
+Choose one count weight from baseline training data and hold it fixed.
+The example uses `alpha=10.0` for illustration. With `adaptive`, a sampler
+change can also change this weight. Check the actual `loss_args.alpha` in
+each fold's `hparams.yaml` before attributing a difference to sampling.
 
 ```bash
 cfg=examples/configs
@@ -433,7 +445,7 @@ python tools/run_experiment.py "$cfg"/{data,sampler,model,train,run}.yaml \
     "$cfg"/inputs/{hg38,atac_multitask}.yaml "$cfg/evaluate_contrasts.yaml" \
     --set evaluate.scores.regions=/data/fixed_peaks.bed \
     --set model_config.backbone=bpnet --set model_config.objective=one_vs_rest \
-    --set model_config.loss_args.differential_weight=0.0 \
+    --set model_config.loss_args.alpha=10.0 --set model_config.loss_args.differential_weight=0.0 \
     --set train_config.checkpoint_monitor=val_pearson_log_counts \
     --set train_config.checkpoint_mode=max --set run.dir=runs/ovr_off
 

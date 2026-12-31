@@ -19,7 +19,8 @@ Cerberus is a PyTorch-based framework for genomic sequence-to-function (S2F) mod
 
 1. Open the **[workflow map](workflow_map.html)**. Choose a workflow or search
    for a component to see its inputs, outputs, consumers and source files.
-   Select **View paired ablation example** for commands you can read offline.
+   Open [Config explorer](workflow_map.html?config) to find a setting, see its
+   default, inspect the example files or copy a paired ablation command.
    The [scoring guide](prediction.md#condition-specific-ablation) explains
    how to compare predictions across tasks.
 2. Read the [architecture plan](experiment_components.md) to see how stages
@@ -48,6 +49,9 @@ See [Training settings by model](training_settings.md) for the original defaults
 # Usage
 
 ## Shared training files
+
+Use [Config explorer](workflow_map.html?config) to see which settings belong
+to each component, compare defaults with the files below and build a CLI override.
 
 Use the same files in [`examples/configs/`](https://github.com/mctp/cerberus/tree/main/examples/configs)
 for single-task and multitask training. Run the commands below in Bash from the
@@ -81,6 +85,26 @@ combine their targets. To replace existing targets in one step, use
 The runner reads existing files. Relative paths start at the working directory.
 For a JSON mapping of task names to tracks and peak sets, use [`preprocess_tracks.yaml`](preprocessing.md#multi-task-bigwigs-and-peak-sets)
 in place of the dataset file.
+
+### Use one YAML file
+
+After setting your local input paths, save the merged configuration once.
+Use an unused filename for the redirect and check that the preview succeeds.
+The file includes the model selectors and comments showing the chosen classes.
+
+```bash
+cfg=examples/configs
+python tools/run_experiment.py "$cfg"/{data,sampler,model,train,run}.yaml \
+    "$cfg"/inputs/{hg38,atac_multitask}.yaml --dry-run > experiment.yaml
+python tools/run_experiment.py experiment.yaml \
+    --set model_config.backbone=bpnet --set run.dir=runs/bpnet
+```
+
+For a paired study, include the evaluation file when creating the baseline
+and reuse its saved `train.yaml` as shown in the
+[scoring guide](prediction.md#condition-specific-ablation).
+
+### Optional example downloads
 
 To populate the example paths for the human reference and one dataset, use
 the corresponding download helpers. The reference download is large. Skip it
@@ -1163,6 +1187,20 @@ Start with the [shared YAML files](usage.md#shared-training-files) in
 `examples/configs/`. Set your reference and dataset paths in `inputs/`.
 Supply one target for `single` or at least two for `multitask`.
 
+Open the [Config explorer](workflow_map.html?config) or select **View settings**
+on a workflow component. Search for a key, tool, or comparison category.
+Expand a row to see when it applies, edit the value for `--set`, or open
+the YAML file that sets it. **Paired ablations** provides Bash examples
+for differential loss, reverse complements, learning rate, FiLM and background sampling.
+
+**If omitted** gives the framework or parser default. **Example YAML** shows
+what the shipped files actually supply. For example,
+[learning rate](workflow_map.html?config=train_config.learning_rate) is
+required by `TrainConfig`. The example sets it to `0.001`. The same distinction
+applies to the full class-path model and the short selector form. Use one
+form per block. Step names such as `scores` are chosen in your YAML. Keep
+the tool's flag spelling, including hyphens.
+
 | To change | Training block | File |
 |---|---|---|
 | [Model and objective](#model-configuration) | `model_config` | `model.yaml` |
@@ -2160,6 +2198,12 @@ dependencies such as the choice of task contrast.
 
 ## The configuration
 
+Use the [Config explorer](workflow_map.html?config) to move between a component,
+its settings and the files that set them. Selecting a component's example opens
+the embedded YAML, including offline. The explorer reads a generated index
+of the configuration models, example files, step parsers and comparison rules.
+The runner remains the authority on which combinations can execute.
+
 The training blocks are `genome_config`, `data_config`, `sampler_config`, `model_config`
 and `train_config`. The [short model form](configuration.md#model-configuration) in
 `examples/configs/model.yaml` expands to the same `ModelConfig` schema used by
@@ -3099,11 +3143,23 @@ Use one named target track per condition, one log count per target, and one
 fixed BED of candidate regions for both runs. The holdout here tests new genomic
 regions for known conditions. It does not test transfer to unseen conditions.
 
+To change a different setting, open [Config explorer](workflow_map.html?config)
+and select **Paired ablations**. Check that the setting is active in both
+runs. For example, [differential_weight](workflow_map.html?config=model_config.loss_args.differential_weight)
+only reaches the loss with `objective=one_vs_rest`. A change to an inactive
+option can still appear in the comparison of the requested configurations.
+Background sampling changes the protocol and may affect validation. Use
+the same independent evaluation BED throughout.
+
 Set the paths in `examples/configs/inputs/{hg38,atac_multitask}.yaml` and
 replace `/data/fixed_peaks.bed` below. Run from the repository root in Bash.
 The first run sets the weight of the one-vs-rest term to zero. Replay its
 saved configuration with a new directory and change only that weight.
 Both runs select the checkpoint with the same validation metric.
+Choose one count weight from baseline training data and hold it fixed.
+The example uses `alpha=10.0` for illustration. With `adaptive`, a sampler
+change can also change this weight. Check the actual `loss_args.alpha` in
+each fold's `hparams.yaml` before attributing a difference to sampling.
 
 ```bash
 cfg=examples/configs
@@ -3111,7 +3167,7 @@ python tools/run_experiment.py "$cfg"/{data,sampler,model,train,run}.yaml \
     "$cfg"/inputs/{hg38,atac_multitask}.yaml "$cfg/evaluate_contrasts.yaml" \
     --set evaluate.scores.regions=/data/fixed_peaks.bed \
     --set model_config.backbone=bpnet --set model_config.objective=one_vs_rest \
-    --set model_config.loss_args.differential_weight=0.0 \
+    --set model_config.loss_args.alpha=10.0 --set model_config.loss_args.differential_weight=0.0 \
     --set train_config.checkpoint_monitor=val_pearson_log_counts \
     --set train_config.checkpoint_mode=max --set run.dir=runs/ovr_off
 
@@ -3932,6 +3988,23 @@ To add a new page:
 2. Add it to the `nav:` section of `mkdocs.yml`
 
 Files in `docs/internal/` are excluded from the site and will not be published.
+
+### Refresh the workflow map
+
+After changing a configuration field, step parser, comparison rule or shipped
+YAML file, refresh the embedded [Config explorer](workflow_map.html?config)
+from the checkout root. This keeps the HTML usable offline.
+
+```bash
+python -m docs.internal.workflow_map
+pytest -q tests/integration/test_workflow_config.py
+```
+
+Edit component links, explanations and conditional settings in the
+`config-data` section of `docs/workflow_map.html`. Add a row there for each
+new option. The refresh reads defaults from the schemas, constructors and
+step parsers, then updates comparison categories and YAML examples.
+The tests check the saved page and exercise the example overrides.
 
 ## Preview locally
 
